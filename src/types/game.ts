@@ -360,6 +360,11 @@ export interface WaitingPassenger {
   fromStand?: boolean;
 }
 
+export interface ChatMessage {
+  sender: 'driver' | 'passenger';
+  text: string;
+}
+
 export interface ActiveRide {
   uid: string;
   archetype: PassengerArchetype;
@@ -380,6 +385,9 @@ export interface ActiveRide {
   topicsAsked: number;
   chattedCount: number;
   sessionTopics: string[];
+  chatHistory?: ChatMessage[];
+  usedReplyKeys?: string[];
+  pendingQuestionTopic?: string | null;
 }
 
 export interface TagRideOffer {
@@ -450,7 +458,10 @@ export interface DialogueSession {
   subInfo?: string;
   tensionMeter?: number; // 0..100 shown inside rival comic panel!
   choices: DialogueChoice[];
+  chatHistory?: ChatMessage[];
   allowFreeChat: boolean;
+  allowMultiTurn?: boolean;
+  continueLabel?: string;
   awaitingContinue: boolean;
   passengerArchetype?: PassengerArchetype;
   waitingUid?: string;

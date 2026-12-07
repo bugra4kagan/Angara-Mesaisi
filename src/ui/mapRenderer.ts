@@ -527,7 +527,7 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
     const jn = sortedJunctions[i];
     const lx = toLocalX(jn.x);
     const ly = toLocalY(jn.z);
-    const casingPad = jn.cls >= 3 ? 1.15 : 0.9;
+    const casingPad = jn.cls >= 3 ? 1.1 : 0.85;
     ctx.fillStyle = ROAD_CASING[jn.cls] ?? '#d1d7de';
     ctx.beginPath();
     ctx.arc(lx, ly, jn.radiusPx + casingPad, 0, Math.PI * 2);

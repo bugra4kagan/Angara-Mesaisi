@@ -1817,7 +1817,7 @@ function isBuildingFootprintClear(
       if (isInsideAnyLandmarkFootprint(cx, cz, 2.2)) return false;
     }
   }
-  if (!isClearOfExistingBuildings(x, z, diagRad, 1.0)) return false;
+  if (!isClearOfExistingBuildings(x, z, diagRad, 1.25)) return false;
   return true;
 }
 
@@ -1827,7 +1827,7 @@ for (let i = 0; i < RAW_OSM_BUILDINGS.length; i++) {
   const w = Number(Math.min(20.0, Math.max(5.8, raw.w)).toFixed(1));
   const d = Number(Math.min(18.0, Math.max(5.6, raw.d)).toFixed(1));
   const h = Number(Math.min(16.6, Math.max(8.2, raw.h)).toFixed(1));
-  if (!isBuildingFootprintClear(raw.x, raw.z, w, d, raw.rot, 2.15, true)) continue;
+  if (!isBuildingFootprintClear(raw.x, raw.z, w, d, raw.rot, 2.35, true)) continue;
   const b: WorldBuilding = {
     x: raw.x,
     z: raw.z,
@@ -1947,10 +1947,10 @@ export function getChunkData(cx: number, cz: number): ChunkData | null {
           const seed = Math.abs(Math.round(px * 13 + pz * 19 + side * 7 + s * 31));
           const w = 6.8 + (seed % 4) * 1.25;
           const d = 6.2 + ((seed >> 2) % 3) * 1.15;
-          const offset = e.width * 0.5 + d * 0.5 + 2.55;
+          const offset = e.width * 0.5 + d * 0.5 + 2.85;
           const bx = px + nx * side * offset;
           const bz = pz + nz * side * offset;
-          if (!canPlaceInfillBuilding(bx, bz, w, d, rot, 2.05)) continue;
+          if (!canPlaceInfillBuilding(bx, bz, w, d, rot, 2.35)) continue;
 
           const distCenter = Math.hypot(bx, bz);
           const baseH = distCenter < 1100 ? 10.2 : 8.2;
@@ -1988,10 +1988,10 @@ export function getChunkData(cx: number, cz: number): ChunkData | null {
           const seed = Math.abs(Math.round(px * 23 + pz * 11 + side * 17));
           const w = 5.4 + (seed % 3) * 0.95;
           const d = 5.2 + ((seed >> 1) % 3) * 0.85;
-          const offset = e.width * 0.5 + d * 0.5 + 2.45;
+          const offset = e.width * 0.5 + d * 0.5 + 2.75;
           const bx = px + nx * side * offset;
           const bz = pz + nz * side * offset;
-          if (!canPlaceInfillBuilding(bx, bz, w, d, rot, 2.0)) continue;
+          if (!canPlaceInfillBuilding(bx, bz, w, d, rot, 2.35)) continue;
 
           const h = 7.6 + (seed % 5) * 1.35;
           const b: WorldBuilding = {

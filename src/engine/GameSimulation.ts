@@ -64,6 +64,8 @@ import {
 } from '../types/game';
 import { CityRenderer, PedestrianRenderState, TrafficCarRenderState } from './CityRenderer';
 import {
+  buildContextualChoices,
+  buildInRideOpener,
   buildReturningGreeting,
   evaluateFreeConversation,
   speakTurkish,
@@ -575,8 +577,8 @@ export class GameSimulation {
     this.pickupLockedUid = null;
     this.incomingRadioCall = null;
     this.nextRadioCallSec = this.elapsedSec + 24;
-    // Light, breezy NPC traffic density so Ankara streets stay mostly clear and free of jams!
-    const targetTraffic = difficulty === 'easy' ? 4 : difficulty === 'hard' ? 8 : 6;
+    // Minimal, smooth NPC traffic density so Ankara streets stay clean and comfortable to drive!
+    const targetTraffic = difficulty === 'easy' ? 3 : difficulty === 'hard' ? 7 : 5;
     this.trafficCars = [];
     this.syncTrafficPool(targetTraffic);
     this.recenterPedestriansAroundPlayer();
@@ -955,24 +957,60 @@ export class GameSimulation {
     if (!this.activeRide || this.activeRide.phase !== 'carrying' || this.dialogueActive) return;
     const ride = this.activeRide;
     const arch = ride.archetype;
-    const topicIdx = ride.topicsAsked % arch.inRideTopics.length;
-    const topic = arch.inRideTopics[topicIdx];
     const destName = getDistrictById(ride.dropoffDistrict).name;
-    const promptText = formatDistrictText(topic.prompt, ride.dropoffDistrict);
+    const curDistrictName = getDistrictAtPosition(this.playerX, this.playerZ).name;
+
+    if (!ride.chatHistory) ride.chatHistory = [];
+    if (!ride.usedReplyKeys) ride.usedReplyKeys = [];
+
+    let initialText = '';
+    let initialChoices: DialogueChoice[] = [];
+
+    if (ride.chatHistory.length === 0) {
+      const opener = buildInRideOpener(arch, {
+        destinationId: ride.dropoffDistrict,
+        currentDistrictName: curDistrictName,
+        weather: this.weather,
+        career: this.career,
+        satisfaction: ride.satisfaction,
+        memory: this.profile.conversationMemory[arch.id],
+        topicsAsked: ride.topicsAsked,
+        usedReplyKeys: ride.usedReplyKeys,
+      });
+      initialText = opener.prompt;
+      initialChoices = opener.choices;
+      ride.pendingQuestionTopic = opener.followUpTopic;
+      ride.usedReplyKeys.push(opener.replyKey);
+      ride.chatHistory.push({ sender: 'passenger', text: initialText });
+    } else {
+      // Resume ongoing journey conversation seamlessly (never repeats the opener!)
+      const lastMsg = ride.chatHistory[ride.chatHistory.length - 1];
+      initialText = lastMsg.text;
+      const resumeTopic = ride.pendingQuestionTopic || 'ankara';
+      initialChoices = buildContextualChoices(resumeTopic, arch, {
+        destinationName: destName,
+        career: this.career,
+        seed: ride.chattedCount * 17 + arch.name.length * 5,
+      });
+    }
 
     this.dialogueActive = true;
-    this.currentDialogueTurn = 0;
+    this.currentDialogueTurn = ride.chattedCount;
     sound.playDialogPop();
-    speakTurkish(promptText, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
+    speakTurkish(initialText, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
 
-    const choices: DialogueChoice[] = topic.choices.map((c, idx) => ({
-      id: `ir_${idx}`,
-      label: c.label,
-      tone: c.satisfactionDelta >= 12 ? 'friendly' : c.satisfactionDelta < 0 ? 'grumpy' : 'ankara',
-      reply: c.reply,
-      moodAfter: c.mood,
-      satisfactionDelta: c.satisfactionDelta,
-    }));
+    const formatSubInfo = (delta?: number, extra?: string) => {
+      const tipHint =
+        ride.satisfaction >= 82
+          ? 'Bol bahşiş yolda!'
+          : ride.satisfaction >= 65
+          ? 'Sohbet keyifli gidiyor'
+          : 'Sakin ve kibar yaklaş';
+      const deltaStr = typeof delta === 'number' ? ` (${delta >= 0 ? '+' : ''}${delta})` : '';
+      return `${extra ? `${extra} · ` : ''}Memnuniyet: %${Math.round(ride.satisfaction)}${deltaStr} · ${tipHint}`;
+    };
+
+    const topicCycle = ['food', 'ankara', 'music', 'weather', 'work', 'football', 'traffic', 'money'];
 
     const session: DialogueSession = {
       kind: 'in_ride',
@@ -981,45 +1019,82 @@ export class GameSimulation {
       speakerPortrait: arch.portrait,
       speakerMood: ride.satisfaction >= 70 ? 'happy' : ride.satisfaction < 45 ? 'annoyed' : 'neutral',
       driverMood: 'neutral',
-      text: promptText,
-      subInfo: `Memnuniyet: %${Math.round(ride.satisfaction)} · Sohbet bahşişi doğrudan etkiler`,
-      choices,
-      allowFreeChat: this.profile.voice.freeChatEnabled,
+      text: initialText,
+      subInfo: formatSubInfo(),
+      choices: initialChoices,
+      chatHistory: [...ride.chatHistory],
+      allowFreeChat: true,
+      allowMultiTurn: true,
+      continueLabel: 'YOLA DEVAM',
       awaitingContinue: false,
       passengerArchetype: arch,
       onSelectChoice: (choice) => {
         ride.topicsAsked++;
         ride.chattedCount++;
         ride.satisfaction = Math.max(15, Math.min(100, ride.satisfaction + choice.satisfactionDelta));
+        ride.chatHistory!.push({ sender: 'driver', text: choice.label });
+        ride.chatHistory!.push({ sender: 'passenger', text: choice.reply });
+        if (ride.chatHistory!.length > 16) ride.chatHistory = ride.chatHistory!.slice(-16);
+
+        const nextTopic = topicCycle[(ride.topicsAsked + arch.name.length) % topicCycle.length];
+        ride.pendingQuestionTopic = nextTopic;
+        if (!ride.sessionTopics.includes(nextTopic)) ride.sessionTopics.push(nextTopic);
+
         session.text = choice.reply;
         session.speakerMood = choice.moodAfter;
         session.driverMood = choice.satisfactionDelta >= 0 ? 'happy' : 'annoyed';
-        session.subInfo = `Memnuniyet: %${Math.round(ride.satisfaction)} (${choice.satisfactionDelta >= 0 ? '+' : ''}${choice.satisfactionDelta})`;
-        session.awaitingContinue = true;
+        session.subInfo = formatSubInfo(choice.satisfactionDelta);
+        session.chatHistory = [...ride.chatHistory!];
+        session.choices = buildContextualChoices(nextTopic, arch, {
+          destinationName: destName,
+          career: this.career,
+          seed: ride.chattedCount * 23 + ride.topicsAsked * 11,
+        });
+        session.awaitingContinue = false;
         speakTurkish(choice.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
         this.callbacks.onOpenDialogue({ ...session });
       },
       onFreeMessage: (msg) => {
         this.currentDialogueTurn++;
+        ride.chatHistory!.push({ sender: 'driver', text: msg });
         const res = evaluateFreeConversation(msg, arch, {
           phase: 'in_ride',
+          career: this.career,
+          currentDistrictName: getDistrictAtPosition(this.playerX, this.playerZ).name,
           destinationId: ride.dropoffDistrict,
+          weather: this.weather,
           trafficLabel: this.getTrafficLabel(),
+          satisfaction: ride.satisfaction,
+          speedKmh: Math.round(Math.abs(this.playerSpeed) * 3.1),
           learnedResponses: this.profile.learnedResponses,
           turnCount: this.currentDialogueTurn,
           memory: this.profile.conversationMemory[arch.id],
           sessionTopics: ride.sessionTopics,
+          usedReplyKeys: ride.usedReplyKeys,
+          pendingQuestionTopic: ride.pendingQuestionTopic,
+          history: ride.chatHistory,
         });
         if (res.topicTag && !ride.sessionTopics.includes(res.topicTag)) {
           ride.sessionTopics.push(res.topicTag);
         }
+        if (res.replyKey) {
+          ride.usedReplyKeys!.push(res.replyKey);
+        }
+        ride.pendingQuestionTopic = res.followUpTopic ?? null;
         ride.chattedCount++;
         ride.satisfaction = Math.max(15, Math.min(100, ride.satisfaction + res.satisfactionDelta));
+        ride.chatHistory!.push({ sender: 'passenger', text: res.reply });
+        if (ride.chatHistory!.length > 16) ride.chatHistory = ride.chatHistory!.slice(-16);
+
         session.text = res.reply;
         session.speakerMood = res.mood;
         session.driverMood = res.satisfactionDelta >= 0 ? 'happy' : 'annoyed';
-        session.subInfo = `${res.matchedLearned ? 'Öğretilen cevap · ' : ''}Memnuniyet: %${Math.round(ride.satisfaction)}`;
-        session.awaitingContinue = true;
+        session.subInfo = formatSubInfo(res.satisfactionDelta, res.matchedLearned ? 'Özel cevap' : undefined);
+        session.chatHistory = [...ride.chatHistory!];
+        if (res.followUpChoices && res.followUpChoices.length > 0) {
+          session.choices = res.followUpChoices;
+        }
+        session.awaitingContinue = false;
         speakTurkish(res.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
         this.callbacks.onOpenDialogue({ ...session });
       },
@@ -1255,7 +1330,10 @@ export class GameSimulation {
         this.currentDialogueTurn++;
         const res = evaluateFreeConversation(msg, arch, {
           phase: 'pickup',
+          career: this.career,
+          currentDistrictName: getDistrictAtPosition(this.playerX, this.playerZ).name,
           destinationId: wp.dropoffDistrict,
+          weather: this.weather,
           trafficLabel: this.getTrafficLabel(),
           learnedResponses: this.profile.learnedResponses,
           turnCount: this.currentDialogueTurn,
@@ -2614,8 +2692,12 @@ export class GameSimulation {
         ? Math.max(ride.estimatedFare * 0.8, Math.round(ride.meterFare))
         : ride.fixedFare;
 
-    const satFactor = Math.max(0, (ride.satisfaction - 48) / 52);
-    const rawTip = baseFare * 0.25 * satFactor * ride.archetype.tipGenerosity * (1 + veh.tipBonus);
+    const satFactor = Math.max(0, (ride.satisfaction - 45) / 55);
+    const chatBonus =
+      ride.chattedCount > 0 && ride.satisfaction >= 72
+        ? baseFare * 0.1 * Math.min(1.8, 0.7 + ride.chattedCount * 0.35)
+        : 0;
+    const rawTip = (baseFare * 0.28 * satFactor + chatBonus) * ride.archetype.tipGenerosity * (1 + veh.tipBonus);
     const tip = Math.round(Math.max(0, rawTip));
     const totalPay = Math.round(baseFare + tip);
 

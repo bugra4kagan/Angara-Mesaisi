@@ -1363,7 +1363,7 @@ export class CityRenderer {
       }
 
       // Layer 1.5: Clean concrete curb bevel strictly beneath asphalt (ZERO black seams or diagonal lines!)
-      this.pushSlopedRibbon(curbBevelBatch, e.ax, e.az, e.bx, e.bz, e.width * 0.5 + 0.36, 0.085, 14, 0, 0, 1);
+      this.pushSlopedRibbon(curbBevelBatch, e.ax, e.az, e.bx, e.bz, e.width * 0.5 + 0.28, 0.085, 14, 0, 0, 1);
 
       // Layer 2: ONE SINGLE UNIFIED CONTINUOUS ASPHALT SURFACE (zero overlapping meshes, zero height-step seams!)
       this.pushSlopedRibbon(asphaltBatch, e.ax, e.az, e.bx, e.bz, e.width * 0.5, 0.15, 14, 0, 0, 1);
@@ -1494,30 +1494,32 @@ export class CityRenderer {
             }
           }
 
-          // 2. Properly aligned WHITE dashed lane markings (at least 2 comfortable lanes on all streets; 3-4 lanes on expressways!)
-          const laneOffsets =
-            e.clsCode >= 4
-              ? [-e.width * 0.22, 0, e.width * 0.22]
-              : [0];
-          const dashLen = e.clsCode >= 2 ? 3.5 : 2.8;
-          const step = e.clsCode >= 2 ? 6.8 : 6.0;
-          const dashHalfW = e.clsCode >= 2 ? 0.14 : 0.11;
+          // 2. Properly aligned WHITE dashed lane markings (skip micro-links < 4.2u between close intersections)
+          if (usableLen > 4.2) {
+            const laneOffsets =
+              e.clsCode >= 4
+                ? [-e.width * 0.22, 0, e.width * 0.22]
+                : [0];
+            const dashLen = e.clsCode >= 2 ? 3.5 : 2.8;
+            const step = e.clsCode >= 2 ? 6.8 : 6.0;
+            const dashHalfW = e.clsCode >= 2 ? 0.14 : 0.11;
 
-          for (const latOff of laneOffsets) {
-            for (let d = sStart; d + 0.9 < sEnd; d += step) {
-              const d1 = Math.min(sEnd, d + dashLen);
-              if (!isSegmentClear(d, d1, latOff, 0.55)) continue;
-              this.pushSlopedRibbon(
-                whiteLineBatch,
-                e.ax + tx * d,
-                e.az + tz * d,
-                e.ax + tx * d1,
-                e.az + tz * d1,
-                dashHalfW,
-                0.215,
-                6,
-                latOff
-              );
+            for (const latOff of laneOffsets) {
+              for (let d = sStart; d + 0.9 < sEnd; d += step) {
+                const d1 = Math.min(sEnd, d + dashLen);
+                if (!isSegmentClear(d, d1, latOff, 0.55)) continue;
+                this.pushSlopedRibbon(
+                  whiteLineBatch,
+                  e.ax + tx * d,
+                  e.az + tz * d,
+                  e.ax + tx * d1,
+                  e.az + tz * d1,
+                  dashHalfW,
+                  0.215,
+                  6,
+                  latOff
+                );
+              }
             }
           }
         }
@@ -1530,7 +1532,7 @@ export class CityRenderer {
       if (highDetail) {
         sidewalkBatch.addSlopedDisc(pt.x, pt.z, 0.04, hubR + 2.4, 20, 0.1);
       }
-      curbBevelBatch.addSlopedDisc(pt.x, pt.z, 0.085, hubR + 0.36, 24, 1 / 14);
+      curbBevelBatch.addSlopedDisc(pt.x, pt.z, 0.085, hubR + 0.28, 24, 1 / 14);
       asphaltBatch.addSlopedDisc(pt.x, pt.z, 0.15, hubR, 24, 1 / 14);
     }
 

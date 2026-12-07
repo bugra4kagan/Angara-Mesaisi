@@ -14,6 +14,7 @@ export class DialogueModal {
   private driverPortraitEl: HTMLElement;
   private speakerPortraitEl: HTMLElement;
   private speakerTagEl: HTMLElement;
+  private chatHistoryEl: HTMLElement;
   private bubbleSpeakerEl: HTMLElement;
   private bubbleTextEl: HTMLElement;
   private bubbleSubEl: HTMLElement;
@@ -91,6 +92,10 @@ export class DialogueModal {
 
     portraitsRow.append(driverCard, speakerCard);
 
+    // Compact multi-turn conversation history log (shows prior turns cleanly during free chat)
+    this.chatHistoryEl = document.createElement('div');
+    this.chatHistoryEl.className = 'chat-history-log is-hidden';
+
     // Copper-accented Speech Bubble
     const bubble = document.createElement('div');
     bubble.className = 'speech-bubble';
@@ -151,6 +156,7 @@ export class DialogueModal {
     inner.append(
       this.tensionBox,
       portraitsRow,
+      this.chatHistoryEl,
       bubble,
       this.choicesWrap,
       this.freeChatForm,
@@ -229,15 +235,44 @@ export class DialogueModal {
     this.bubbleSubEl.textContent = session.subInfo ?? '';
     this.bubbleSubEl.style.display = session.subInfo ? 'block' : 'none';
 
+    // Render prior conversation turns cleanly in multi-turn chat sessions
+    const history = session.chatHistory ?? [];
+    this.chatHistoryEl.replaceChildren();
+    if (session.allowMultiTurn && history.length > 1) {
+      this.chatHistoryEl.classList.remove('is-hidden');
+      // Show previous turns (excluding the latest passenger line which is highlighted in the main bubble)
+      const prior = history.slice(Math.max(0, history.length - 5), history.length - 1);
+      for (const item of prior) {
+        const row = document.createElement('div');
+        row.className = `chat-history-item ${item.sender === 'driver' ? 'is-driver' : 'is-passenger'}`;
+        const who = document.createElement('span');
+        who.className = 'chat-history-who';
+        who.textContent = item.sender === 'driver' ? 'SEN:' : `${session.speakerName}:`;
+        const msg = document.createElement('span');
+        msg.textContent = item.text;
+        row.append(who, msg);
+        this.chatHistoryEl.appendChild(row);
+      }
+      requestAnimationFrame(() => {
+        this.chatHistoryEl.scrollTop = this.chatHistoryEl.scrollHeight;
+      });
+    } else {
+      this.chatHistoryEl.classList.add('is-hidden');
+    }
+
     this.choicesWrap.replaceChildren();
 
-    if (session.awaitingContinue) {
+    const isMultiTurn = Boolean(session.allowMultiTurn);
+    this.continueBtn.textContent = session.continueLabel ?? (isMultiTurn ? 'YOLA DEVAM' : 'DEVAM');
+    this.continueBtn.classList.toggle('is-compact', isMultiTurn && !session.awaitingContinue);
+
+    if (session.awaitingContinue && !isMultiTurn) {
       this.choicesWrap.style.display = 'none';
       this.freeChatForm.style.display = 'none';
       this.continueBtn.style.display = 'inline-flex';
     } else {
-      this.choicesWrap.style.display = 'flex';
-      this.continueBtn.style.display = 'none';
+      this.choicesWrap.style.display = session.choices.length > 0 ? 'flex' : 'none';
+      this.continueBtn.style.display = isMultiTurn ? 'inline-flex' : 'none';
       session.choices.forEach((choice, i) => {
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -259,6 +294,9 @@ export class DialogueModal {
       });
 
       this.freeChatForm.style.display = session.allowFreeChat ? 'flex' : 'none';
+      this.freeChatInput.placeholder = isMultiTurn
+        ? 'İstediğini yaz, sohbete devam et...'
+        : 'Serbest konuş: kendi cevabını yaz...';
       this.micBtn.style.display = isSpeechRecognitionSupported() ? 'flex' : 'none';
     }
 

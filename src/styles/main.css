@@ -2210,6 +2210,42 @@ li {
   text-transform: uppercase;
 }
 
+.chat-history-log {
+  max-height: 76px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  background: rgba(245, 237, 218, 0.88);
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  font-size: 12.5px;
+  line-height: 1.25;
+}
+
+.chat-history-log.is-hidden {
+  display: none;
+}
+
+.chat-history-item {
+  display: flex;
+  gap: 5px;
+  color: var(--ink);
+}
+
+.chat-history-item.is-driver .chat-history-who {
+  color: var(--ankara-blue);
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
+.chat-history-item.is-passenger .chat-history-who {
+  color: var(--copper);
+  font-weight: 800;
+  flex-shrink: 0;
+}
+
 .speech-bubble {
   position: relative;
   background: #ffffff;
@@ -2357,6 +2393,11 @@ li {
   padding: 10px;
   font-size: 21px;
   letter-spacing: 0.8px;
+}
+
+.continue-big-btn.is-compact {
+  padding: 7px 10px;
+  font-size: 16px;
 }
 
 /* ==================== NATIVE <dialog> MODALS ==================== */
