@@ -249,6 +249,9 @@ export class GameSimulation {
   tagOffers: TagRideOffer[] = [];
   rival: RivalEncounter | null = null;
   private rivalProfile: RivalProfile | null = null;
+  private tagCarEdgeId = -1;
+  private tagCarForward = true;
+  private tagCarT = 0.5;
   private activeEvent: RoadEventState | null = null;
 
   // Timers & counters
@@ -388,8 +391,8 @@ export class GameSimulation {
   }
 
   getCurrentRouteColor(): string {
-    if (this.rival) return '#22d970';
-    // Clearly visible vivid blue road navigation line for Taxi, TAG & custom GPS routes!
+    if (this.rival && this.rival.kind !== 'taxi_catch_tag') return '#22d970';
+    // Vivid blue GPS route color for minimap navigation
     return '#2a8cff';
   }
 
@@ -400,7 +403,7 @@ export class GameSimulation {
     let destinationName = '';
     let markerKind: GpsGuidanceState['markerKind'] = 'custom_blue';
 
-    if (this.rival) {
+    if (this.rival && this.rival.kind !== 'taxi_catch_tag') {
       targetX = this.rival.safeZoneX;
       targetZ = this.rival.safeZoneZ;
       destKey = `rival:${Math.round(targetX)},${Math.round(targetZ)}`;
@@ -572,8 +575,8 @@ export class GameSimulation {
     this.pickupLockedUid = null;
     this.incomingRadioCall = null;
     this.nextRadioCallSec = this.elapsedSec + 24;
-    // Reduced ~50% NPC traffic density for smoother, congestion-free arcade driving!
-    const targetTraffic = difficulty === 'easy' ? 9 : difficulty === 'hard' ? 14 : 11;
+    // Light, breezy NPC traffic density so Ankara streets stay mostly clear and free of jams!
+    const targetTraffic = difficulty === 'easy' ? 4 : difficulty === 'hard' ? 8 : 6;
     this.trafficCars = [];
     this.syncTrafficPool(targetTraffic);
     this.recenterPedestriansAroundPlayer();
@@ -595,7 +598,7 @@ export class GameSimulation {
       );
     }
 
-    this.nextRivalCheckSec = this.elapsedSec + (career === 'tag' ? 28 : 42);
+    this.nextRivalCheckSec = this.elapsedSec + (career === 'tag' ? 28 : 16);
     this.nextEventSec = this.elapsedSec + 42;
     this.lastTagOfferTime = this.elapsedSec;
     this.lastPassengerSpawn = this.elapsedSec;
@@ -1331,7 +1334,10 @@ export class GameSimulation {
       rivalCar: this.rival
         ? { x: this.rival.carX, z: this.rival.carZ, angle: this.rival.carAngle, isTagRival: this.rival.isTagRival }
         : null,
-      safeZone: this.rival ? { x: this.rival.safeZoneX, z: this.rival.safeZoneZ, radius: 14 } : null,
+      safeZone:
+        this.rival && this.rival.kind !== 'taxi_catch_tag'
+          ? { x: this.rival.safeZoneX, z: this.rival.safeZoneZ, radius: 14 }
+          : null,
     });
 
     if (nowMs - this.lastMinimapPush > 33) {
@@ -1884,31 +1890,99 @@ export class GameSimulation {
     this.recenterPedestriansAroundPlayer();
   }
 
+  private pickSafeSidewalkPedestrianPath(
+    minDist: number,
+    maxDist: number
+  ): { startX: number; startZ: number; endX: number; endZ: number; length: number } | null {
+    // 1. Try validated sidewalk stretches strictly outside road lanes & intersection hubs
+    for (let attempt = 0; attempt < 22; attempt++) {
+      const eid = this.pickNearbyOsmEdge(minDist, maxDist);
+      const e = OSM_EDGES[eid];
+      if (!e || e.clsCode >= 5 || e.length < 24) continue;
+      const trimU = getNodeHubRadius(e.u) + 3.4;
+      const trimV = getNodeHubRadius(e.v) + 3.4;
+      const usable = e.length - trimU - trimV;
+      if (usable < 5.5) continue;
+
+      const tx = (e.bx - e.ax) / e.length;
+      const tz = (e.bz - e.az) / e.length;
+      const nx = Math.cos(e.angle);
+      const nz = -Math.sin(e.angle);
+
+      for (const side of attempt % 2 === 0 ? [1, -1] : [-1, 1]) {
+        const off = e.width * 0.5 + 1.65;
+        const span = Math.min(usable, 22);
+        const s0 = trimU + Math.random() * Math.max(0.1, usable - span);
+        const s1 = s0 + span;
+        const startX = e.ax + tx * s0 + nx * off * side;
+        const startZ = e.az + tz * s0 + nz * off * side;
+        const endX = e.ax + tx * s1 + nx * off * side;
+        const endZ = e.az + tz * s1 + nz * off * side;
+
+        let allSafe = true;
+        for (let k = 0; k <= 4; k++) {
+          const frac = k * 0.25;
+          const px = startX + (endX - startX) * frac;
+          const pz = startZ + (endZ - startZ) * frac;
+          if (!isValidSidewalkSpawn(px, pz)) {
+            allSafe = false;
+            break;
+          }
+        }
+        if (allSafe) {
+          return { startX, startZ, endX, endZ, length: span };
+        }
+      }
+    }
+
+    // 2. Fallback: validated taxi stands, landmark sidewalks & safe pickup anchors (NEVER on roads)
+    if (this.anchors.length > 0) {
+      let bestAnchor: SidewalkAnchor | null = null;
+      let bestScore = Infinity;
+      for (let i = 0; i < this.anchors.length; i++) {
+        const a = this.anchors[i];
+        const d = Math.hypot(a.x - this.playerX, a.z - this.playerZ);
+        if (d < minDist || d > maxDist + 60) continue;
+        if (!isValidSidewalkSpawn(a.x, a.z)) continue;
+        const score = Math.abs(d - (minDist + maxDist) * 0.45) + Math.random() * 55;
+        if (score < bestScore) {
+          bestScore = score;
+          bestAnchor = a;
+        }
+      }
+      if (bestAnchor) {
+        return {
+          startX: bestAnchor.x,
+          startZ: bestAnchor.z,
+          endX: bestAnchor.x,
+          endZ: bestAnchor.z,
+          length: 10,
+        };
+      }
+    }
+    return null;
+  }
+
   private recenterPedestriansAroundPlayer(): void {
     const colors = ['#d94f3d', '#3e78b2', '#529457', '#d99e2b', '#87519c', '#384654', '#c96f4b'];
-    const targetCount = 34;
-    while (this.pedestrians.length < targetCount) {
+    const targetCount = 26;
+    let guard = 0;
+    while (this.pedestrians.length < targetCount && guard++ < targetCount * 3) {
       const i = this.pedestrians.length;
-      const eid = this.pickNearbyOsmEdge(16, 175);
-      const e = OSM_EDGES[eid];
-      const side = i % 2 === 0 ? 1 : -1;
-      const nx = Math.cos(e.angle) * (e.width * 0.5 + 1.2) * side;
-      const nz = -Math.sin(e.angle) * (e.width * 0.5 + 1.2) * side;
-      const startX = e.ax + nx;
-      const startZ = e.az + nz;
-      const endX = e.bx + nx;
-      const endZ = e.bz + nz;
+      const seg = this.pickSafeSidewalkPedestrianPath(16, 175);
+      if (!seg) break;
+      const t = Math.random();
       this.pedestrians.push({
         id: this.nextEntityId++,
-        startX,
-        startZ,
-        endX,
-        endZ,
-        x: startX,
-        z: startZ,
-        t: Math.random(),
+        startX: seg.startX,
+        startZ: seg.startZ,
+        endX: seg.endX,
+        endZ: seg.endZ,
+        x: seg.startX + (seg.endX - seg.startX) * t,
+        z: seg.startZ + (seg.endZ - seg.startZ) * t,
+        t,
         dir: Math.random() > 0.5 ? 1 : -1,
-        speed: (2.2 + Math.random() * 1.4) / Math.max(10, e.length),
+        speed: seg.startX === seg.endX && seg.startZ === seg.endZ ? 0 : (1.9 + Math.random() * 1.1) / Math.max(6, seg.length),
         color: colors[i % colors.length],
         phase: Math.random() * 6,
       });
@@ -1917,31 +1991,38 @@ export class GameSimulation {
 
   private updatePedestrians(dt: number): void {
     for (const p of this.pedestrians) {
-      p.t += p.dir * p.speed * dt;
-      if (p.t >= 1) {
-        p.t = 1;
-        p.dir = -1;
-      } else if (p.t <= 0) {
-        p.t = 0;
-        p.dir = 1;
+      if (p.speed > 0) {
+        p.t += p.dir * p.speed * dt;
+        if (p.t >= 1) {
+          p.t = 1;
+          p.dir = -1;
+        } else if (p.t <= 0) {
+          p.t = 0;
+          p.dir = 1;
+        }
+        p.x = p.startX + (p.endX - p.startX) * p.t;
+        p.z = p.startZ + (p.endZ - p.startZ) * p.t;
+        p.phase += dt * 6.5;
+      } else {
+        p.phase += dt * 1.8;
       }
-      p.x = p.startX + (p.endX - p.startX) * p.t;
-      p.z = p.startZ + (p.endZ - p.startZ) * p.t;
-      p.phase += dt * 7;
 
-      // Recycle pedestrians that drift far away into the player's current Ankara district
-      if (Math.hypot(p.x - this.playerX, p.z - this.playerZ) > 250) {
-        const eid = this.pickNearbyOsmEdge(45, 175);
-        const e = OSM_EDGES[eid];
-        const side = p.id % 2 === 0 ? 1 : -1;
-        const nx = Math.cos(e.angle) * (e.width * 0.5 + 1.2) * side;
-        const nz = -Math.sin(e.angle) * (e.width * 0.5 + 1.2) * side;
-        p.startX = e.ax + nx;
-        p.startZ = e.az + nz;
-        p.endX = e.bx + nx;
-        p.endZ = e.bz + nz;
-        p.t = 0.5;
-        p.speed = (2.2 + Math.random() * 1.4) / Math.max(10, e.length);
+      // Recycle pedestrians that drift far away into validated sidewalks/stands around the player
+      if (Math.hypot(p.x - this.playerX, p.z - this.playerZ) > 235) {
+        const seg = this.pickSafeSidewalkPedestrianPath(45, 175);
+        if (seg) {
+          p.startX = seg.startX;
+          p.startZ = seg.startZ;
+          p.endX = seg.endX;
+          p.endZ = seg.endZ;
+          p.t = 0.5;
+          p.x = (seg.startX + seg.endX) * 0.5;
+          p.z = (seg.startZ + seg.endZ) * 0.5;
+          p.speed =
+            seg.startX === seg.endX && seg.startZ === seg.endZ
+              ? 0
+              : (1.9 + Math.random() * 1.1) / Math.max(6, seg.length);
+        }
       }
     }
   }
@@ -2152,11 +2233,17 @@ export class GameSimulation {
         targetSpd *= gapRatio;
       }
 
-      // Fast deadlock guard: never allow cars to stagnate & congest intersections!
+      // Fast deadlock & intersection-clear guard: never allow cars to stagnate or block intersections!
       if (!redLightStop && !blockedByPlayer && car.speed < 1.1 && targetSpd < 1.4) {
         car.stuckTimer += dt;
-        if (car.stuckTimer > 2.4) {
-          targetSpd = Math.max(targetSpd, 6.2);
+        if (car.stuckTimer > 4.2) {
+          const eid = this.pickNearbyOsmEdge(115, 240);
+          this.placeTrafficCarOnEdge(car, eid, Math.random() > 0.5);
+          car.stuckTimer = 0;
+          continue;
+        }
+        if (car.stuckTimer > 2.2) {
+          targetSpd = Math.max(targetSpd, 7.0);
         }
       } else {
         car.stuckTimer = Math.max(0, car.stuckTimer - dt * 2);
@@ -2609,10 +2696,8 @@ export class GameSimulation {
               : this.difficulty === 'easy'
               ? 0.48
               : 0.7
-            : this.difficulty === 'easy'
-            ? 0.35
-            : 0.52;
-        this.nextRivalCheckSec = this.elapsedSec + (this.career === 'tag' ? 42 : 58);
+            : 0.88;
+        this.nextRivalCheckSec = this.elapsedSec + (this.career === 'tag' ? 42 : 28);
         if (Math.random() < chance) {
           this.triggerRivalEncounter();
         }
@@ -2623,28 +2708,79 @@ export class GameSimulation {
     const riv = this.rival;
     riv.timeRemaining -= dt;
 
-    // Non-violent humorous Taxi-vs-TAG friendly checkpoint dash!
-    if (riv.kind === 'taxi_vs_tag_race') {
-      const rx = riv.safeZoneX - riv.carX;
-      const rz = riv.safeZoneZ - riv.carZ;
-      const rDist = Math.hypot(rx, rz) || 1;
-      const desiredR = Math.atan2(rx, rz);
-      let rdiff = desiredR - riv.carAngle;
-      while (rdiff > Math.PI) rdiff -= Math.PI * 2;
-      while (rdiff < -Math.PI) rdiff += Math.PI * 2;
-      riv.carAngle += rdiff * Math.min(1, dt * 4.5);
-      const pace = this.difficulty === 'hard' ? 19 : this.difficulty === 'easy' ? 13 : 16;
-      const nextRx = riv.carX + Math.sin(riv.carAngle) * pace * dt;
-      const nextRz = riv.carZ + Math.cos(riv.carAngle) * pace * dt;
-      const clampedR = constrainPointToDrivableRoad(nextRx, nextRz, 0.9);
-      riv.carX = clampedR.clamped ? clampedR.x : nextRx;
-      riv.carZ = clampedR.clamped ? clampedR.z : nextRz;
-      riv.tension = Math.min(100, Math.max(0, Math.round(((30 - riv.timeRemaining) / 30) * 100)));
+    // Arcade Taxi-mode open-world TAG chase: visually spot the roaming green TAG car, chase & catch it directly for cash!
+    if (riv.kind === 'taxi_catch_tag') {
+      const distBefore = Math.hypot(this.playerX - riv.carX, this.playerZ - riv.carZ);
+      const isBeingChased = distBefore < 52;
+      const cruiseSpeed = isBeingChased
+        ? this.difficulty === 'hard'
+          ? 20.5
+          : this.difficulty === 'easy'
+          ? 14.5
+          : 17.5
+        : 12.0;
 
-      const safeDist = Math.hypot(this.playerX - riv.safeZoneX, this.playerZ - riv.safeZoneZ);
-      if (safeDist < 17) {
-        const rp = this.rivalProfile ?? RIVAL_PROFILES[0];
-        const bonus = 110;
+      const edge = OSM_EDGES[this.tagCarEdgeId];
+      if (edge && edge.length > 0.5) {
+        this.tagCarT += (cruiseSpeed * dt) / Math.max(4, edge.length);
+        if (this.tagCarT >= 1) {
+          const arrivedNode = this.tagCarForward ? edge.v : edge.u;
+          const prevNode = this.tagCarForward ? edge.u : edge.v;
+          const adj = OSM_ADJ[arrivedNode] ?? [];
+          let bestNb = adj[0];
+          let bestScore = -Infinity;
+          for (let i = 0; i < adj.length; i++) {
+            const nb = adj[i];
+            if (nb.to === prevNode && adj.length > 1) continue;
+            const nextPos = OSM_NODES[nb.to];
+            if (!nextPos) continue;
+            const dFromPlayer = Math.hypot(nextPos.x - this.playerX, nextPos.z - this.playerZ);
+            // When chased, prefer roads leading away from the taxi while staying on major streets; otherwise cruise naturally
+            const score = (isBeingChased ? dFromPlayer * 0.45 : -Math.abs(dFromPlayer - 65) * 0.25) + Math.random() * 24;
+            if (score > bestScore) {
+              bestScore = score;
+              bestNb = nb;
+            }
+          }
+          if (bestNb) {
+            const nextEdge = OSM_EDGES[bestNb.edgeId];
+            if (nextEdge) {
+              this.tagCarEdgeId = bestNb.edgeId;
+              this.tagCarForward = nextEdge.u === arrivedNode;
+              this.tagCarT = 0.02;
+            }
+          } else {
+            this.tagCarForward = !this.tagCarForward;
+            this.tagCarT = 0.05;
+          }
+        }
+
+        const curEdge = OSM_EDGES[this.tagCarEdgeId] ?? edge;
+        const u = this.tagCarForward ? curEdge.u : curEdge.v;
+        const v = this.tagCarForward ? curEdge.v : curEdge.u;
+        const na = OSM_NODES[u];
+        const nb = OSM_NODES[v];
+        if (na && nb) {
+          const ang = Math.atan2(nb.x - na.x, nb.z - na.z);
+          const laneOff = Math.min(3.1, Math.max(1.6, curEdge.width * 0.22));
+          const targetX = na.x + (nb.x - na.x) * this.tagCarT - Math.cos(ang) * laneOff;
+          const targetZ = na.z + (nb.z - na.z) * this.tagCarT + Math.sin(ang) * laneOff;
+          let adiff = ang - riv.carAngle;
+          while (adiff > Math.PI) adiff -= Math.PI * 2;
+          while (adiff < -Math.PI) adiff += Math.PI * 2;
+          riv.carAngle += adiff * Math.min(1, dt * 8);
+          riv.carX += (targetX - riv.carX) * Math.min(1, dt * 10);
+          riv.carZ += (targetZ - riv.carZ) * Math.min(1, dt * 10);
+        }
+      }
+
+      const dist = Math.hypot(this.playerX - riv.carX, this.playerZ - riv.carZ);
+      riv.distanceMeters = Math.max(0, Math.round(dist * 1.4));
+      riv.tension = Math.max(0, Math.min(100, Math.round((1 - Math.min(dist, 85) / 85) * 100)));
+
+      // Direct arcade catch! Instant money reward without any blocking popup!
+      if (dist <= 7.8) {
+        const bonus = riv.rewardAmount ?? 150;
         this.profile.money += bonus;
         this.profile.totalEarned += bonus;
         this.sessionEarned += bonus;
@@ -2653,32 +2789,23 @@ export class GameSimulation {
         saveProfile(this.profile);
         this.callbacks.onProfileChanged(this.profile);
         sound.playCash();
-        this.emitFloat(`YARIŞ +₺${bonus}`, this.playerX, this.playerZ, '#28f085');
+        sound.playHorn(false);
+        this.emitFloat(`TAG YAKALANDI +₺${bonus}`, riv.carX, riv.carZ, '#28f085');
+        this.callbacks.onToast(`TAG aracını yakaladın! +₺${bonus} ödül kazandın!`, 'gold');
         this.rival = null;
         this.rivalProfile = null;
-        this.callbacks.onRivalOutcome({
-          won: true,
-          peaceful: true,
-          title: 'ANKARA DOSTLUK YARIŞI SENİN!',
-          message: `${riv.rivalName} güldü: "Helal olsun kaptan, Ankara yolları senden sorulur! Çaylar benden!"`,
-          bonusOrFine: bonus,
-          rival: rp,
-        });
+        this.tagCarEdgeId = -1;
+        this.nextRivalCheckSec = this.elapsedSec + 32;
         this.pushHudSnapshot();
         return;
       }
-      if (riv.timeRemaining <= 0 || rDist < 12) {
-        const rp = this.rivalProfile ?? RIVAL_PROFILES[0];
+
+      // Quietly despawn if time runs out or player drives far away (no popup, no penalty)
+      if (riv.timeRemaining <= 0 || dist > 230) {
         this.rival = null;
         this.rivalProfile = null;
-        this.callbacks.onRivalOutcome({
-          won: false,
-          peaceful: true,
-          title: 'BU SEFER TAG ÖNCE VARDI!',
-          message: `${riv.rivalName}: "Hafif farkla geçtim kaptan, rövanşı Kızılay'da yaparız!"`,
-          bonusOrFine: 0,
-          rival: rp,
-        });
+        this.tagCarEdgeId = -1;
+        this.nextRivalCheckSec = this.elapsedSec + 24;
         this.pushHudSnapshot();
       }
       return;
@@ -2785,85 +2912,43 @@ export class GameSimulation {
     const rx = snappedR.projX;
     const rz = snappedR.projZ;
 
-    // In Taxi mode: optional, short, humorous non-violent Taxi-vs-TAG arcade checkpoint rivalry!
+    // In Taxi mode: spawn a visible roaming green TAG vehicle on a nearby road (NO race popup!)
     if (this.career === 'taxi') {
-      const tagRivalName = rp.name.includes('TAG') ? rp.name : `Turbo ${rp.name.split(' ')[0]} (TAG)`;
-      const challengeLine = `"Selam kaptan! Bakalım sarı taksi mi daha hızlı yoksa benim TAG mı? ${sz.name} meydanına çayına kısa bir dostluk yarışı var mısın?"`;
+      const eid = this.pickNearbyOsmEdge(32, 85);
+      const edge = OSM_EDGES[eid];
+      const spawnX = edge ? edge.mx : rx;
+      const spawnZ = edge ? edge.mz : rz;
+      const spawnAng = edge ? edge.angle : this.playerAngle;
+      const rewardAmount = this.difficulty === 'hard' ? 185 : this.difficulty === 'easy' ? 120 : 150;
+      const tagRivalName = `Sivil TAG Aracı`;
+
+      this.tagCarEdgeId = eid;
+      this.tagCarForward = Math.random() > 0.5;
+      this.tagCarT = 0.5;
+
       this.rival = {
         active: true,
-        kind: 'taxi_vs_tag_race',
+        kind: 'taxi_catch_tag',
         isTagRival: true,
         rivalName: tagRivalName,
-        rivalTitle: 'İddialı Ankara TAG Sürücüsü',
+        rivalTitle: 'Ankara TAG Aracı',
         rivalPortrait: rp.portrait,
-        carX: rx,
-        carZ: rz,
-        carAngle: this.playerAngle,
-        tension: 20,
-        safeZoneX: sz.x,
-        safeZoneZ: sz.z,
-        safeZoneName: sz.name,
-        timeRemaining: 30,
-        openingLine: challengeLine,
+        carX: spawnX,
+        carZ: spawnZ,
+        carAngle: spawnAng,
+        rewardAmount,
+        distanceMeters: Math.round(Math.hypot(spawnX - this.playerX, spawnZ - this.playerZ) * 1.4),
+        tension: 25,
+        safeZoneX: spawnX,
+        safeZoneZ: spawnZ,
+        safeZoneName: '',
+        timeRemaining: 58,
+        openingLine: '',
         lastTauntTime: this.elapsedSec,
       };
-      this.dialogueActive = true;
-      this.playerSpeed *= 0.25;
-      sound.playRivalAlert();
-      let acceptedChallenge = false;
-      const session: DialogueSession = {
-        kind: 'rival_intro',
-        locationCaption: `MİZAHİ TAKSİ · TAG REKABETİ (${getDistrictAtPosition(this.playerX, this.playerZ).name.toLocaleUpperCase('tr-TR')})`,
-        speakerName: `${tagRivalName} · TAG`,
-        speakerPortrait: rp.portrait,
-        speakerMood: 'smug',
-        driverMood: 'neutral',
-        text: challengeLine,
-        subInfo: `İsteğe bağlı kısa arcade meydan okuma · Hedef: ${sz.name} (+₺110 ödül)`,
-        choices: [
-          {
-            id: 'tx_race_go',
-            label: `Kabul! ${sz.name} meydanına çayına varım!`,
-            tone: 'accept',
-            reply: 'Harika! Kim yeşil meydana önce varırsa çayı kapar, iyi sürüşler kaptan!',
-            moodAfter: 'happy',
-            satisfactionDelta: 0,
-            resolvesRival: 'escape',
-          },
-          {
-            id: 'tx_race_pass',
-            label: 'Şimdi müşterim/mesaim var, başka sefere gardaş!',
-            tone: 'polite_reject',
-            reply: 'Eyvallah kaptan, hayırlı işler bol kazançlar! Kızılay’da yine denk geliriz.',
-            moodAfter: 'happy',
-            satisfactionDelta: 0,
-            resolvesRival: 'peaceful',
-          },
-        ],
-        allowFreeChat: false,
-        awaitingContinue: false,
-        onSelectChoice: (choice) => {
-          acceptedChallenge = choice.resolvesRival === 'escape';
-          session.text = choice.reply;
-          session.speakerMood = choice.moodAfter;
-          session.driverMood = 'happy';
-          session.awaitingContinue = true;
-          this.callbacks.onOpenDialogue({ ...session });
-        },
-        onContinue: () => {
-          this.closeDialogue();
-          if (acceptedChallenge) {
-            this.updateNavigationRoute(true);
-            this.callbacks.onToast(`Dostluk yarışı başladı! Yeşil hedefe (${sz.name}) ilk ulaş (+₺110)!`, 'gold');
-          } else {
-            this.rival = null;
-            this.rivalProfile = null;
-            this.callbacks.onToast('Rekabet nazikçe pas geçildi, mesaiye devam!', 'dark');
-          }
-          this.pushHudSnapshot();
-        },
-      };
-      this.callbacks.onOpenDialogue(session);
+      sound.playPhonePing();
+      this.callbacks.onToast(`Yakında bir TAG aracı göründü! Kovalayıp yakala (+₺${rewardAmount})!`, 'gold');
+      this.pushHudSnapshot();
       return;
     }
 

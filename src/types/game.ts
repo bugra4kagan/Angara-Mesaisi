@@ -420,7 +420,7 @@ export interface TaxiRadioCall {
 
 export interface RivalEncounter {
   active: boolean;
-  kind?: 'tag_vs_taxi' | 'taxi_vs_tag_race';
+  kind?: 'tag_vs_taxi' | 'taxi_catch_tag';
   rivalName: string;
   rivalTitle: string;
   rivalPortrait: PortraitSpec;
@@ -428,6 +428,8 @@ export interface RivalEncounter {
   carZ: number;
   carAngle: number;
   isTagRival?: boolean;
+  rewardAmount?: number;
+  distanceMeters?: number;
   tension: number; // 0..100
   safeZoneX: number;
   safeZoneZ: number;

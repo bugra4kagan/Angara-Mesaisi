@@ -450,6 +450,7 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
       const ly = toLocalY(b.z);
       ctx.save();
       ctx.translate(lx, ly);
+      // Matches CityRenderer's mesh.rotation.y = -b.rot 1:1 in 2D canvas coordinates
       ctx.rotate(b.rot);
       ctx.fillStyle = b.isOsm ? BLDG_OSM_FILL : BLDG_INFILL_FILL;
       ctx.fillRect(-bw * 0.5, -bd * 0.5, bw, bd);
@@ -460,12 +461,10 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
     }
   }
 
-  // 3. Synchronized Playable Road Network (1:1 widths + enlarged junction hubs matching the 3D world!)
+  // 3. Synchronized Playable Road Network (1:1 world-scale widths + sorted junction hubs matching the 3D world!)
   const minCls =
     mode === 'minimap'
-      ? zoom < 0.18
-        ? 1
-        : 0
+      ? 0
       : zoom < 0.095
       ? 3
       : zoom < 0.17
@@ -479,10 +478,9 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
   const junctionNodes = new Map<number, { x: number; z: number; cls: number; radiusPx: number }>();
 
   const roadCoreWidth = (cls: number, worldWidth?: number): number => {
-    const wWorld = worldWidth ?? ([9.4, 11.0, 13.2, 15.2, 17.2, 18.8][cls] ?? 9.4);
-    const minPx = [2.2, 2.8, 3.6, 4.4, 5.2, 6.0][cls] ?? 2.2;
-    const maxPx = [12.5, 14.5, 17.5, 20.5, 23.0, 25.0][cls] ?? 12.5;
-    return Math.max(minPx, Math.min(maxPx, wWorld * zoom));
+    const wWorld = worldWidth ?? ([8.2, 9.4, 11.0, 12.6, 14.2, 15.4][cls] ?? 8.2);
+    const minPx = mode === 'minimap' ? 1.8 : ([1.6, 2.1, 2.8, 3.6, 4.4, 5.2][cls] ?? 1.6);
+    return Math.max(minPx, wWorld * zoom);
   };
 
   for (let i = 0; i < edgesSource.length; i++) {
@@ -493,25 +491,27 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
 
     if (OSM_NODE_DEGREE[e.u] >= 3 && !junctionNodes.has(e.u)) {
       const nCls = Math.min(5, Math.max(0, OSM_NODE_MAX_CLS[e.u] || cls));
-      const rPx = Math.max(roadCoreWidth(nCls) * 0.54, Math.min(14.5, getNodeHubRadius(e.u) * zoom));
+      const rPx = Math.max(roadCoreWidth(nCls) * 0.52, getNodeHubRadius(e.u) * zoom);
       junctionNodes.set(e.u, { x: e.ax, z: e.az, cls: nCls, radiusPx: rPx });
     }
     if (OSM_NODE_DEGREE[e.v] >= 3 && !junctionNodes.has(e.v)) {
       const nCls = Math.min(5, Math.max(0, OSM_NODE_MAX_CLS[e.v] || cls));
-      const rPx = Math.max(roadCoreWidth(nCls) * 0.54, Math.min(14.5, getNodeHubRadius(e.v) * zoom));
+      const rPx = Math.max(roadCoreWidth(nCls) * 0.52, getNodeHubRadius(e.v) * zoom);
       junctionNodes.set(e.v, { x: e.bx, z: e.bz, cls: nCls, radiusPx: rPx });
     }
   }
 
+  const sortedJunctions = Array.from(junctionNodes.values()).sort((a, b) => a.cls - b.cls);
+
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Pass 3A: Road border casings + circular intersection hub casings
+  // Pass 3A: Road border casings + circular intersection hub casings (sorted low -> high road class)
   for (let cls = minCls; cls <= 5; cls++) {
     const list = buckets[cls];
     if (list.length === 0) continue;
     const core = roadCoreWidth(cls, list[0].width);
-    const casingExtra = cls >= 3 ? 2.2 : 1.8;
+    const casingExtra = cls >= 3 ? 2.2 : 1.7;
     ctx.strokeStyle = ROAD_CASING[cls] ?? '#d1d7de';
     ctx.lineWidth = core + casingExtra;
     ctx.beginPath();
@@ -523,17 +523,18 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
     ctx.stroke();
   }
 
-  for (const jn of junctionNodes.values()) {
+  for (let i = 0; i < sortedJunctions.length; i++) {
+    const jn = sortedJunctions[i];
     const lx = toLocalX(jn.x);
     const ly = toLocalY(jn.z);
-    const casingPad = jn.cls >= 3 ? 1.15 : 0.95;
+    const casingPad = jn.cls >= 3 ? 1.15 : 0.9;
     ctx.fillStyle = ROAD_CASING[jn.cls] ?? '#d1d7de';
     ctx.beginPath();
     ctx.arc(lx, ly, jn.radiusPx + casingPad, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Pass 3B: Bright road interiors + seamless intersection hub plazas
+  // Pass 3B: Bright road interiors + seamless intersection hub plazas (sorted low -> high road class)
   for (let cls = minCls; cls <= 5; cls++) {
     const list = buckets[cls];
     if (list.length === 0) continue;
@@ -548,7 +549,8 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
     ctx.stroke();
   }
 
-  for (const jn of junctionNodes.values()) {
+  for (let i = 0; i < sortedJunctions.length; i++) {
+    const jn = sortedJunctions[i];
     const lx = toLocalX(jn.x);
     const ly = toLocalY(jn.z);
     ctx.fillStyle = ROAD_FILL[jn.cls] ?? '#ffffff';
@@ -791,19 +793,27 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
     drawTeardropPin(ctx, toScreenX(previewTarget.x, previewTarget.z), toScreenY(previewTarget.x, previewTarget.z), '#1a73e8', '#ffffff', 1.12, pulsePhase);
   }
 
-  // 9. Rival Warning Pin (rotates accurately with world)
+  // 9. Spotted TAG Vehicle (emerald green target) or Rival Taxi Warning Pin (red)
   if (rival && rival.active) {
     const rx = toScreenX(rival.carX, rival.carZ);
     const ry = toScreenY(rival.carX, rival.carZ);
     const cx = mode === 'minimap' ? Math.max(10, Math.min(W - 10, rx)) : rx;
     const cy = mode === 'minimap' ? Math.max(10, Math.min(H - 10, ry)) : ry;
+    const isCatchTag = rival.kind === 'taxi_catch_tag';
+    if (isCatchTag) {
+      ctx.strokeStyle = 'rgba(22, 163, 74, 0.45)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 7 + pulsePhase * 5, 0, Math.PI * 2);
+      ctx.stroke();
+    }
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.arc(cx, cy, 6.4, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 6.6, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = '#dc2626';
+    ctx.fillStyle = isCatchTag ? '#16a34a' : '#dc2626';
     ctx.beginPath();
-    ctx.arc(cx, cy, 4.6, 0, Math.PI * 2);
+    ctx.arc(cx, cy, 4.7, 0, Math.PI * 2);
     ctx.fill();
   }
 

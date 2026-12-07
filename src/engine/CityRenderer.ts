@@ -3,6 +3,8 @@ import {
   ANKARA_LANDMARKS,
   CHUNK_SIZE,
   ChunkData,
+  OSM_ADJ,
+  OSM_EDGES,
   OSM_NODE_DEGREE,
   OSM_NODE_MAX_CLS,
   OSM_NODE_MAX_WIDTH,
@@ -139,7 +141,11 @@ const WATER_MAT = new THREE.MeshStandardMaterial({
 
 // Shared unit geometries for blazing-fast chunk building / zero geometry churn
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
-const UNIT_PYRAMID = new THREE.ConeGeometry(0.72, 1, 4);
+// Pre-rotated axis-aligned 4-sloped classic Ankara hipped roof ("kırma çatı") so base aligns 1:1 with rectangular walls!
+const UNIT_HIP_ROOF = new THREE.CylinderGeometry(0.28, Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4);
+const UNIT_HIP_ROOF_OUTLINE = new THREE.CylinderGeometry(0.32, Math.SQRT1_2 * 1.045, 1.05, 4).rotateY(Math.PI / 4);
+const CHIMNEY_MAT = new THREE.MeshStandardMaterial({ color: '#a84932', roughness: 0.88 });
+const PARAPET_CAP_MAT = new THREE.MeshStandardMaterial({ color: '#dfd2b8', roughness: 0.86 });
 const TREE_TRUNK_GEO = new THREE.CylinderGeometry(0.24, 0.34, 2.2, 8);
 const TREE_CROWN_GEO = new THREE.SphereGeometry(1.72, 12, 10);
 const TREE_CROWN_OUTLINE_GEO = new THREE.SphereGeometry(1.88, 12, 10);
@@ -265,6 +271,310 @@ function createVehicleHeadingArrow(): { group: THREE.Group; fillMat: THREE.MeshB
   return { group, fillMat };
 }
 
+function makeRoundedRectShape(w: number, l: number, r: number): THREE.Shape {
+  const hw = w * 0.5;
+  const hl = l * 0.5;
+  const rr = Math.min(r, hw * 0.9, hl * 0.9);
+  const s = new THREE.Shape();
+  s.moveTo(-hw + rr, -hl);
+  s.lineTo(hw - rr, -hl);
+  s.quadraticCurveTo(hw, -hl, hw, -hl + rr);
+  s.lineTo(hw, hl - rr);
+  s.quadraticCurveTo(hw, hl, hw - rr, hl);
+  s.lineTo(-hw + rr, hl);
+  s.quadraticCurveTo(-hw, hl, -hw, hl - rr);
+  s.lineTo(-hw, -hl + rr);
+  s.quadraticCurveTo(-hw, -hl, -hw + rr, -hl);
+  return s;
+}
+
+let cachedSoftShadowTex: THREE.CanvasTexture | null = null;
+function getSoftCarShadowTexture(): THREE.CanvasTexture {
+  if (cachedSoftShadowTex) return cachedSoftShadowTex;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(64, 64, 16, 64, 64, 60);
+  g.addColorStop(0, 'rgba(10, 14, 24, 0.56)');
+  g.addColorStop(0.68, 'rgba(10, 14, 24, 0.34)');
+  g.addColorStop(1, 'rgba(10, 14, 24, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  cachedSoftShadowTex = tex;
+  return tex;
+}
+
+function createHeadlightBeamMesh(width: number, length: number): THREE.Mesh {
+  const beamGeo = new THREE.PlaneGeometry(width * 1.6, 7.2);
+  const beamCanvas = document.createElement('canvas');
+  beamCanvas.width = 64;
+  beamCanvas.height = 128;
+  const bctx = beamCanvas.getContext('2d')!;
+  // Note: rotateX(-PI/2) maps canvas top (y=0) to -Z (near bumper) and bottom (y=128) to +Z (far ahead)
+  const grad = bctx.createLinearGradient(32, 0, 32, 128);
+  grad.addColorStop(0, 'rgba(255, 244, 185, 0.62)');
+  grad.addColorStop(0.55, 'rgba(255, 232, 145, 0.22)');
+  grad.addColorStop(1, 'rgba(255, 232, 145, 0)');
+  bctx.fillStyle = grad;
+  bctx.beginPath();
+  bctx.moveTo(18, 0);
+  bctx.lineTo(46, 0);
+  bctx.lineTo(64, 128);
+  bctx.lineTo(0, 128);
+  bctx.closePath();
+  bctx.fill();
+  const beamTex = new THREE.CanvasTexture(beamCanvas);
+  const beamMat = new THREE.MeshBasicMaterial({
+    map: beamTex,
+    transparent: true,
+    opacity: 0.7,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const beam = new THREE.Mesh(beamGeo, beamMat);
+  beam.rotation.x = -Math.PI / 2;
+  beam.position.set(0, 0.12, length / 2 + 3.5);
+  beam.name = 'headlightBeam';
+  return beam;
+}
+
+/**
+ * Stylized, clean 2.5D arcade yellow Ankara Taxi mesh:
+ * rounded beveled bodywork, crisp comic ink outline, panoramic dark glass with sheen,
+ * side mirrors, checkered door stripes, chrome bumpers/grille, glowing TAKSİ roof lightbox,
+ * alloy-rimmed tires, and bright warm headlights + wrap-around red tail lights.
+ */
+function createStylizedTaxiMesh(
+  bodyColor: string,
+  accentColor: string,
+  style: 'sedan' | 'hatchback' | 'sport' | 'suv' | 'vip',
+  textures: ComicTextureLibrary
+): THREE.Group {
+  const group = new THREE.Group();
+  const length = style === 'hatchback' ? 3.85 : style === 'suv' ? 4.45 : style === 'vip' ? 4.5 : 4.25;
+  const width = style === 'suv' ? 2.24 : 2.12;
+  const bodyH = style === 'suv' ? 0.8 : 0.72;
+  const taxiYellow = bodyColor || '#ffbf00';
+
+  // 1. Soft rounded ground shadow
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(width + 1.15, length + 1.15),
+    new THREE.MeshBasicMaterial({
+      map: getSoftCarShadowTexture(),
+      transparent: true,
+      depthWrite: false,
+    })
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.05;
+  group.add(shadow);
+
+  // 2. Sculpted rounded lower chassis + crisp dark comic outline shell
+  const bodyShape = makeRoundedRectShape(width, length, 0.44);
+  const chassisGeo = new THREE.ExtrudeGeometry(bodyShape, {
+    depth: bodyH * 0.84,
+    bevelEnabled: true,
+    bevelThickness: 0.12,
+    bevelSize: 0.09,
+    bevelSegments: 3,
+    curveSegments: 8,
+  });
+  chassisGeo.rotateX(-Math.PI / 2);
+
+  const paintMat = new THREE.MeshStandardMaterial({
+    color: taxiYellow,
+    roughness: 0.34,
+    metalness: 0.12,
+  });
+  const chassisMesh = new THREE.Mesh(chassisGeo, paintMat);
+  chassisMesh.position.y = 0.27;
+  group.add(chassisMesh);
+
+  const outlineGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(width + 0.08, length + 0.08, 0.48), {
+    depth: bodyH * 0.88,
+    bevelEnabled: true,
+    bevelThickness: 0.14,
+    bevelSize: 0.12,
+    bevelSegments: 2,
+    curveSegments: 8,
+  });
+  outlineGeo.rotateX(-Math.PI / 2);
+  const chassisOutline = new THREE.Mesh(outlineGeo, OUTLINE_MAT);
+  chassisOutline.position.y = 0.25;
+  group.add(chassisOutline);
+
+  // Sculpted sunlit hood & trunk top accent plate (textured comic shine + checkered edge!)
+  const hoodDeck = new THREE.Mesh(
+    new THREE.BoxGeometry(width * 0.82, 0.05, length * 0.86),
+    new THREE.MeshStandardMaterial({
+      map: textures.getCarTopTexture(taxiYellow, accentColor, true),
+      roughness: 0.3,
+      metalness: 0.1,
+    })
+  );
+  hoodDeck.position.set(0, bodyH + 0.26, 0);
+  group.add(hoodDeck);
+
+  // 3. Sporty dark bumpers + chrome grille + Ankara 06 plates
+  const bumperMat = new THREE.MeshStandardMaterial({ color: '#1b202c', roughness: 0.55, metalness: 0.15 });
+  const chromeMat = new THREE.MeshStandardMaterial({ color: '#e5edf7', roughness: 0.22, metalness: 0.65 });
+  const frontBumper = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, 0.24, 0.26), bumperMat);
+  frontBumper.position.set(0, 0.35, length * 0.5 + 0.05);
+  const rearBumper = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, 0.24, 0.24), bumperMat);
+  rearBumper.position.set(0, 0.35, -length * 0.5 - 0.04);
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(width * 0.44, 0.19, 0.1), bumperMat);
+  grille.position.set(0, 0.57, length * 0.5 + 0.08);
+  const grilleBar = new THREE.Mesh(new THREE.BoxGeometry(width * 0.46, 0.045, 0.12), chromeMat);
+  grilleBar.position.set(0, 0.61, length * 0.5 + 0.09);
+  const plateMat = new THREE.MeshBasicMaterial({ color: '#fbf8ee' });
+  const frontPlate = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.13, 0.06), plateMat);
+  frontPlate.position.set(0, 0.36, length * 0.5 + 0.17);
+  const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.13, 0.06), plateMat);
+  rearPlate.position.set(0, 0.36, -length * 0.5 - 0.15);
+  group.add(frontBumper, rearBumper, grille, grilleBar, frontPlate, rearPlate);
+
+  // 4. Sleek panoramic tinted cabin greenhouse + beveled yellow roof
+  const cabinW = width * 0.82;
+  const cabinLen = style === 'hatchback' ? length * 0.56 : style === 'suv' ? length * 0.62 : length * 0.52;
+  const cabinH = style === 'suv' ? 0.62 : 0.56;
+  const cabinZ = style === 'hatchback' ? -0.14 : -0.12;
+
+  const cabinShape = makeRoundedRectShape(cabinW, cabinLen, 0.26);
+  const glassGeo = new THREE.ExtrudeGeometry(cabinShape, {
+    depth: cabinH * 0.86,
+    bevelEnabled: true,
+    bevelThickness: 0.07,
+    bevelSize: 0.05,
+    bevelSegments: 2,
+    curveSegments: 6,
+  });
+  glassGeo.rotateX(-Math.PI / 2);
+  const glassMat = new THREE.MeshStandardMaterial({
+    color: '#1e3a57',
+    roughness: 0.14,
+    metalness: 0.45,
+  });
+  const cabinGlass = new THREE.Mesh(glassGeo, glassMat);
+  cabinGlass.position.set(0, bodyH + 0.26, cabinZ);
+  group.add(cabinGlass);
+
+  const cabinOutlineGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(cabinW + 0.07, cabinLen + 0.07, 0.29), {
+    depth: cabinH * 0.88,
+    bevelEnabled: true,
+    bevelThickness: 0.09,
+    bevelSize: 0.08,
+    bevelSegments: 2,
+    curveSegments: 6,
+  });
+  cabinOutlineGeo.rotateX(-Math.PI / 2);
+  const cabinOutline = new THREE.Mesh(cabinOutlineGeo, OUTLINE_MAT);
+  cabinOutline.position.set(0, bodyH + 0.25, cabinZ);
+  group.add(cabinOutline);
+
+  // Glossy angled windshield highlight strip (instant stylized top-down sparkle!)
+  const windHighlight = new THREE.Mesh(
+    new THREE.BoxGeometry(cabinW * 0.72, 0.035, 0.24),
+    new THREE.MeshBasicMaterial({ color: '#9ad4ff', transparent: true, opacity: 0.58 })
+  );
+  windHighlight.position.set(-0.08, bodyH + cabinH * 0.72 + 0.25, cabinZ + cabinLen * 0.43);
+  windHighlight.rotation.x = 0.45;
+  group.add(windHighlight);
+
+  // Sleek beveled yellow roof cap sitting crisply atop the cabin
+  const roofShape = makeRoundedRectShape(cabinW * 0.88, cabinLen * 0.7, 0.22);
+  const roofGeo = new THREE.ExtrudeGeometry(roofShape, {
+    depth: 0.08,
+    bevelEnabled: true,
+    bevelThickness: 0.045,
+    bevelSize: 0.04,
+    bevelSegments: 2,
+    curveSegments: 6,
+  });
+  roofGeo.rotateX(-Math.PI / 2);
+  const roofCap = new THREE.Mesh(
+    roofGeo,
+    new THREE.MeshStandardMaterial({ color: '#ffd426', roughness: 0.28, metalness: 0.1 })
+  );
+  roofCap.position.set(0, bodyH + cabinH + 0.26, cabinZ - 0.03);
+  group.add(roofCap);
+
+  // 5. Iconic glowing TAKSİ roof lightbox on dark mounting cradle
+  const mountBase = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.09, 0.44), INK_MAT);
+  mountBase.position.set(0, bodyH + cabinH + 0.4, cabinZ + 0.08);
+  const signMat = new THREE.MeshStandardMaterial({
+    map: textures.carRoofTaxi,
+    emissive: new THREE.Color('#ffdf4d'),
+    emissiveIntensity: 0.85,
+    roughness: 0.28,
+  });
+  const taxiSign = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.34, 0.38), signMat);
+  taxiSign.position.set(0, bodyH + cabinH + 0.56, cabinZ + 0.08);
+  const signInkCap = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.05, 0.42), INK_MAT);
+  signInkCap.position.set(0, bodyH + cabinH + 0.74, cabinZ + 0.08);
+  group.add(mountBase, taxiSign, signInkCap);
+
+  // 6. Stylized side mirrors (great top-down game-car silhouette!)
+  for (const side of [-1, 1]) {
+    const mirrorStem = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.12, 0.16), INK_MAT);
+    mirrorStem.position.set(side * (width * 0.5 + 0.12), bodyH + 0.3, cabinZ + cabinLen * 0.34);
+    const mirrorCap = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.13, 0.18), paintMat);
+    mirrorCap.position.set(side * (width * 0.5 + 0.16), bodyH + 0.32, cabinZ + cabinLen * 0.36);
+    group.add(mirrorStem, mirrorCap);
+  }
+
+  // 7. Crisp black-and-white checkered taxi door band on both sides
+  const checkerMat = new THREE.MeshBasicMaterial({ map: textures.taxiSideChecker });
+  for (const side of [-1, 1]) {
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.19, length * 0.66), checkerMat);
+    stripe.position.set(side * (width * 0.5 + 0.1), bodyH * 0.58 + 0.24, -0.02);
+    group.add(stripe);
+  }
+
+  // 8. Chunky recessed arcade tires with bright silver alloy hubcaps
+  const wheelGeo = new THREE.CylinderGeometry(0.37, 0.37, 0.26, 14);
+  wheelGeo.rotateZ(Math.PI / 2);
+  const hubGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.28, 12);
+  hubGeo.rotateZ(Math.PI / 2);
+  for (const [wx, wy, wz] of [
+    [-width * 0.5 - 0.04, 0.37, length * 0.3],
+    [width * 0.5 + 0.04, 0.37, length * 0.3],
+    [-width * 0.5 - 0.04, 0.37, -length * 0.3],
+    [width * 0.5 + 0.04, 0.37, -length * 0.3],
+  ]) {
+    const tire = new THREE.Mesh(wheelGeo, INK_MAT);
+    tire.position.set(wx, wy, wz);
+    const hub = new THREE.Mesh(hubGeo, chromeMat);
+    hub.position.set(wx, wy, wz);
+    group.add(tire, hub);
+  }
+
+  // 9. Stylized dual glowing headlights & vivid wrap-around red tail lights
+  const headGlowMat = new THREE.MeshBasicMaterial({ color: '#fffbe0' });
+  const tailGlowMat = new THREE.MeshBasicMaterial({ color: '#ff2e2e' });
+  const turnSignalMat = new THREE.MeshBasicMaterial({ color: '#ff9500' });
+  for (const side of [-1, 1]) {
+    const hlBezel = new THREE.Mesh(new THREE.BoxGeometry(0.48, 0.24, 0.12), INK_MAT);
+    hlBezel.position.set(side * (width * 0.31), bodyH * 0.62 + 0.24, length * 0.5 + 0.06);
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.17, 0.14), headGlowMat);
+    hl.position.set(side * (width * 0.31), bodyH * 0.62 + 0.24, length * 0.5 + 0.08);
+    const tlBezel = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.22, 0.12), INK_MAT);
+    tlBezel.position.set(side * (width * 0.3), bodyH * 0.62 + 0.24, -length * 0.5 - 0.06);
+    const tl = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.16, 0.14), tailGlowMat);
+    tl.position.set(side * (width * 0.3), bodyH * 0.62 + 0.24, -length * 0.5 - 0.08);
+    const ind = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.14), turnSignalMat);
+    ind.position.set(side * (width * 0.44), bodyH * 0.62 + 0.24, -length * 0.5 - 0.07);
+    group.add(hlBezel, hl, tlBezel, tl, ind);
+  }
+
+  // 10. Headlight beam cone (preserved for Selektör headlight flash & night mode)
+  group.add(createHeadlightBeamMesh(width, length));
+
+  return group;
+}
+
 function createOutlinedVehicleMesh(
   bodyColor: string,
   accentColor: string,
@@ -273,6 +583,10 @@ function createOutlinedVehicleMesh(
   textures: ComicTextureLibrary,
   isPolice = false
 ): THREE.Group {
+  if (isTaxi && !isPolice) {
+    return createStylizedTaxiMesh(bodyColor, accentColor, style, textures);
+  }
+
   const group = new THREE.Group();
   const length = style === 'hatchback' ? 3.6 : style === 'suv' ? 4.4 : style === 'vip' ? 4.45 : 4.15;
   const width = style === 'suv' ? 2.22 : 2.02;
@@ -295,7 +609,7 @@ function createOutlinedVehicleMesh(
   group.add(outlineChassis);
 
   const effectiveBody = isPolice ? '#f5f8fc' : bodyColor;
-  const carTex = isPolice ? textures.policeCarTop : textures.getCarTopTexture(bodyColor, accentColor, isTaxi);
+  const carTex = isPolice ? textures.policeCarTop : textures.getCarTopTexture(bodyColor, accentColor, false);
   const sideMat = new THREE.MeshStandardMaterial({ color: effectiveBody, roughness: 0.48, metalness: 0.1 });
   const topMat = new THREE.MeshStandardMaterial({ map: carTex, roughness: 0.45, metalness: 0.1 });
   const chassis = new THREE.Mesh(
@@ -347,23 +661,6 @@ function createOutlinedVehicleMesh(
     const rightP = leftP.clone();
     rightP.position.x = -width / 2 - 0.05;
     group.add(barBase, blueBeacon, redBeacon, leftP, rightP);
-  } else if (isTaxi) {
-    const signGeo = new THREE.BoxGeometry(0.92, 0.34, 0.42);
-    const signMat = new THREE.MeshStandardMaterial({
-      map: textures.carRoofTaxi,
-      emissive: new THREE.Color('#ffda47'),
-      emissiveIntensity: 0.65,
-      roughness: 0.4,
-    });
-    const taxiSign = new THREE.Mesh(signGeo, signMat);
-    taxiSign.position.set(0, bodyH + cabinH + 0.39, cabinZ + 0.1);
-    group.add(taxiSign);
-
-    const leftStripe = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.14, length * 0.72), INK_MAT);
-    leftStripe.position.set(width / 2 + 0.06, bodyH * 0.55 + 0.2, 0);
-    const rightStripe = leftStripe.clone();
-    rightStripe.position.x = -width / 2 - 0.06;
-    group.add(leftStripe, rightStripe);
   } else if (style === 'sport') {
     const spoiler = new THREE.Mesh(new THREE.BoxGeometry(width * 0.9, 0.12, 0.32), INK_MAT);
     spoiler.position.set(0, bodyH + 0.35, -length / 2 + 0.24);
@@ -401,37 +698,7 @@ function createOutlinedVehicleMesh(
     group.add(tl);
   }
 
-  const beamGeo = new THREE.PlaneGeometry(width * 1.6, 7.2);
-  const beamCanvas = document.createElement('canvas');
-  beamCanvas.width = 64;
-  beamCanvas.height = 128;
-  const bctx = beamCanvas.getContext('2d')!;
-  // Note: rotateX(-PI/2) maps canvas top (y=0) to -Z (near bumper) and bottom (y=128) to +Z (far ahead)
-  const grad = bctx.createLinearGradient(32, 0, 32, 128);
-  grad.addColorStop(0, 'rgba(255, 244, 185, 0.62)');
-  grad.addColorStop(0.55, 'rgba(255, 232, 145, 0.22)');
-  grad.addColorStop(1, 'rgba(255, 232, 145, 0)');
-  bctx.fillStyle = grad;
-  bctx.beginPath();
-  bctx.moveTo(18, 0);
-  bctx.lineTo(46, 0);
-  bctx.lineTo(64, 128);
-  bctx.lineTo(0, 128);
-  bctx.closePath();
-  bctx.fill();
-  const beamTex = new THREE.CanvasTexture(beamCanvas);
-  const beamMat = new THREE.MeshBasicMaterial({
-    map: beamTex,
-    transparent: true,
-    opacity: 0.7,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const beam = new THREE.Mesh(beamGeo, beamMat);
-  beam.rotation.x = -Math.PI / 2;
-  beam.position.set(0, 0.12, length / 2 + 3.5);
-  beam.name = 'headlightBeam';
-  group.add(beam);
+  group.add(createHeadlightBeamMesh(width, length));
 
   return group;
 }
@@ -725,10 +992,18 @@ export class CityRenderer {
     this.vehicleHeadingArrow.visible = false;
     this.scene.add(this.vehicleHeadingArrow);
 
-    // Rival vehicle group (Yellow Taxi rival in TAG mode, Green TAG rival in Taxi mode)
+    // Rival / Spotted TAG vehicle group (Yellow Taxi rival in TAG mode, Emerald TAG vehicle to chase & catch in Taxi mode)
     this.rivalGroup = new THREE.Group();
     this.rivalTaxiMesh = createOutlinedVehicleMesh('#f2a516', '#e6392e', 'sedan', true, this.textures);
-    this.rivalTagMesh = createOutlinedVehicleMesh('#1db954', '#0f6e36', 'sport', false, this.textures);
+    this.rivalTagMesh = createOutlinedVehicleMesh('#1db954', '#0b5e2e', 'sport', false, this.textures);
+    const tagOverheadBadge = new THREE.Sprite(
+      new THREE.SpriteMaterial({ map: this.textures.carRoofTag, transparent: true, depthTest: false })
+    );
+    tagOverheadBadge.scale.set(2.5, 1.08, 1);
+    tagOverheadBadge.position.set(0, 3.35, 0);
+    tagOverheadBadge.renderOrder = 14;
+    tagOverheadBadge.name = 'tagOverheadBadge';
+    this.rivalTagMesh.add(tagOverheadBadge);
     this.rivalTagMesh.visible = false;
     this.rivalGroup.add(this.rivalTaxiMesh, this.rivalTagMesh);
     this.rivalRing = new THREE.Mesh(
@@ -1102,8 +1377,30 @@ export class CityRenderer {
         const degV = OSM_NODE_DEGREE[e.v] || 1;
         const hubU = getNodeHubRadius(e.u);
         const hubV = getNodeHubRadius(e.v);
-        const trimU = degU >= 3 ? hubU + 0.95 : 0.55;
-        const trimV = degV >= 3 ? hubV + 0.95 : 0.55;
+        const computeEndTrim = (nodeId: number, deg: number, hubR: number, outTx: number, outTz: number): number => {
+          if (deg >= 3) return hubR + 1.25;
+          if (deg === 2) {
+            const adj = OSM_ADJ[nodeId];
+            if (adj) {
+              for (let k = 0; k < adj.length; k++) {
+                const nb = adj[k];
+                if (nb.edgeId === e.id) continue;
+                const other = OSM_EDGES[nb.edgeId];
+                if (!other || other.length < 0.5) continue;
+                const otx = other.u === nodeId ? (other.bx - other.ax) / other.length : (other.ax - other.bx) / other.length;
+                const otz = other.u === nodeId ? (other.bz - other.az) / other.length : (other.az - other.bz) / other.length;
+                // dot near -1 means straight continuation; > -0.92 means a bend where edge lines need corner trim
+                const dot = outTx * otx + outTz * otz;
+                if (dot > -0.92) {
+                  return Math.max(1.2, e.width * 0.36);
+                }
+              }
+            }
+          }
+          return 0.65;
+        };
+        const trimU = computeEndTrim(e.u, degU, hubU, tx, tz);
+        const trimV = computeEndTrim(e.v, degV, hubV, -tx, -tz);
         const rx = -tz;
         const rz = tx;
 
@@ -1112,12 +1409,13 @@ export class CityRenderer {
           const barCount = Math.max(4, Math.min(8, Math.floor((e.width - 2.2) / 1.7)));
           const barSpan = e.width - 2.4;
           const addCrosswalk = (centerDist: number) => {
+            if (centerDist < trimU + 0.7 || centerDist > e.length - trimV - 0.7) return;
             const cx = e.ax + tx * centerDist;
             const cz = e.az + tz * centerDist;
-            if (isPointInsideOtherRoad(cx, cz, e, 0.55)) return;
+            if (isPointInsideOtherRoad(cx, cz, e, 0.6)) return;
 
-            const c0 = centerDist - 1.1;
-            const c1 = centerDist + 1.1;
+            const c0 = centerDist - 1.05;
+            const c1 = centerDist + 1.05;
             const p0x = e.ax + tx * c0;
             const p0z = e.az + tz * c0;
             const p1x = e.ax + tx * c1;
@@ -1126,8 +1424,14 @@ export class CityRenderer {
               const lat = barCount === 1 ? 0 : -barSpan * 0.5 + (b / (barCount - 1)) * barSpan;
               const midBx = cx + rx * lat;
               const midBz = cz + rz * lat;
-              if (isPointInsideOtherRoad(midBx, midBz, e, 0.2)) continue;
-              const bw = 0.34;
+              if (
+                isPointInsideOtherRoad(midBx, midBz, e, 0.35) ||
+                isPointInsideOtherRoad(p0x + rx * lat, p0z + rz * lat, e, 0.25) ||
+                isPointInsideOtherRoad(p1x + rx * lat, p1z + rz * lat, e, 0.25)
+              ) {
+                continue;
+              }
+              const bw = 0.33;
               const bx0l = p0x + rx * (lat - bw);
               const bz0l = p0z + rz * (lat - bw);
               const bx0r = p0x + rx * (lat + bw);
@@ -1158,17 +1462,24 @@ export class CityRenderer {
         const sEnd = e.length - trimV - (degV >= 3 && (OSM_NODE_MAX_CLS[e.v] || 0) >= 2 ? 2.85 : 0.45);
         const usableLen = sEnd - sStart;
 
+        const isSegmentClear = (d0: number, d1: number, lat: number, pad: number): boolean => {
+          const dm = (d0 + d1) * 0.5;
+          return (
+            !isPointInsideOtherRoad(e.ax + tx * d0 + rx * lat, e.az + tz * d0 + rz * lat, e, pad) &&
+            !isPointInsideOtherRoad(e.ax + tx * dm + rx * lat, e.az + tz * dm + rz * lat, e, pad) &&
+            !isPointInsideOtherRoad(e.ax + tx * d1 + rx * lat, e.az + tz * d1 + rz * lat, e, pad)
+          );
+        };
+
         if (usableLen > 2.2) {
           // 1. Solid crisp white road-edge lines along BOTH outer road edges of every street!
           const edgeLat = e.width * 0.455;
-          const segStep = 7.5;
+          const segStep = 3.6;
           for (const side of [-1, 1]) {
-            for (let d = sStart; d + 0.6 < sEnd; d += segStep) {
+            const lat = edgeLat * side;
+            for (let d = sStart; d + 0.5 < sEnd; d += segStep) {
               const d1 = Math.min(sEnd, d + segStep);
-              const dm = (d + d1) * 0.5;
-              const mx = e.ax + tx * dm + rx * edgeLat * side;
-              const mz = e.az + tz * dm + rz * edgeLat * side;
-              if (isPointInsideOtherRoad(mx, mz, e, 0.3)) continue;
+              if (!isSegmentClear(d, d1, lat, 0.45)) continue;
               this.pushSlopedRibbon(
                 whiteLineBatch,
                 e.ax + tx * d,
@@ -1177,8 +1488,8 @@ export class CityRenderer {
                 e.az + tz * d1,
                 0.12,
                 0.215,
-                10,
-                edgeLat * side
+                6,
+                lat
               );
             }
           }
@@ -1195,10 +1506,7 @@ export class CityRenderer {
           for (const latOff of laneOffsets) {
             for (let d = sStart; d + 0.9 < sEnd; d += step) {
               const d1 = Math.min(sEnd, d + dashLen);
-              const dm = (d + d1) * 0.5;
-              const mx = e.ax + tx * dm + rx * latOff;
-              const mz = e.az + tz * dm + rz * latOff;
-              if (isPointInsideOtherRoad(mx, mz, e, 0.35)) continue;
+              if (!isSegmentClear(d, d1, latOff, 0.55)) continue;
               this.pushSlopedRibbon(
                 whiteLineBatch,
                 e.ax + tx * d,
@@ -1312,13 +1620,32 @@ export class CityRenderer {
   }
 
   private addBuildingToChunk(group: THREE.Group, b: WorldBuilding, highDetail: boolean): void {
-    const baseY = getAnkaraElevation(b.x, b.z);
+    const cosR = Math.cos(b.rot);
+    const sinR = Math.sin(b.rot);
+    const hw = b.w * 0.5;
+    const hd = b.d * 0.5;
+    const cElev = getAnkaraElevation(b.x, b.z);
+    // Sample terrain across corners so buildings NEVER float on sloped Ankara hills!
+    let minElev = cElev;
+    let maxElev = cElev;
+    if (highDetail) {
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const cx = b.x + sx * hw * cosR - sz * hd * sinR;
+          const cz = b.z + sx * hw * sinR + sz * hd * cosR;
+          const e = getAnkaraElevation(cx, cz);
+          if (e < minElev) minElev = e;
+          if (e > maxElev) maxElev = e;
+        }
+      }
+    }
+
     const set = this.textures.buildingSets[b.styleIdx % this.textures.buildingSets.length];
     const h = b.h;
-
-    // Grounded base extension so buildings never float on Ankara hills!
-    const totalH = h + 3.0;
-    const midY = baseY + h / 2 - 1.5;
+    const baseBottom = minElev - 1.8;
+    const roofTop = maxElev + h;
+    const totalH = Math.max(4.5, roofTop - baseBottom);
+    const midY = (baseBottom + roofTop) * 0.5;
 
     const mesh = new THREE.Mesh(
       UNIT_BOX,
@@ -1330,21 +1657,67 @@ export class CityRenderer {
     group.add(mesh);
 
     if (highDetail) {
-      // Crisp comic ink outline shell
+      // Crisp comic ink outline shell aligned flush with the building walls
       const outline = new THREE.Mesh(UNIT_BOX, OUTLINE_MAT);
-      outline.scale.set(b.w + 0.36, totalH + 0.25, b.d + 0.36);
+      outline.scale.set(b.w + 0.32, totalH + 0.22, b.d + 0.32);
       outline.position.set(b.x, midY, b.z);
       outline.rotation.y = -b.rot;
       group.add(outline);
 
-      // Pitched Ankara terracotta roof on ~35% of buildings
-      if (b.styleIdx % 3 === 0) {
-        const roofH = Math.min(3.4, Math.max(1.8, Math.min(b.w, b.d) * 0.28));
-        const roof = new THREE.Mesh(UNIT_PYRAMID, set.pitchedRoof);
-        roof.scale.set(b.w, roofH, b.d);
-        roof.position.set(b.x, baseY + h + roofH / 2, b.z);
-        roof.rotation.y = -b.rot + Math.PI / 4;
-        group.add(roof);
+      // Classic nostalgic Ankara hipped terracotta roof ("kırma çatı") on ~60% of buildings (100% wall-aligned!)
+      if (b.styleIdx % 5 !== 1 && b.styleIdx % 5 !== 4) {
+        const roofH = Math.min(2.9, Math.max(1.45, Math.min(b.w, b.d) * 0.24));
+        const roofW = b.w + 0.42;
+        const roofD = b.d + 0.42;
+        const roof = new THREE.Mesh(UNIT_HIP_ROOF, set.pitchedRoof);
+        roof.scale.set(roofW, roofH, roofD);
+        roof.position.set(b.x, roofTop + roofH * 0.5 - 0.04, b.z);
+        roof.rotation.y = -b.rot;
+        const roofOut = new THREE.Mesh(UNIT_HIP_ROOF_OUTLINE, OUTLINE_MAT);
+        roofOut.scale.set(roofW, roofH, roofD);
+        roofOut.position.copy(roof.position);
+        roofOut.rotation.y = -b.rot;
+        group.add(roof, roofOut);
+
+        // Classic brick apartment chimney rising cleanly through the terracotta roof
+        const chimOx = b.w * 0.22;
+        const chimOz = -b.d * 0.16;
+        const chim = new THREE.Mesh(UNIT_BOX, CHIMNEY_MAT);
+        chim.scale.set(0.95, 1.35, 0.95);
+        chim.position.set(
+          b.x + chimOx * cosR - chimOz * sinR,
+          roofTop + roofH * 0.72,
+          b.z + chimOx * sinR + chimOz * cosR
+        );
+        chim.rotation.y = -b.rot;
+        group.add(chim);
+      } else {
+        // Clean raised travertine cornice lip + classic stairwell penthouse box ("çatı çıkışı") on flat-roofed apartments
+        const cornice = new THREE.Mesh(UNIT_BOX, PARAPET_CAP_MAT);
+        cornice.scale.set(b.w + 0.28, 0.34, b.d + 0.28);
+        cornice.position.set(b.x, roofTop + 0.14, b.z);
+        cornice.rotation.y = -b.rot;
+        group.add(cornice);
+
+        if (b.w >= 7 && b.d >= 6) {
+          const pentW = Math.min(3.4, b.w * 0.32);
+          const pentD = Math.min(3.2, b.d * 0.32);
+          const pentOx = b.w * 0.18;
+          const pentOz = b.d * 0.16;
+          const pent = new THREE.Mesh(UNIT_BOX, PARAPET_CAP_MAT);
+          pent.scale.set(pentW, 1.45, pentD);
+          pent.position.set(
+            b.x + pentOx * cosR - pentOz * sinR,
+            roofTop + 0.85,
+            b.z + pentOx * sinR + pentOz * cosR
+          );
+          pent.rotation.y = -b.rot;
+          const pentOut = new THREE.Mesh(UNIT_BOX, OUTLINE_MAT);
+          pentOut.scale.set(pentW + 0.2, 1.6, pentD + 0.2);
+          pentOut.position.copy(pent.position);
+          pentOut.rotation.y = -b.rot;
+          group.add(pent, pentOut);
+        }
       }
     }
   }
@@ -1374,17 +1747,10 @@ export class CityRenderer {
     }
   }
 
-  // ==================== SUBTLE IN-WORLD ROUTE HINT (PRIMARY NAVIGATION ON MINIMAP) ====================
-  private syncNavigationRoute(route: NavRoutePoint[], color: string): void {
-    const first = route[0];
-    const last = route[route.length - 1];
-    const sig =
-      route.length === 0
-        ? ''
-        : `${color}|${route.length}|${Math.round(first.x / 5)},${Math.round(first.z / 5)}|${last.nodeId}`;
-    if (sig === this.lastRouteSig) return;
-    this.lastRouteSig = sig;
-
+  // ==================== IN-WORLD ROAD ROUTE LINE DISABLED (MINIMAP + ROOF ARROW ONLY) ====================
+  private syncNavigationRoute(_route: NavRoutePoint[], _color: string): void {
+    if (this.routeGroup.children.length === 0) return;
+    this.lastRouteSig = '';
     while (this.routeGroup.children.length > 0) {
       const child = this.routeGroup.children[0] as THREE.Mesh;
       this.routeGroup.remove(child);
@@ -1394,39 +1760,6 @@ export class CityRenderer {
       if (child.material && child.material instanceof THREE.Material) {
         child.material.dispose();
       }
-    }
-
-    if (route.length < 2) return;
-
-    // Lightweight, subtle translucent route thread that keeps road asphalt, lane markings,
-    // curbs, intersections and traffic 100% readable! Primary GPS guidance lives on the top-right minimap.
-    const hintMat = new THREE.MeshBasicMaterial({
-      color,
-      transparent: true,
-      opacity: 0.24,
-      depthWrite: false,
-    });
-
-    for (let i = 1; i < route.length; i++) {
-      const a = route[i - 1];
-      const b = route[i];
-      const dx = b.x - a.x;
-      const dz = b.z - a.z;
-      const len = Math.hypot(dx, dz);
-      if (len < 0.8) continue;
-      const ya = getAnkaraElevation(a.x, a.z) + 0.24;
-      const yb = getAnkaraElevation(b.x, b.z) + 0.24;
-      const pitch = Math.atan2(yb - ya, len);
-      const yaw = Math.atan2(dx, dz);
-
-      const seg = new THREE.Mesh(UNIT_BOX, hintMat);
-      seg.scale.set(0.28, 0.03, len + 0.12);
-      seg.position.set((a.x + b.x) / 2, (ya + yb) / 2, (a.z + b.z) / 2);
-      seg.rotation.order = 'YXZ';
-      seg.rotation.y = yaw;
-      seg.rotation.x = -pitch;
-      seg.renderOrder = 4;
-      this.routeGroup.add(seg);
     }
   }
 
@@ -1823,6 +2156,13 @@ export class CityRenderer {
       const isTagRival = Boolean(input.rivalCar.isTagRival);
       this.rivalTaxiMesh.visible = !isTagRival;
       this.rivalTagMesh.visible = isTagRival;
+      if (this.rivalRing.material instanceof THREE.MeshBasicMaterial) {
+        this.rivalRing.material.color.set(isTagRival ? '#22c55e' : '#ff3b30');
+      }
+      if (isTagRival) {
+        const badge = this.rivalTagMesh.getObjectByName('tagOverheadBadge');
+        if (badge) badge.position.y = 3.35 + Math.sin(input.elapsedSec * 5.2) * 0.22;
+      }
       const ry = getAnkaraElevation(input.rivalCar.x, input.rivalCar.z) + 0.16;
       this.rivalGroup.position.set(input.rivalCar.x, ry, input.rivalCar.z);
       this.rivalGroup.rotation.y = input.rivalCar.angle;

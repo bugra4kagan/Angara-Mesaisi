@@ -780,16 +780,17 @@ export class HudView {
 
     if (snap.rival && snap.rival.active) {
       this.rivalCard.classList.add('is-visible');
-      this.rivalTitleEl.textContent =
-        snap.rival.kind === 'taxi_vs_tag_race'
-          ? `DOSTLUK YARIŞI · ${snap.rival.rivalName}`
-          : `${snap.rival.rivalName} PEŞİNDE!`;
-      this.rivalTimerEl.textContent = `${Math.max(0, Math.ceil(snap.rival.timeRemaining))}sn`;
+      const isTagChase = snap.rival.kind === 'taxi_catch_tag';
+      this.rivalTitleEl.textContent = isTagChase
+        ? `TAG ARACI GÖRÜLDÜ · YAKALA!`
+        : `${snap.rival.rivalName} PEŞİNDE!`;
+      this.rivalTimerEl.textContent = isTagChase
+        ? `${snap.rival.distanceMeters ?? 0} m`
+        : `${Math.max(0, Math.ceil(snap.rival.timeRemaining))}sn`;
       this.rivalFillEl.style.width = `${Math.min(100, Math.round(snap.rival.tension))}%`;
-      this.rivalSubEl.textContent =
-        snap.rival.kind === 'taxi_vs_tag_race'
-          ? `Hedef Meydan: ${snap.rival.safeZoneName}`
-          : `Yeşil Güvenli Bölge: ${snap.rival.safeZoneName}`;
+      this.rivalSubEl.textContent = isTagChase
+        ? `Doğrudan kovala ve yakala · Ödül: +₺${snap.rival.rewardAmount ?? 150}`
+        : `Yeşil Güvenli Bölge: ${snap.rival.safeZoneName}`;
     } else {
       this.rivalCard.classList.remove('is-visible');
     }

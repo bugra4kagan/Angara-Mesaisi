@@ -196,10 +196,11 @@ export function buildLandmarkModel(
         addOutlinedBox(g, 14, 0.65, 1.6, marbleMat, 0, 0.45 + s * 0.6, 2.4 - s * 1.15, 0.14);
       }
 
-      // Main Hall of Honor (Şeref Holü) with iconic colonnade pillars
+      // Main Hall of Honor (Şeref Holü) with iconic colonnade pillars & golden travertine cornice frieze
       const hallWall = new THREE.MeshStandardMaterial({ map: textures.anitkabirWall, roughness: 0.84 });
       addOutlinedBox(g, 22, 10.8, 12, [hallWall, hallWall, stoneLight, stoneLight, hallWall, hallWall], 0, 9.2, -9.5);
       addOutlinedBox(g, 25.5, 1.8, 15.2, stoneLight, 0, 15.3, -9.5);
+      addOutlinedBox(g, 25.8, 0.55, 15.5, bronzeMat, 0, 14.35, -9.5, 0.12);
       for (let px = -10.5; px <= 10.5; px += 3.5) {
         addOutlinedBox(g, 1.15, 10.8, 1.15, marbleMat, px, 9.2, -2.5, 0.14);
         addOutlinedBox(g, 1.15, 10.8, 1.15, marbleMat, px, 9.2, -16.5, 0.14);
@@ -208,18 +209,29 @@ export function buildLandmarkModel(
       // Flanking Independence & Freedom towers (match colliders at ±21, 9)
       addOutlinedBox(g, 6.0, 8.2, 6.0, stoneLight, -21, 4.1, 9);
       addOutlinedBox(g, 6.0, 8.2, 6.0, stoneLight, 21, 4.1, 9);
+      // Pyramidal bronze finials on Independence & Freedom towers
+      for (const tx of [-21, 21]) {
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(3.5, 1.6, 4), stoneMid);
+        cap.rotation.y = Math.PI / 4;
+        cap.position.set(tx, 9.0, 9);
+        g.add(cap);
+      }
 
-      // Aslanlı Yol cypress alley
+      // Aslanlı Yol cypress alley + paired sculpted stone Hittite lions
       for (let z = 7; z <= 21; z += 4.8) {
         addStylizedTreeTo(g, -9.5, 0.1, z, 1.2, true);
         addStylizedTreeTo(g, 9.5, 0.1, z, 1.2, true);
+        for (const side of [-1, 1]) {
+          addOutlinedBox(g, 1.3, 1.0, 2.0, stoneMid, side * 5.2, 0.65, z, 0.12);
+          addOutlinedBox(g, 0.9, 1.1, 1.5, marbleMat, side * 5.2, 1.55, z, 0.1);
+        }
       }
       addTurkishFlagTo(g, 16, 0.1, 15, 18, textures, flags);
       break;
     }
 
     case 'atakule': {
-      // Proportional Botanik green plaza (r=14.2) + modern curved podium + slender concrete tower + golden dome!
+      // Proportional Botanik green plaza (r=14.2) + travertine podium + slender concrete tower + golden revolving crown!
       const plaza = new THREE.Mesh(new THREE.CircleGeometry(14.2, 24).rotateX(-Math.PI / 2), grassMat);
       plaza.position.y = 0.08;
       g.add(plaza);
@@ -233,6 +245,12 @@ export function buildLandmarkModel(
 
       addOutlinedBox(g, 14.8, 5.6, 12.6, new THREE.MeshStandardMaterial({ map: textures.atakuleWall, roughness: 0.76 }), 0, 3.4, 0);
       addOutlinedBox(g, 11.2, 2.6, 9.8, glassBlue, 0, 7.1, 0);
+      const atakuleSign = new THREE.Mesh(
+        new THREE.BoxGeometry(8.6, 1.85, 0.4),
+        new THREE.MeshBasicMaterial({ map: makeArchitecturalSignTexture('ATAKULE', '#1b2842', '#ffd447', '#ffbf00') })
+      );
+      atakuleSign.position.set(0, 6.2, 6.45);
+      g.add(atakuleSign);
 
       // Iconic tall concrete tower shaft + outline
       const shaft = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 2.6, 29, 14), marbleMat);
@@ -244,28 +262,38 @@ export function buildLandmarkModel(
       // Panoramic elevator spine
       addOutlinedBox(g, 0.95, 25.5, 1.05, glassBlue, 0, 20.5, 2.35, 0.14);
 
-      // Revolving panoramic glass restaurant deck
+      // Revolving panoramic glass restaurant deck + structural observation rings
       const deck = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 4.4, 4.5, 18), glassGold);
       deck.position.y = 37.0;
       const deckOut = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 4.7, 4.8, 18), OUTLINE_MAT);
       deckOut.position.y = 37.0;
-      g.add(deck, deckOut);
+      const deckRingMid = new THREE.Mesh(new THREE.CylinderGeometry(6.45, 6.45, 0.45, 18), marbleMat);
+      deckRingMid.position.y = 39.2;
+      g.add(deck, deckOut, deckRingMid);
 
-      // Golden ribbed crown dome
+      // Golden ribbed crown dome + crisp comic outline
       const dome = new THREE.Mesh(
         new THREE.SphereGeometry(4.8, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2),
-        new THREE.MeshStandardMaterial({ color: '#f2b824', roughness: 0.35, metalness: 0.45 })
+        new THREE.MeshStandardMaterial({ color: '#f2b824', roughness: 0.32, metalness: 0.48 })
       );
-      dome.position.y = 39.2;
-      g.add(dome);
+      dome.position.y = 39.3;
+      const domeOut = new THREE.Mesh(
+        new THREE.SphereGeometry(5.05, 18, 12, 0, Math.PI * 2, 0, Math.PI / 2),
+        OUTLINE_MAT
+      );
+      domeOut.position.y = 39.3;
+      g.add(dome, domeOut);
 
-      // Red-white communications spire
-      const spire = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.2, 0.4, 8.8, 8),
-        new THREE.MeshStandardMaterial({ color: '#d93025' })
-      );
-      spire.position.y = 47.4;
-      g.add(spire);
+      // Red-white banded communications spire
+      const redMat = new THREE.MeshStandardMaterial({ color: '#d93025', roughness: 0.45 });
+      for (let b = 0; b < 4; b++) {
+        const seg = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.22 + (3 - b) * 0.05, 0.26 + (3 - b) * 0.05, 2.2, 8),
+          b % 2 === 0 ? redMat : marbleMat
+        );
+        seg.position.y = 44.3 + b * 2.2;
+        g.add(seg);
+      }
 
       addStylizedTreeTo(g, -10.5, 0.1, 7.5, 1.05);
       addStylizedTreeTo(g, 10.5, 0.1, -7.5, 1.05);
@@ -281,19 +309,34 @@ export function buildLandmarkModel(
       const wallMat = new THREE.MeshStandardMaterial({ map: textures.kocatepeWall, roughness: 0.85 });
       addOutlinedBox(g, 20, 11.2, 20, [wallMat, wallMat, marbleMat, marbleMat, wallMat, wallMat], 0, 5.7, 0);
 
+      // 4 classic Ottoman semi-domes + 4 smaller corner domes + central drum & dome with comic outlines
       for (const [hx, hz] of [[-6.0, 0], [6.0, 0], [0, -6.0], [0, 6.0]]) {
         const hd = new THREE.Mesh(new THREE.SphereGeometry(4.6, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), leadMat);
         hd.position.set(hx, 11.2, hz);
-        g.add(hd);
+        const hdOut = new THREE.Mesh(new THREE.SphereGeometry(4.82, 14, 10, 0, Math.PI * 2, 0, Math.PI / 2), OUTLINE_MAT);
+        hdOut.position.copy(hd.position);
+        g.add(hd, hdOut);
       }
+      for (const [cx, cz] of [[-7.2, -7.2], [7.2, -7.2], [-7.2, 7.2], [7.2, 7.2]]) {
+        const cd = new THREE.Mesh(new THREE.SphereGeometry(2.5, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), leadMat);
+        cd.position.set(cx, 11.2, cz);
+        g.add(cd);
+      }
+      const drum = new THREE.Mesh(new THREE.CylinderGeometry(7.6, 7.9, 2.2, 20), marbleMat);
+      drum.position.y = 12.1;
       const mainDome = new THREE.Mesh(new THREE.SphereGeometry(7.8, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2), leadMat);
-      mainDome.position.y = 12.8;
-      g.add(mainDome);
-      const finial = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.3, 2.8, 6), bronzeMat);
-      finial.position.y = 21.8;
-      g.add(finial);
+      mainDome.position.y = 13.0;
+      const mainDomeOut = new THREE.Mesh(new THREE.SphereGeometry(8.08, 20, 14, 0, Math.PI * 2, 0, Math.PI / 2), OUTLINE_MAT);
+      mainDomeOut.position.y = 13.0;
+      g.add(drum, mainDome, mainDomeOut);
+      const finial = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.3, 3.0, 6), bronzeMat);
+      finial.position.y = 22.1;
+      const crescent = new THREE.Mesh(new THREE.TorusGeometry(0.65, 0.14, 6, 12, Math.PI * 1.4), bronzeMat);
+      crescent.position.y = 23.7;
+      crescent.rotation.z = 0.6;
+      g.add(finial, crescent);
 
-      // 4 iconic Kocatepe minarets (within collider box hw:13.5, hd:13.5)
+      // 4 iconic Kocatepe 3-balcony minarets (within collider box hw:13.5, hd:13.5)
       for (const [mx, mz] of [[-11.8, -11.8], [11.8, -11.8], [-11.8, 11.8], [11.8, 11.8]]) {
         const min = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.1, 28, 10), marbleMat);
         min.position.set(mx, 14.0, mz);
@@ -307,13 +350,15 @@ export function buildLandmarkModel(
         }
         const cap = new THREE.Mesh(new THREE.ConeGeometry(0.85, 4.6, 10), leadMat);
         cap.position.set(mx, 30.2, mz);
-        g.add(cap);
+        const tip = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.14, 1.3, 6), bronzeMat);
+        tip.position.set(mx, 33.0, mz);
+        g.add(cap, tip);
       }
       break;
     }
 
     case 'ankara_kalesi': {
-      // Compact Hisar crag (r=16.5) + crenellated bastion walls + watchtowers + Kale houses + Turkish flag
+      // Iconic Hisar crag (r=16.5) + crenellated bastion walls + Hisar Kapısı gate + Kale Saat Kulesi + Kale houses + Turkish flag
       const crag = new THREE.Mesh(
         new THREE.CylinderGeometry(13.8, 16.8, 6.5, 10),
         new THREE.MeshStandardMaterial({ color: '#7a7062', roughness: 0.96 })
@@ -350,9 +395,22 @@ export function buildLandmarkModel(
         }
       }
 
+      // Historic arched wooden Hisar Kapısı gate + Kale Saat Kulesi (Clock Tower) on south bastion
+      const gateWood = new THREE.MeshStandardMaterial({ color: '#5c381f', roughness: 0.9 });
+      addOutlinedBox(g, 2.8, 4.2, 0.9, gateWood, 0, 8.6, 11.8, 0.12);
+      addOutlinedBox(g, 2.8, 7.2, 2.8, stoneMid, 3.8, 14.2, 9.2, 0.16);
+      const clockDial = new THREE.Mesh(new THREE.CircleGeometry(0.95, 14), marbleMat);
+      clockDial.position.set(3.8, 16.0, 10.72);
+      const clockCap = new THREE.Mesh(new THREE.ConeGeometry(2.0, 2.2, 4), leadMat);
+      clockCap.rotation.y = Math.PI / 4;
+      clockCap.position.set(3.8, 18.8, 9.2);
+      g.add(clockDial, clockCap);
+
+      // Traditional whitewashed Ankara Kale houses with terracotta hipped roofs & timber framing
       const roofMat = new THREE.MeshStandardMaterial({ color: '#b84732', roughness: 0.85 });
-      for (const [hx, hz] of [[-3.8, -1.5], [3.8, -2.0], [0, 3.0]]) {
+      for (const [hx, hz] of [[-3.8, -1.5], [3.8, -2.0], [-0.4, 3.0]]) {
         addOutlinedBox(g, 4.4, 3.6, 4.0, marbleMat, hx, 8.2, hz);
+        addOutlinedBox(g, 4.6, 0.35, 4.2, gateWood, hx, 8.3, hz, 0.06);
         const roof = new THREE.Mesh(new THREE.ConeGeometry(3.4, 2.0, 4), roofMat);
         roof.rotation.y = Math.PI / 4;
         roof.position.set(hx, 11.0, hz);
@@ -364,27 +422,51 @@ export function buildLandmarkModel(
     }
 
     case 'guvenpark': {
-      // Central Kızılay green park + cascading blue fountain pool + dolmuş shelter (matches colliders 1:1!)
+      // Central Kızılay Güvenpark: green lawn + travertine paths + iconic cascading fountain pool + EGO dolmuş shelter + benches!
       const lawn = new THREE.Mesh(new THREE.PlaneGeometry(30, 27).rotateX(-Math.PI / 2), grassMat);
       lawn.position.y = 0.08;
       g.add(lawn);
+
+      // Travertine cross-walkways framing the fountain plaza
+      const pathEW = new THREE.Mesh(new THREE.PlaneGeometry(28, 3.4).rotateX(-Math.PI / 2), stoneLight);
+      pathEW.position.set(0, 0.12, 1.5);
+      const pathNS = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 25).rotateX(-Math.PI / 2), stoneLight);
+      pathNS.position.set(0, 0.12, 0.5);
+      g.add(pathEW, pathNS);
 
       // Solid Güvenpark fountain pool (matches collider hw:6.4, hd:4.8 at z:1.5)
       addOutlinedBox(g, 12.2, 1.1, 9.0, stoneLight, 0, 0.6, 1.5);
       const pool = new THREE.Mesh(new THREE.PlaneGeometry(10.6, 7.4).rotateX(-Math.PI / 2), waterMat);
       pool.position.set(0, 1.2, 1.5);
       g.add(pool);
-      const jet = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.35, 1.2, 3.4, 8),
-        new THREE.MeshBasicMaterial({ color: '#c7f0ff', transparent: true, opacity: 0.85 })
+      const foamRing = new THREE.Mesh(
+        new THREE.RingGeometry(1.5, 2.3, 20).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: '#dbf7ff', transparent: true, opacity: 0.78, side: THREE.DoubleSide })
       );
-      jet.position.set(0, 2.8, 1.5);
-      g.add(jet);
+      foamRing.position.set(0, 1.25, 1.5);
+      const jet = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.32, 1.35, 3.8, 10),
+        new THREE.MeshBasicMaterial({ color: '#c7f0ff', transparent: true, opacity: 0.88 })
+      );
+      jet.position.set(0, 3.0, 1.5);
+      g.add(foamRing, jet);
 
-      // Dolmuş / EGO stop shelter (matches collider hw:4.2, hd:1.8 at -8.2, -9.0)
+      // Classic wooden park benches around the fountain
+      const benchMat = new THREE.MeshStandardMaterial({ color: '#8f552d', roughness: 0.88 });
+      for (const [bx, bz] of [[-7.6, 1.5], [7.6, 1.5], [0, 8.0]]) {
+        addOutlinedBox(g, 2.4, 0.75, 0.9, benchMat, bx, 0.5, bz, 0.08);
+      }
+
+      // Dolmuş / EGO stop shelter with nostalgic Ankara signage (matches collider hw:4.2, hd:1.8 at -8.2, -9.0)
       addOutlinedBox(g, 8.0, 3.3, 3.0, new THREE.MeshStandardMaterial({ color: '#1b58a6', roughness: 0.7 }), -8.2, 1.75, -9.0);
+      const stopSign = new THREE.Mesh(
+        new THREE.BoxGeometry(7.2, 1.15, 0.3),
+        new THREE.MeshBasicMaterial({ map: makeArchitecturalSignTexture('GÜVENPARK · EGO', '#154e96', '#ffffff', '#ffcf33') })
+      );
+      stopSign.position.set(-8.2, 3.7, -7.45);
+      g.add(stopSign);
 
-      for (const [tx, tz] of [[-11.5, -4], [-10.5, 9], [11.5, -5], [10.5, 9], [2, -9.5]]) {
+      for (const [tx, tz] of [[-11.5, -4], [-10.5, 9], [11.5, -5], [10.5, 9], [2, -9.5], [11.0, 2.5]]) {
         addStylizedTreeTo(g, tx, 0.1, tz, 1.25);
       }
       break;
@@ -483,7 +565,7 @@ export function buildLandmarkModel(
       pedOut.position.y = 3.0;
       g.add(ped, pedOut);
 
-      // Iconic Bronze Hittite Sun Ring with twin stag/bull motif & sun rays!
+      // Iconic Bronze Hittite Sun Ring with twin flanking bulls, central stag & sun-ornament spheres!
       const ring = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.56, 10, 24), bronzeMat);
       ring.position.y = 9.8;
       const ringOut = new THREE.Mesh(new THREE.TorusGeometry(4.6, 0.74, 10, 24), OUTLINE_MAT);
@@ -497,6 +579,12 @@ export function buildLandmarkModel(
         ray.rotation.z = theta - Math.PI / 2;
         g.add(ray);
       }
+      // 3 iconic hanging Hittite solar disc ornaments around outer arc
+      for (const ang of [Math.PI * 0.25, Math.PI * 0.5, Math.PI * 0.75]) {
+        const orb = new THREE.Mesh(new THREE.SphereGeometry(0.56, 8, 8), bronzeMat);
+        orb.position.set(Math.cos(ang) * 5.8, 9.8 + Math.sin(ang) * 5.8, 0);
+        g.add(orb);
+      }
 
       const stagBody = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.4, 1.0), bronzeMat);
       stagBody.position.y = 8.5;
@@ -506,19 +594,34 @@ export function buildLandmarkModel(
       const antlerR = antlerL.clone();
       antlerR.position.x = 1.0;
       antlerR.rotation.z = -0.45;
-      g.add(stagBody, antlerL, antlerR);
+      // Twin flanking Hittite bulls on either side of the central stag
+      const bullL = new THREE.Mesh(new THREE.BoxGeometry(1.3, 1.1, 0.8), bronzeMat);
+      bullL.position.set(-2.5, 7.8, 0);
+      const bullR = bullL.clone();
+      bullR.position.x = 2.5;
+      g.add(stagBody, antlerL, antlerR, bullL, bullR);
       break;
     }
 
     case 'ankara_gari': {
-      // Historic 1937 Art-Deco TCDD Ankara Garı + railway tracks + YHT High-Speed Train!
+      // Historic 1937 Art-Deco TCDD Ankara Garı + classical columns + station clock + tracks + classic Ankara Express train!
       const forecourt = new THREE.Mesh(new THREE.PlaneGeometry(40, 34).rotateX(-Math.PI / 2), stoneLight);
       forecourt.position.y = 0.08;
       g.add(forecourt);
 
       addOutlinedBox(g, 32, 9.5, 12, stoneWarm, 0, 4.8, -3.2);
+      addOutlinedBox(g, 32.8, 0.85, 12.6, stoneLight, 0, 9.8, -3.2, 0.14);
       addOutlinedBox(g, 12.5, 13.0, 13.5, marbleMat, 0, 6.6, -3.0);
       addOutlinedBox(g, 8.8, 8.2, 0.9, glassBlue, 0, 4.8, 3.8, 0.12);
+      // Iconic Art-Deco portico columns + circular station clock
+      for (const cx of [-4.6, -1.6, 1.6, 4.6]) {
+        addOutlinedBox(g, 0.85, 9.2, 0.85, marbleMat, cx, 4.7, 4.35, 0.1);
+      }
+      const garClockRim = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.35, 0.35, 16).rotateX(Math.PI / 2), bronzeMat);
+      garClockRim.position.set(0, 11.4, 3.9);
+      const garClockFace = new THREE.Mesh(new THREE.CircleGeometry(1.12, 16), marbleMat);
+      garClockFace.position.set(0, 11.4, 4.12);
+      g.add(garClockRim, garClockFace);
 
       const sign = new THREE.Mesh(
         new THREE.BoxGeometry(17, 3.2, 0.75),
@@ -532,9 +635,13 @@ export function buildLandmarkModel(
         new THREE.MeshStandardMaterial({ color: '#4c4f57', roughness: 0.95 })
       );
       railBed.position.set(0, 0.3, -13.0);
-      g.add(railBed);
+      const rail1 = new THREE.Mesh(new THREE.BoxGeometry(36, 0.12, 0.25), leadMat);
+      rail1.position.set(0, 0.58, -11.4);
+      const rail2 = rail1.clone();
+      rail2.position.z = -14.6;
+      g.add(railBed, rail1, rail2);
       addOutlinedBox(g, 24, 3.1, 3.2, marbleMat, 0, 2.2, -13.0);
-      addOutlinedBox(g, 24.2, 0.9, 3.35, new THREE.MeshStandardMaterial({ color: '#1b65b8' }), 0, 2.4, -13.0, 0.1);
+      addOutlinedBox(g, 24.2, 0.9, 3.35, new THREE.MeshStandardMaterial({ color: '#b82828' }), 0, 2.4, -13.0, 0.1);
 
       addTurkishFlagTo(g, -16, 0.2, 9, 12, textures, flags);
       break;

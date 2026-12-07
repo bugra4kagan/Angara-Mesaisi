@@ -212,8 +212,8 @@ export interface ChunkData {
 }
 
 // ==================== BUILD & CONSOLIDATE PLANAR ROAD GRAPH ====================
-// Widened arcade-friendly Ankara roads (+35-48%) so two vehicles comfortably pass and U-turn cleanly!
-const CLASS_WIDTH = [9.4, 11.0, 13.2, 15.2, 17.2, 18.8];
+// Compact, comfortable 2-to-4 lane Ankara streets (room for smooth driving & U-turns without excessive road width!)
+const CLASS_WIDTH = [8.2, 9.4, 11.0, 12.6, 14.2, 15.4];
 const CLASS_LIMIT_KMH = [45, 55, 65, 75, 90, 110];
 const CLASS_SPEED_WEIGHT = [0.72, 0.92, 1.15, 1.4, 1.7, 2.0];
 
@@ -408,6 +408,94 @@ const consolidatedGraph = (() => {
     curEdges = dedup(nextEdges);
   }
 
+  // Pass 3: Collapse any micro-edges introduced by Pass 2 snap-splits (<10.5u arterial / <7.0u local)
+  // so every intersection consolidates into ONE clean hub with zero micro-stub clusters!
+  const n3 = curNodes.length;
+  const parent3 = new Int32Array(n3);
+  for (let i = 0; i < n3; i++) parent3[i] = i;
+  const find3 = (a: number): number => {
+    while (parent3[a] !== a) {
+      parent3[a] = parent3[parent3[a]];
+      a = parent3[a];
+    }
+    return a;
+  };
+  let anyCollapsed3 = false;
+  for (let i = 0; i < curEdges.length; i++) {
+    const e = curEdges[i];
+    const d = Math.hypot(curNodes[e.u].x - curNodes[e.v].x, curNodes[e.u].z - curNodes[e.v].z);
+    if (d < (e.cls >= 2 ? 10.5 : 7.0)) {
+      const ra = find3(e.u);
+      const rb = find3(e.v);
+      if (ra !== rb) {
+        parent3[rb] = ra;
+        anyCollapsed3 = true;
+      }
+    }
+  }
+  if (anyCollapsed3) {
+    const sx3 = new Float64Array(n3);
+    const sz3 = new Float64Array(n3);
+    const cnt3 = new Int32Array(n3);
+    for (let i = 0; i < n3; i++) {
+      const r = find3(i);
+      sx3[r] += curNodes[i].x;
+      sz3[r] += curNodes[i].z;
+      cnt3[r]++;
+    }
+    const map3 = new Int32Array(n3).fill(-1);
+    const finalNodes: Array<{ x: number; z: number }> = [];
+    for (let i = 0; i < n3; i++) {
+      const r = find3(i);
+      if (map3[r] === -1) {
+        map3[r] = finalNodes.length;
+        finalNodes.push({
+          x: Number((sx3[r] / cnt3[r]).toFixed(2)),
+          z: Number((sz3[r] / cnt3[r]).toFixed(2)),
+        });
+      }
+      map3[i] = map3[r];
+    }
+    for (let i = 0; i < rawN; i++) {
+      rawToNew[i] = map3[rawToNew[i]];
+    }
+    curNodes = finalNodes;
+    curEdges = dedup(curEdges.map((e) => ({ u: map3[e.u], v: map3[e.v], cls: e.cls, ni: e.ni })));
+  }
+
+  // Pass 4: Prune unnecessary short dead-end stub edges (<38u) while protecting landmarks & district centers
+  const protectedNodes = new Set<number>();
+  for (let i = 0; i < osm.landmarks.length; i++) {
+    protectedNodes.add(rawToNew[osm.landmarks[i].pickupNode] ?? 0);
+  }
+  for (let i = 0; i < osm.districts.length; i++) {
+    protectedNodes.add(rawToNew[osm.districts[i].roadNode] ?? 0);
+  }
+  for (let iter = 0; iter < 3; iter++) {
+    const deg = new Int32Array(curNodes.length);
+    for (let i = 0; i < curEdges.length; i++) {
+      deg[curEdges[i].u]++;
+      deg[curEdges[i].v]++;
+    }
+    const kept: Array<{ u: number; v: number; cls: number; ni: number }> = [];
+    let removed = 0;
+    for (let i = 0; i < curEdges.length; i++) {
+      const e = curEdges[i];
+      const uDead = deg[e.u] === 1 && !protectedNodes.has(e.u);
+      const vDead = deg[e.v] === 1 && !protectedNodes.has(e.v);
+      if (uDead || vDead) {
+        const len = Math.hypot(curNodes[e.u].x - curNodes[e.v].x, curNodes[e.u].z - curNodes[e.v].z);
+        if (len < 38) {
+          removed++;
+          continue;
+        }
+      }
+      kept.push(e);
+    }
+    curEdges = kept;
+    if (removed === 0) break;
+  }
+
   return { nodes: curNodes, edges: curEdges, rawToNew };
 })();
 
@@ -478,10 +566,10 @@ for (let i = 0; i < OSM_NODES.length; i++) {
  * drivable-area boundaries, building clearance, and the Google Maps-style minimap!
  */
 export function getNodeHubRadius(nodeId: number): number {
-  const maxW = OSM_NODE_MAX_WIDTH[nodeId] || 9.4;
+  const maxW = OSM_NODE_MAX_WIDTH[nodeId] || 8.2;
   const deg = OSM_NODE_DEGREE[nodeId] || 1;
   if (deg >= 3) {
-    return Math.max(6.2, maxW * 0.56 + 1.15);
+    return Math.max(5.4, maxW * 0.56 + 0.95);
   }
   return maxW * 0.505;
 }
@@ -1634,8 +1722,8 @@ export function isPointInsideOtherRoad(x: number, z: number, excludeEdge: OsmEdg
         const ox = Math.sin(other.angle);
         const oz = Math.cos(other.angle);
         const isParallel = Math.abs(ex * ox + ez * oz) > 0.88;
-        // For parallel dual-carriageways, only block if point is right inside the neighbor's inner core
-        const effectiveHalfW = isParallel ? other.width * 0.34 : other.width * 0.48 + pad;
+        // For parallel corridors block inner overlap; for crossing streets block full asphalt width + pad
+        const effectiveHalfW = isParallel ? other.width * 0.42 : other.width * 0.5 + pad;
         if (
           x < Math.min(other.ax, other.bx) - effectiveHalfW ||
           x > Math.max(other.ax, other.bx) + effectiveHalfW ||
@@ -1648,11 +1736,11 @@ export function isPointInsideOtherRoad(x: number, z: number, excludeEdge: OsmEdg
         if (res.d2 < effectiveHalfW * effectiveHalfW) return true;
         // Also check other major intersection hubs (not our own endpoints)
         if (other.u !== excludeEdge.u && other.u !== excludeEdge.v && OSM_NODE_DEGREE[other.u] >= 3) {
-          const rU = getNodeHubRadius(other.u) * 0.92;
+          const rU = getNodeHubRadius(other.u) + 0.35;
           if ((x - other.ax) ** 2 + (z - other.az) ** 2 < rU * rU) return true;
         }
         if (other.v !== excludeEdge.u && other.v !== excludeEdge.v && OSM_NODE_DEGREE[other.v] >= 3) {
-          const rV = getNodeHubRadius(other.v) * 0.92;
+          const rV = getNodeHubRadius(other.v) + 0.35;
           if ((x - other.bx) ** 2 + (z - other.bz) ** 2 < rV * rV) return true;
         }
       }
@@ -1672,7 +1760,7 @@ function isInsideAnyLandmarkFootprint(x: number, z: number, pad: number): boolea
   return false;
 }
 
-// 3. Filter & index real OSM building footprints (never overlapping landmarks or drivable road surfaces!)
+// 3. Filter & index real OSM building footprints (strict 4-corner road/sidewalk clearance + ZERO overlapping buildings!)
 export const OSM_BUILDINGS: WorldBuilding[] = [];
 const buildingSpatialGrid = new Map<string, WorldBuilding[]>();
 const BLDG_CELL = 40;
@@ -1686,11 +1774,70 @@ function registerBuildingSpatial(b: WorldBuilding): void {
   arr.push(b);
 }
 
+function isClearOfExistingBuildings(x: number, z: number, radius: number, gap = 1.05): boolean {
+  const bgx = Math.floor(x / BLDG_CELL);
+  const bgz = Math.floor(z / BLDG_CELL);
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      const list = buildingSpatialGrid.get(`${bgx + dx},${bgz + dz}`);
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        const b = list[i];
+        const minC = radius + Math.hypot(b.w, b.d) * 0.44 + gap;
+        if ((b.x - x) ** 2 + (b.z - z) ** 2 < minC * minC) return false;
+      }
+    }
+  }
+  return true;
+}
+
+function isBuildingFootprintClear(
+  x: number,
+  z: number,
+  w: number,
+  d: number,
+  rot: number,
+  roadPad: number,
+  checkParks: boolean
+): boolean {
+  const diagRad = Math.hypot(w, d) * 0.45;
+  if (isInsideAnyLandmarkFootprint(x, z, diagRad + 2.4)) return false;
+  if (checkParks && isPointInAnyPark(x, z, diagRad * 0.5)) return false;
+  if (isNearAnyRoadEdge(x, z, Math.min(w, d) * 0.5 + roadPad)) return false;
+
+  const cosR = Math.cos(rot);
+  const sinR = Math.sin(rot);
+  const hw = w * 0.5;
+  const hd = d * 0.5;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const cx = x + sx * hw * cosR - sz * hd * sinR;
+      const cz = z + sx * hw * sinR + sz * hd * cosR;
+      if (isNearAnyRoadEdge(cx, cz, roadPad)) return false;
+      if (isInsideAnyLandmarkFootprint(cx, cz, 2.2)) return false;
+    }
+  }
+  if (!isClearOfExistingBuildings(x, z, diagRad, 1.0)) return false;
+  return true;
+}
+
 for (let i = 0; i < RAW_OSM_BUILDINGS.length; i++) {
-  const b = RAW_OSM_BUILDINGS[i];
-  const bRad = Math.max(b.w, b.d) * 0.45;
-  if (isInsideAnyLandmarkFootprint(b.x, b.z, bRad + 2.0)) continue;
-  if (isNearAnyRoadEdge(b.x, b.z, Math.min(b.w, b.d) * 0.36 + 0.6)) continue;
+  const raw = RAW_OSM_BUILDINGS[i];
+  // Normalize into clean, nostalgic 3-5 story Ankara apartment block proportions (zero oversized mega-boxes!)
+  const w = Number(Math.min(20.0, Math.max(5.8, raw.w)).toFixed(1));
+  const d = Number(Math.min(18.0, Math.max(5.6, raw.d)).toFixed(1));
+  const h = Number(Math.min(16.6, Math.max(8.2, raw.h)).toFixed(1));
+  if (!isBuildingFootprintClear(raw.x, raw.z, w, d, raw.rot, 2.15, true)) continue;
+  const b: WorldBuilding = {
+    x: raw.x,
+    z: raw.z,
+    w,
+    d,
+    h,
+    rot: raw.rot,
+    styleIdx: raw.styleIdx,
+    isOsm: true,
+  };
   OSM_BUILDINGS.push(b);
   const { cx, cz } = getChunkCoords(b.x, b.z);
   ensureChunk(cx, cz).osmBuildings.push(b);
@@ -1750,35 +1897,21 @@ for (const ch of chunkMap.values()) {
 // 6. Lazy deterministic urban sidewalk infill buildings + comic boulevard street props per chunk!
 const generatedInfillChunks = new Set<string>();
 
-function isClearOfExistingBuildings(x: number, z: number, radius: number): boolean {
-  const bgx = Math.floor(x / BLDG_CELL);
-  const bgz = Math.floor(z / BLDG_CELL);
-  for (let dx = -1; dx <= 1; dx++) {
-    for (let dz = -1; dz <= 1; dz++) {
-      const list = buildingSpatialGrid.get(`${bgx + dx},${bgz + dz}`);
-      if (!list) continue;
-      for (let i = 0; i < list.length; i++) {
-        const b = list[i];
-        const minC = radius + Math.max(b.w, b.d) * 0.5 + 1.0;
-        if ((b.x - x) ** 2 + (b.z - z) ** 2 < minC * minC) return false;
-      }
-    }
-  }
-  return true;
-}
-
-function canPlaceInfillBuilding(x: number, z: number, radius: number, roadPad = 1.65): boolean {
-  if (isInsideAnyLandmarkFootprint(x, z, radius + 2.5)) return false;
-  if (isPointInAnyPark(x, z, radius * 0.45)) return false;
-  if (isNearAnyRoadEdge(x, z, radius + roadPad)) return false;
-  if (!isClearOfExistingBuildings(x, z, radius)) return false;
-  return true;
+function canPlaceInfillBuilding(
+  x: number,
+  z: number,
+  w: number,
+  d: number,
+  rot: number,
+  roadPad = 2.05
+): boolean {
+  return isBuildingFootprintClear(x, z, w, d, rot, roadPad, true);
 }
 
 function canPlaceStreetProp(x: number, z: number, clearFromRoadEdge: number): boolean {
   if (isInsideAnyLandmarkFootprint(x, z, 2.2)) return false;
   if (isNearAnyRoadEdge(x, z, clearFromRoadEdge)) return false;
-  if (!isClearOfExistingBuildings(x, z, 1.2)) return false;
+  if (!isClearOfExistingBuildings(x, z, 1.3, 0.4)) return false;
   return true;
 }
 
@@ -1790,20 +1923,21 @@ export function getChunkData(cx: number, cz: number): ChunkData | null {
   if (!generatedInfillChunks.has(key)) {
     generatedInfillChunks.add(key);
 
-    // Dense 3-Pass Comic Ankara Urban Block Fill (streetfront shops/apartments + corner cafés + interior courtyard blocks!)
+    // Classic 3-Pass Nostalgic Ankara Neighborhood Block Fill (apartments, corner bakeries/cafes & warm courtyard blocks!)
     const x0 = cx * CHUNK_SIZE;
     const z0 = cz * CHUNK_SIZE;
     const distChunkCenter = Math.hypot(x0 + CHUNK_SIZE * 0.5, z0 + CHUNK_SIZE * 0.5);
-    const maxInfill = distChunkCenter < 1450 ? 220 : 120;
+    const maxInfill = distChunkCenter < 1450 ? 210 : 115;
     let added = 0;
 
-    // Pass 1: Dense streetfront row along BOTH sides of every urban street (apartments, shops, offices, restaurants)
+    // Pass 1: Clean streetfront row along BOTH sides of urban streets with crisp sidewalk setback
     for (let i = 0; i < ch.edges.length && added < maxInfill; i++) {
       const e = ch.edges[i];
-      if (e.length < 9 || e.clsCode >= 5) continue;
+      if (e.length < 10 || e.clsCode >= 5) continue;
       const nx = Math.cos(e.angle);
       const nz = -Math.sin(e.angle);
-      const count = Math.min(7, Math.max(1, Math.floor(e.length / 12.5)));
+      const rot = Math.atan2(e.bz - e.az, e.bx - e.ax);
+      const count = Math.min(7, Math.max(1, Math.floor(e.length / 13.5)));
       for (let s = 0; s < count && added < maxInfill; s++) {
         const frac = (s + 0.5) / count;
         const px = e.ax + (e.bx - e.ax) * frac;
@@ -1811,24 +1945,23 @@ export function getChunkData(cx: number, cz: number): ChunkData | null {
         for (const side of [-1, 1]) {
           if (added >= maxInfill) break;
           const seed = Math.abs(Math.round(px * 13 + pz * 19 + side * 7 + s * 31));
-          const w = 6.2 + (seed % 5) * 1.2;
-          const d = 5.8 + ((seed >> 2) % 4) * 1.15;
-          const offset = e.width * 0.5 + d * 0.5 + 2.4;
+          const w = 6.8 + (seed % 4) * 1.25;
+          const d = 6.2 + ((seed >> 2) % 3) * 1.15;
+          const offset = e.width * 0.5 + d * 0.5 + 2.55;
           const bx = px + nx * side * offset;
           const bz = pz + nz * side * offset;
-          const rad = Math.hypot(w, d) * 0.43;
-          if (!canPlaceInfillBuilding(bx, bz, rad, 1.55)) continue;
+          if (!canPlaceInfillBuilding(bx, bz, w, d, rot, 2.05)) continue;
 
           const distCenter = Math.hypot(bx, bz);
-          const baseH = distCenter < 1100 ? 11.2 : 8.4;
-          const h = baseH + (seed % 7) * 1.85;
+          const baseH = distCenter < 1100 ? 10.2 : 8.2;
+          const h = Math.min(16.2, baseH + (seed % 5) * 1.45);
           const b: WorldBuilding = {
             x: Number(bx.toFixed(1)),
             z: Number(bz.toFixed(1)),
             w: Number(w.toFixed(1)),
             d: Number(d.toFixed(1)),
             h: Number(h.toFixed(1)),
-            rot: Math.atan2(e.bz - e.az, e.bx - e.ax),
+            rot,
             styleIdx: seed % 10,
             isOsm: false,
           };
@@ -1839,35 +1972,35 @@ export function getChunkData(cx: number, cz: number): ChunkData | null {
       }
     }
 
-    // Pass 2: Compact Ankara corner shops, simit fırınları & cafés filling tight triangular street corners
+    // Pass 2: Compact nostalgic corner shops, simit fırınları & cafés
     for (let i = 0; i < ch.edges.length && added < maxInfill; i++) {
       const e = ch.edges[i];
-      if (e.length < 10 || e.clsCode >= 5) continue;
+      if (e.length < 11 || e.clsCode >= 5) continue;
       const nx = Math.cos(e.angle);
       const nz = -Math.sin(e.angle);
-      for (const frac of [0.22, 0.78]) {
+      const rot = Math.atan2(e.bz - e.az, e.bx - e.ax);
+      for (const frac of [0.24, 0.76]) {
         if (added >= maxInfill) break;
         const px = e.ax + (e.bx - e.ax) * frac;
         const pz = e.az + (e.bz - e.az) * frac;
         for (const side of [-1, 1]) {
           if (added >= maxInfill) break;
           const seed = Math.abs(Math.round(px * 23 + pz * 11 + side * 17));
-          const w = 5.0 + (seed % 3) * 1.0;
-          const d = 4.8 + ((seed >> 1) % 3) * 0.9;
-          const offset = e.width * 0.5 + d * 0.5 + 2.2;
+          const w = 5.4 + (seed % 3) * 0.95;
+          const d = 5.2 + ((seed >> 1) % 3) * 0.85;
+          const offset = e.width * 0.5 + d * 0.5 + 2.45;
           const bx = px + nx * side * offset;
           const bz = pz + nz * side * offset;
-          const rad = Math.hypot(w, d) * 0.42;
-          if (!canPlaceInfillBuilding(bx, bz, rad, 1.45)) continue;
+          if (!canPlaceInfillBuilding(bx, bz, w, d, rot, 2.0)) continue;
 
-          const h = 7.4 + (seed % 6) * 1.6;
+          const h = 7.6 + (seed % 5) * 1.35;
           const b: WorldBuilding = {
             x: Number(bx.toFixed(1)),
             z: Number(bz.toFixed(1)),
             w: Number(w.toFixed(1)),
             d: Number(d.toFixed(1)),
             h: Number(h.toFixed(1)),
-            rot: Math.atan2(e.bz - e.az, e.bx - e.ax),
+            rot,
             styleIdx: (seed + 3) % 10,
             isOsm: false,
           };
@@ -1878,31 +2011,30 @@ export function getChunkData(cx: number, cz: number): ChunkData | null {
       }
     }
 
-    // Pass 3: Interior urban block courtyard apartments/offices (eliminates empty inner-block voids while preserving ALL real OSM parks!)
+    // Pass 3: Interior urban block courtyard apartments (eliminates empty inner-block voids while preserving ALL real OSM parks!)
     if (ch.edges.length >= 2 && added < maxInfill) {
-      const gridStep = 14.5;
+      const gridStep = 15.0;
       for (let gx = x0 + 9; gx < x0 + CHUNK_SIZE - 8 && added < maxInfill; gx += gridStep) {
         for (let gz = z0 + 9; gz < z0 + CHUNK_SIZE - 8 && added < maxInfill; gz += gridStep) {
           const seed = Math.abs(Math.round(gx * 17 + gz * 29));
-          const jx = gx + ((seed % 5) - 2) * 1.1;
-          const jz = gz + (((seed >> 2) % 5) - 2) * 1.1;
-          // Only populate urban blocks within 72u of an actual street so outer hillsides remain natural
+          const jx = gx + ((seed % 5) - 2) * 1.0;
+          const jz = gz + (((seed >> 2) % 5) - 2) * 1.0;
           const nearSeg = getNearestRoadSegment(jx, jz);
           if (nearSeg.dist > 74) continue;
-          const w = 7.4 + (seed % 4) * 1.4;
-          const d = 6.8 + ((seed >> 3) % 4) * 1.3;
-          const rad = Math.hypot(w, d) * 0.44;
-          if (!canPlaceInfillBuilding(jx, jz, rad, 1.75)) continue;
+          const w = 7.6 + (seed % 4) * 1.3;
+          const d = 7.0 + ((seed >> 3) % 3) * 1.2;
+          const rot = Math.atan2(nearSeg.edge.bz - nearSeg.edge.az, nearSeg.edge.bx - nearSeg.edge.ax);
+          if (!canPlaceInfillBuilding(jx, jz, w, d, rot, 2.1)) continue;
 
           const distCenter = Math.hypot(jx, jz);
-          const h = (distCenter < 1100 ? 11.6 : 8.8) + (seed % 6) * 1.8;
+          const h = Math.min(16.0, (distCenter < 1100 ? 10.6 : 8.4) + (seed % 5) * 1.4);
           const b: WorldBuilding = {
             x: Number(jx.toFixed(1)),
             z: Number(jz.toFixed(1)),
             w: Number(w.toFixed(1)),
             d: Number(d.toFixed(1)),
             h: Number(h.toFixed(1)),
-            rot: Math.atan2(nearSeg.edge.bz - nearSeg.edge.az, nearSeg.edge.bx - nearSeg.edge.ax),
+            rot,
             styleIdx: (seed + 5) % 10,
             isOsm: false,
           };
