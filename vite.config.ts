@@ -39,9 +39,12 @@ function offlineCachePlugin(): Plugin {
           } else {
             const rel = path.relative(outDir, full).split(path.sep).join('/');
             if (rel === 'sw.js' || rel === 'version.json' || rel === '.nojekyll') continue;
-            collected.push(rel);
             hash.update(rel);
             hash.update(fs.readFileSync(full));
+            // Keep install precache snappy on mobile by caching icon-1024 on demand
+            if (rel !== 'icon-1024.png') {
+              collected.push(rel);
+            }
           }
         }
       };
@@ -145,20 +148,21 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-while-revalidate for icons & web manifest
+  // Network-first for icons & web manifest so mobile devices pick up new app icons immediately
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request, { cache: 'no-cache' })
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(() => cached || Response.error());
-      return cached || networkFetch;
-    })
+    fetch(request, { cache: 'no-cache' })
+      .then((response) => {
+        if (response.ok) {
+          const copy = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+        }
+        return response;
+      })
+      .catch(async () => {
+        const cached =
+          (await caches.match(request)) || (await caches.match(request, { ignoreSearch: true }));
+        return cached || Response.error();
+      })
   );
 });
 `;
