@@ -18,6 +18,7 @@ import {
   getChunkData,
   getNodeHubRadius,
   getTrafficLightState,
+  isPointBlockedBySolid,
   isPointInsideOtherRoad,
 } from '../data/ankaraMapData';
 import { getComicTextureLibrary, ComicTextureLibrary } from '../art/comicTextures';
@@ -1175,6 +1176,8 @@ export class CityRenderer {
   private contextLost = false;
   private lastViewportW = 390;
   private lastViewportH = 780;
+  private lastLightingMinutes = -999;
+  private lastLightingWeather: WeatherMood | null = null;
   private readonly tmpVecA = new THREE.Vector3();
   private readonly tmpVecB = new THREE.Vector3();
   private readonly tmpBgColor = new THREE.Color();
@@ -1520,8 +1523,11 @@ export class CityRenderer {
     this.lastChunkKey = key;
 
     const needed = new Map<string, { cx: number; cz: number; lod: 'high' | 'low' }>();
+    const pruneCorners = this.isMobileTouch || this.lowPerfMode;
     for (let dx = -2; dx <= 2; dx++) {
       for (let dz = -2; dz <= 2; dz++) {
+        // Skip 4 far beyond-fog diagonal corner chunks on mobile/low-perf devices (-16% chunk RAM & draw calls!)
+        if (pruneCorners && Math.abs(dx) === 2 && Math.abs(dz) === 2) continue;
         const cheb = Math.max(Math.abs(dx), Math.abs(dz));
         const cx = pcx + dx;
         const cz = pcz + dz;
@@ -1785,16 +1791,21 @@ export class CityRenderer {
           let r = Math.max(6.2, hubR + 1.55);
           let px = tl.x + Math.cos(cornerAng) * r;
           let pz = tl.z + Math.sin(cornerAng) * r;
-          // Ensure the pole NEVER lands inside any road asphalt edge
+          // Ensure the pole NEVER lands inside any road asphalt edge OR inside a building footprint!
           const dummyEdge = adj[0] ? OSM_EDGES[adj[0].edgeId] : undefined;
-          if (dummyEdge) {
-            for (let step = 0; step < 3; step++) {
-              if (!isPointInsideOtherRoad(px, pz, dummyEdge, 0.4)) break;
-              r += 1.2;
-              px = tl.x + Math.cos(cornerAng) * r;
-              pz = tl.z + Math.sin(cornerAng) * r;
+          let validSpot = false;
+          for (let step = 0; step < 3; step++) {
+            const onRoad = dummyEdge ? isPointInsideOtherRoad(px, pz, dummyEdge, 0.4) : false;
+            const inBldg = isPointBlockedBySolid(px, pz, 0.75);
+            if (!onRoad && !inBldg) {
+              validSpot = true;
+              break;
             }
+            r += 1.05;
+            px = tl.x + Math.cos(cornerAng) * r;
+            pz = tl.z + Math.sin(cornerAng) * r;
           }
+          if (!validSpot) return;
           const py = getAnkaraElevation(px, pz);
           const rig = new THREE.Group();
           rig.position.set(px, py, pz);
@@ -2091,14 +2102,14 @@ export class CityRenderer {
       }
     }
 
-    // Flush terrain-conforming sidewalk corners, curb bevels & asphalt joins (STRICTLY matched to street half-width — ZERO bulges!)
+    // Flush terrain-conforming sidewalk corners, curb bevels & asphalt joins (even sidewalks, zero bulges!)
     for (const [nid, pt] of seenNodes) {
       const deg = OSM_NODE_DEGREE[nid] || 1;
       const hubR = getNodeHubRadius(nid);
       if (highDetail) {
-        sidewalkBatch.addSlopedDisc(pt.x, pt.z, 0.04, hubR + 2.2, 16, 0.1);
+        sidewalkBatch.addSlopedDisc(pt.x, pt.z, 0.04, hubR + (deg >= 2 ? 2.15 : 1.75), 16, 0.1);
       }
-      curbBevelBatch.addSlopedDisc(pt.x, pt.z, 0.085, hubR + 0.24, 18, 1 / 14);
+      curbBevelBatch.addSlopedDisc(pt.x, pt.z, 0.085, hubR + 0.22, 18, 1 / 14);
       if (deg >= 2) {
         asphaltBatch.addSlopedDisc(pt.x, pt.z, 0.15, hubR, 18, 1 / 14);
       }
@@ -2378,6 +2389,16 @@ export class CityRenderer {
   }
 
   private updateLighting(timeMinutes: number, weather: WeatherMood): void {
+    // Skip redundant lighting & material iterations when time/weather haven't meaningfully changed (saves mobile CPU!)
+    if (
+      this.lastLightingWeather === weather &&
+      Math.abs(timeMinutes - this.lastLightingMinutes) < 0.65
+    ) {
+      return;
+    }
+    this.lastLightingMinutes = timeMinutes;
+    this.lastLightingWeather = weather;
+
     const hour = (timeMinutes % 1440) / 60;
     let nightFactor = 0;
     let bgHex = '#232a3c';

@@ -302,8 +302,8 @@ export class HudView {
 
     this.minimapCanvas = document.createElement('canvas');
     this.minimapCanvas.className = 'minimap-canvas';
-    this.minimapCanvas.width = 276;
-    this.minimapCanvas.height = 280;
+    this.minimapCanvas.width = 220;
+    this.minimapCanvas.height = 224;
     this.minimapCanvas.setAttribute('role', 'button');
     this.minimapCanvas.setAttribute('tabindex', '0');
     this.minimapCanvas.setAttribute('aria-label', 'Tam ekran Ankara haritasını aç');
@@ -556,6 +556,10 @@ export class HudView {
     this.activeFloats.push({ event: item, el });
   }
 
+  hasFloatingTexts(): boolean {
+    return this.activeFloats.length > 0;
+  }
+
   updateFloatingTexts(
     projectFn: (wx: number, wy: number, wz: number) => { x: number; y: number; visible: boolean }
   ): void {
@@ -641,13 +645,22 @@ export class HudView {
       const storyStar = snap.activeRide.storyId ? '★ ' : '';
       if (snap.activeRide.phase === 'going_to_pickup') {
         const pName = getDistrictById(snap.activeRide.pickupDistrict).shortName;
-        this.tickerRouteEl.textContent = `${storyStar}AL: ${snap.activeRide.archetype.name} (${pName})${distTag}`;
+        this.tickerRouteEl.textContent = `${storyStar}AL (2m DUR): ${snap.activeRide.archetype.name} (${pName})${distTag}`;
         this.tickerMeterEl.textContent = `₺${snap.activeRide.fixedFare}`;
       } else {
         const dName = getDistrictById(snap.activeRide.dropoffDistrict).shortName;
+        let etaTag = '';
+        if (typeof snap.activeRide.estimatedArrivalSec === 'number') {
+          const rem = Math.round(snap.activeRide.estimatedArrivalSec - (snap.activeRide.elapsedRideSec ?? 0));
+          const absRem = Math.abs(rem);
+          const mm = Math.floor(absRem / 60);
+          const ss = String(absRem % 60).padStart(2, '0');
+          etaTag = rem >= 0 ? ` · ${mm}:${ss}` : ` · +${mm}:${ss} GEÇ`;
+        }
         this.tickerRouteEl.textContent = `${storyStar}${snap.activeRide.archetype.name} ▸ ${dName}${distTag}`;
-        this.tickerMeterEl.textContent =
+        const fareStr =
           snap.career === 'taxi' ? `₺${Math.round(snap.activeRide.meterFare)}` : `₺${snap.activeRide.fixedFare}`;
+        this.tickerMeterEl.textContent = `${fareStr}${etaTag}`;
       }
     } else if (snap.customNavTarget) {
       this.tickerRouteEl.textContent = `GPS ▸ ${snap.customNavTarget.label}${distTag}`;
@@ -754,9 +767,10 @@ export class HudView {
     }
 
     const roadShort = snap.currentRoadName.replace(/\s*\(.*?\)\s*/g, '');
-    this.speedHint.textContent = snap.nearbyPassenger
-      ? `${snap.speedKmh} km/s · Müşteriye yaklaş`
-      : `${snap.speedKmh} km/s · ${roadShort}`;
+    this.speedHint.textContent =
+      snap.nearbyPassenger || snap.activeRide?.phase === 'going_to_pickup'
+        ? `${snap.speedKmh} km/s · Kaldırıma 2m yanaş ve dur`
+        : `${snap.speedKmh} km/s · ${roadShort}`;
   }
 
   private adjustMinimapZoom(delta: number): void {

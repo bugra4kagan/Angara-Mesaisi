@@ -755,9 +755,9 @@ export function evaluateFreeConversation(
         { key: 'rude_a1', text: 'Aaa ayol! Teyzene böyle mi çıkışırsın? Bir daha binmem senin arabana bak!' },
       ],
       default: [
-        { key: 'rude_d1', text: 'Aaa ne oluyor kaptan, iki insan gibi muhabbet edelim dedik?!' },
-        { key: 'rude_d2', text: 'Sakin ol be gardaş, alt tarafı yolculuk yapıyoruz — bu üslupla bahşiş bekleme!' },
-        { key: 'rude_d3', text: 'Ayıp ettin kaptan, keyfim kaçtı valla.' },
+        { key: 'rude_d1', text: 'La gardaşım ne oluyor, iki insan gibi muhabbet edelim dedik ayıp ettin valla!' },
+        { key: 'rude_d2', text: 'Sakin ol be kaptan, Başkent yolunda bu gerginliğe ne gerek var — böyle bahşiş bekleme!' },
+        { key: 'rude_d3', text: 'Hele bi sakinleş gardaşım, bütün keyfim kaçtı valla.' },
       ],
     };
     const pool = rudeReplies[passenger.personality] ?? rudeReplies.default;
@@ -1055,9 +1055,9 @@ export function evaluateFreeConversation(
     }
     const remembered = context.memory && context.memory.ridesCount > 0 ? 'Seni tekrar görmek güzel! ' : '';
     const pool: CandidateReply[] = [
-      { key: 'gr_1', text: `${remembered}Aleykümselam kaptan, iyiyim şükür! Sende mesai nasıl gidiyor, işler açıldı mı?`, followUpTopic: 'work' },
-      { key: 'gr_2', text: `${remembered}Sağ olasın be abi, senin gibi güler yüzlü şoföre denk gelmek günümü güzelleştirdi! Nereden buralısın kaptan?`, followUpTopic: 'ankara' },
-      { key: 'gr_3', text: `${remembered}İyidir valla, Ankara koşturmacası işte! Akşama ne yiyeceksin, karar verdin mi?`, followUpTopic: 'food' },
+      { key: 'gr_1', text: `${remembered}Aleykümselam gardaşım, kolay gelsin! Sende mesai nasıl gidiyor, Başkent sokakları açıldı mı?`, followUpTopic: 'work' },
+      { key: 'gr_2', text: `${remembered}Sağ olasın be kaptan, hele bi senin gibi güler yüzlü 06 şoförüne denk gelmek günümü açtı!`, followUpTopic: 'ankara' },
+      { key: 'gr_3', text: `${remembered}İyidir valla gardaşım, Ankara koşturmacası işte! Akşama sıcak bir çay mı Aspava mı var planda?`, followUpTopic: 'food' },
     ];
     return finish(pick(pool), 'chat', 'greeting', 'happy', 10);
   }

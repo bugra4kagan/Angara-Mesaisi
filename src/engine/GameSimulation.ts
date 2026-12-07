@@ -180,6 +180,24 @@ const ROAD_EVENTS: Array<Omit<RoadEventState, 'endsAt'>> = [
   },
 ];
 
+export function isWithinPickupRangeAndStopped(
+  playerX: number,
+  playerZ: number,
+  playerSpeed: number,
+  targetX: number,
+  targetZ: number
+): boolean {
+  if (Math.abs(playerSpeed) > 0.65) return false;
+  // Exact curb door-to-passenger distance (vehicle half-width + sidewalk curb margin = 2.2u)
+  const doorGapMeters = Math.max(0, Math.hypot(targetX - playerX, targetZ - playerZ) - 2.2);
+  return doorGapMeters <= 2.0;
+}
+
+export function computeFairArrivalSeconds(distanceKm: number): number {
+  // Fair calm urban arrival timer (~36s per km + 22s generous buffer, min 35s — never encourages speeding!)
+  return Math.round(Math.max(35, distanceKm * 36 + 22));
+}
+
 export class GameSimulation {
   readonly trafficLights: TrafficLightNode[];
   readonly anchors: SidewalkAnchor[];
@@ -623,7 +641,7 @@ export class GameSimulation {
       );
     }
 
-    this.nextRivalCheckSec = this.elapsedSec + (career === 'tag' ? 28 : 16);
+    this.nextRivalCheckSec = this.elapsedSec + (career === 'tag' ? 95 : 55);
     this.nextEventSec = this.elapsedSec + 42;
     this.lastTagOfferTime = this.elapsedSec;
     this.lastPassengerSpawn = this.elapsedSec;
@@ -1184,18 +1202,22 @@ export class GameSimulation {
       this.openFamiliarDriverDialogue(famNear.id);
       return;
     }
-    const near = this.findNearestWaitingPassenger(13.5);
+    const near = this.findNearestWaitingPassenger(8.5);
     if (near) {
       if (this.career === 'tag') {
-        this.callbacks.onToast('TAG modundasın! Yolcuları sağdaki telefon uygulamasından seçebilirsin.', 'dark');
+        this.callbacks.onToast('TAG modundasın! Yolcuları sağdaki telefon uygulamasından seç.', 'dark');
+        return;
+      }
+      if (!isWithinPickupRangeAndStopped(this.playerX, this.playerZ, this.playerSpeed, near.x, near.z)) {
+        this.callbacks.onToast('Yolcuyu almak için kaldırıma 2 m yanaşıp tamamen dur!', 'gold');
         return;
       }
       this.openPickupDialogue(near);
     } else {
       this.callbacks.onToast(
         this.career === 'taxi'
-          ? 'Yakında el sallayan yolcu yok. Kaldırımdaki pembe/altın halkalara yaklaş!'
-          : 'Sağdaki TAG telefonundan dilediğin çağrıyı karşılaştırıp seç!',
+          ? 'Yakında el sallayan yolcu yok. Kaldırıma 2 m yanaşıp dur!'
+          : 'Sağdaki TAG telefonundan dilediğin çağrıyı seç!',
         'dark'
       );
     }
@@ -1564,16 +1586,16 @@ export class GameSimulation {
         missionLabel: wpStory ? `★ ${wpStory.chapter.title}` : undefined,
         storyId: wp.storyId,
         storyChapter: wp.storyChapter,
+        estimatedArrivalSec: computeFairArrivalSeconds(wp.distanceKm),
+        elapsedRideSec: 0,
+        delayWarningShown: false,
       };
       this.updateNavigationRoute(true);
-      const distInfo = this.gpsState ? ` (${this.gpsState.remainingDistanceText} · ${this.gpsState.etaText})` : '';
+      const distInfo = this.gpsState ? ` (${this.gpsState.remainingDistanceText})` : '';
       this.callbacks.onToast(
-        `${wpStory ? `★ ${wpStory.chapter.title} · ` : ''}${arch.name} bindi! ${destName} rotası başlatıldı${distInfo}.`,
+        `${wpStory ? `★ ${wpStory.chapter.title} · ` : ''}${arch.name} bindi · ${destName}${distInfo}`,
         wpStory ? 'gold' : 'dark'
       );
-      if ((wp.pickupDistrict === 'ulus' || wp.pickupDistrict === 'tunali') && !this.rival && Math.random() < 0.22) {
-        this.nextRivalCheckSec = this.elapsedSec + 5;
-      }
       this.pushHudSnapshot();
     };
 
@@ -1703,7 +1725,8 @@ export class GameSimulation {
           : null,
     });
 
-    if (nowMs - this.lastMinimapPush > 33) {
+    const minimapInterval = ('ontouchstart' in window) ? 55 : 33;
+    if (nowMs - this.lastMinimapPush > minimapInterval) {
       this.lastMinimapPush = nowMs;
       this.callbacks.onMinimapTick?.(this.elapsedSec);
     }
@@ -2848,9 +2871,9 @@ export class GameSimulation {
       this.generateIncomingTaxiRadioCall(false);
     }
 
-    if (this.career === 'taxi' && !this.activeRide && this.autoOpenCooldown <= 0 && Math.abs(this.playerSpeed) < 15.5) {
-      const veryClose = this.findNearestWaitingPassenger(10.5);
-      if (veryClose) {
+    if (this.career === 'taxi' && !this.activeRide && this.autoOpenCooldown <= 0 && Math.abs(this.playerSpeed) <= 0.65) {
+      const veryClose = this.findNearestWaitingPassenger(4.25);
+      if (veryClose && isWithinPickupRangeAndStopped(this.playerX, this.playerZ, this.playerSpeed, veryClose.x, veryClose.z)) {
         this.openPickupDialogue(veryClose);
         return;
       }
@@ -2899,8 +2922,7 @@ export class GameSimulation {
     const ride = this.activeRide;
 
     if (ride.phase === 'going_to_pickup') {
-      const distToPickup = Math.hypot(ride.pickupX - this.playerX, ride.pickupZ - this.playerZ);
-      if (distToPickup < 18.0) {
+      if (isWithinPickupRangeAndStopped(this.playerX, this.playerZ, this.playerSpeed, ride.pickupX, ride.pickupZ)) {
         if (ride.career === 'tag' && !ride.verified) {
           if (!this.dialogueActive) {
             this.openTagVerificationDialogue(ride);
@@ -2908,6 +2930,9 @@ export class GameSimulation {
           return;
         }
         ride.phase = 'carrying';
+        ride.estimatedArrivalSec = computeFairArrivalSeconds(ride.distanceKm);
+        ride.elapsedRideSec = 0;
+        ride.delayWarningShown = false;
         // Immediately remove street passenger model, selection ring & waiting marker upon pickup!
         this.removeStreetPassengerImmediately(ride.uid, ride.pickupX, ride.pickupZ);
         sound.playDialogPop();
@@ -2915,15 +2940,27 @@ export class GameSimulation {
         const destName = getDistrictById(ride.dropoffDistrict).name;
         const baseGreet = formatDistrictText(ride.archetype.greetings[0], ride.dropoffDistrict);
         const greet = buildReturningGreeting(ride.archetype, this.profile.conversationMemory[ride.archetype.id], baseGreet);
-        const etaStr = this.gpsState ? ` · ${this.gpsState.remainingDistanceText} (${this.gpsState.etaText})` : '';
-        this.callbacks.onToast(
-          `${ride.archetype.name} alındı! Kırmızı hedef (${destName}${etaStr}) rotası başlatıldı.`,
-          'gold'
-        );
+        this.callbacks.onToast(`${ride.archetype.name} bindi · Hedef: ${destName}`, 'gold');
         speakTurkish(greet, this.profile.voice.ttsEnabled, ride.archetype.portrait.gender, ride.archetype.portrait.age === 'senior');
         this.pushHudSnapshot();
       }
       return;
+    }
+
+    // Fair estimated arrival timer: calm driving arrives comfortably on time; genuine delays gently reduce satisfaction & tip!
+    ride.elapsedRideSec = (ride.elapsedRideSec ?? 0) + dt;
+    if (!ride.estimatedArrivalSec) {
+      ride.estimatedArrivalSec = computeFairArrivalSeconds(ride.distanceKm);
+    }
+    if (ride.elapsedRideSec > ride.estimatedArrivalSec) {
+      ride.satisfaction = Math.max(22, ride.satisfaction - dt * 1.15);
+      if (!ride.delayWarningShown) {
+        ride.delayWarningShown = true;
+        this.callbacks.onToast(
+          `${ride.archetype.name}: "Gardaşım biraz geciktik hele, sakin ama akıcı gidelim!"`,
+          'gold'
+        );
+      }
     }
 
     if (ride.career === 'taxi') {
@@ -2933,7 +2970,7 @@ export class GameSimulation {
     }
 
     if (Math.abs(this.playerSpeed) < 1.2 && ride.archetype.patience < 0.9) {
-      ride.satisfaction = Math.max(20, ride.satisfaction - dt * 1.4);
+      ride.satisfaction = Math.max(20, ride.satisfaction - dt * 0.8);
     }
 
     const distToDrop = Math.hypot(ride.dropoffX - this.playerX, ride.dropoffZ - this.playerZ);
@@ -2965,7 +3002,7 @@ export class GameSimulation {
     const greetLine = buildReturningGreeting(
       arch,
       memory,
-      `Merhaba kaptan! TAG çağrısını ben verdim, ${destName} tarafına gideceğim.`
+      `Selamün aleyküm gardaşım, kolay gelsin! TAG çağrısını ben verdim, ${destName} tarafına gideceğiz.`
     );
 
     let stage: 'greeting' | 'verify' | 'resolved' = 'greeting';
@@ -2977,10 +3014,13 @@ export class GameSimulation {
     const startVerifiedRide = () => {
       ride.verified = true;
       ride.phase = 'carrying';
+      ride.estimatedArrivalSec = computeFairArrivalSeconds(ride.distanceKm);
+      ride.elapsedRideSec = 0;
+      ride.delayWarningShown = false;
       this.removeStreetPassengerImmediately(ride.uid, ride.pickupX, ride.pickupZ);
       this.updateNavigationRoute(true);
       this.callbacks.onToast(
-        `TAG kodu doğrulandı (${expectedCode})! ${arch.name} ile ${destName} yolculuğu başladı.`,
+        `Kod doğrulandı (${expectedCode}) · ${arch.name} ▸ ${destName}`,
         'green'
       );
       this.pushHudSnapshot();
@@ -3185,6 +3225,7 @@ export class GameSimulation {
     arch: PassengerArchetype;
     destName: string;
     satisfaction: number;
+    wasDelayed: boolean;
     baseFare: number;
     tip: number;
     totalPay: number;
@@ -3192,7 +3233,18 @@ export class GameSimulation {
     storyToast?: string;
     farewellLine: string;
   }): void {
-    const { arch, destName, satisfaction, baseFare, tip, totalPay, storyRewardMoney, storyToast, farewellLine } = params;
+    const {
+      arch,
+      destName,
+      satisfaction,
+      wasDelayed,
+      baseFare,
+      tip,
+      totalPay,
+      storyRewardMoney,
+      storyToast,
+      farewellLine,
+    } = params;
     this.dialogueActive = true;
     this.clearInputs();
     this.playerSpeed *= 0.15;
@@ -3200,37 +3252,41 @@ export class GameSimulation {
     const mood: PortraitMood = satisfaction >= 75 ? 'happy' : satisfaction >= 48 ? 'neutral' : 'annoyed';
     const satLabel =
       satisfaction >= 75
-        ? `Teşekkür & Cömert Bahşiş (+₺${tip})`
+        ? `Teşekkür & Bol Bahşiş (+₺${tip})`
+        : wasDelayed
+        ? `Gecikme Şikayeti (Bahşiş ₺${tip})`
         : satisfaction >= 48
-        ? `Normal Yolculuk (Bahşiş +₺${tip})`
-        : `Yolcu Şikayeti (Düşük Memnuniyet · Bahşiş ₺${tip})`;
+        ? `Keyifli Varış (Bahşiş +₺${tip})`
+        : `Sürüş Şikayeti (Bahşiş ₺${tip})`;
     const storyLine = storyRewardMoney > 0 && storyToast ? ` · ${storyToast}` : '';
 
-    const openingText =
+    const ankaraFarewell =
       satisfaction >= 75
-        ? `${farewellLine} (Ücret: ₺${Math.round(baseFare)} + Bahşiş: ₺${tip}!)`
+        ? `${farewellLine} Helal olsun 06 şoförü, eline koluna sağlık gardaşım! (Ücret ₺${Math.round(baseFare)} + Bahşiş ₺${tip})`
+        : wasDelayed
+        ? `Valla gardaşım biraz geciktik, işim az aksadı ama sağ salim geldik. ${farewellLine} (Toplam ₺${totalPay})`
         : satisfaction >= 48
-        ? `${farewellLine} (Toplam: ₺${totalPay})`
-        : `${farewellLine} (Memnuniyet düşük kaldı, toplam: ₺${totalPay})`;
+        ? `${farewellLine} Eyvallah kaptan, hayırlı işler bol kazançlar! (Toplam ₺${totalPay})`
+        : `La gardaşım Kızılay ayazında bile bu kadar sarsılmadım! ${farewellLine} (Toplam ₺${totalPay})`;
 
     speakTurkish(farewellLine, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
 
     const choices: DialogueChoice[] =
-      satisfaction >= 48
+      satisfaction >= 48 && !wasDelayed
         ? [
             {
               id: 'fw_warm',
-              label: 'Rica ederim, iyi günler dilerim! Her zaman beklerim!',
+              label: 'Eyvallah gardaşım, yine beklerim! Hayırlı günler!',
               tone: 'friendly',
-              reply: 'Çok sağ olasın kaptan, Ankara’da senin gibi şoförler hep olsun! Görüşmek üzere!',
+              reply: 'Sağ olasın be kaptan, Başkent yollarında senin gibi şoför zor bulunur! Allah’a emanet!',
               moodAfter: 'happy',
               satisfactionDelta: 0,
             },
             {
               id: 'fw_ankara',
-              label: 'Güle güle, hayırlı işler — yolunuz açık olsun!',
+              label: 'Güle güle, yolunuz açık olsun — Ankara’da görüşürüz!',
               tone: 'ankara',
-              reply: 'Eyvallah kaptan, sana da bol kazançlar!',
+              reply: 'Eyvallah ustam, çaylar bir dahaki sefere benden olsun!',
               moodAfter: 'happy',
               satisfactionDelta: 0,
             },
@@ -3238,17 +3294,17 @@ export class GameSimulation {
         : [
             {
               id: 'fw_sorry',
-              label: 'Kusura bakmayın, bir dahaki sefere daha sakin ve özenli sürerim.',
+              label: 'Kusura bakma gardaşım, Başkent trafiği malum — bir dahakine telafi ederiz!',
               tone: 'friendly',
-              reply: 'Anlayışın için teşekkürler kaptan, iyi çalışmalar yine de.',
+              reply: 'Eyvallah kaptan, canın sağ olsun — yine de hayırlı işler!',
               moodAfter: 'neutral',
               satisfactionDelta: 0,
             },
             {
               id: 'fw_short',
-              label: 'Sağ salim geldik işte, iyi günler.',
+              label: 'Sağ salim ulaştık işte, iyi günler.',
               tone: 'grumpy',
-              reply: 'İyi günler...',
+              reply: 'Peki kaptan, kolay gelsin...',
               moodAfter: 'annoyed',
               satisfactionDelta: 0,
             },
@@ -3261,7 +3317,7 @@ export class GameSimulation {
       speakerPortrait: arch.portrait,
       speakerMood: mood,
       driverMood: satisfaction >= 48 ? 'happy' : 'neutral',
-      text: openingText,
+      text: ankaraFarewell,
       subInfo: `${satLabel} · Memnuniyet: %${Math.round(satisfaction)}${storyLine}`,
       choices,
       allowFreeChat: true,
@@ -3415,12 +3471,17 @@ export class GameSimulation {
     else this.populateTagOffers(this.getDesiredTagOfferCount());
     this.pushHudSnapshot();
 
-    // Automatically open a satisfaction-based Turkish farewell conversation upon arrival!
+    // Automatically open a satisfaction-based authentic Ankara Turkish farewell conversation upon arrival!
     if (!this.dialogueActive) {
+      const wasDelayed = Boolean(
+        finishedRide.estimatedArrivalSec &&
+          (finishedRide.elapsedRideSec ?? 0) > finishedRide.estimatedArrivalSec + 3
+      );
       this.openFarewellDialogue({
         arch: finishedRide.archetype,
         destName,
         satisfaction: finishedRide.satisfaction,
+        wasDelayed,
         baseFare,
         tip,
         totalPay,
@@ -3434,15 +3495,16 @@ export class GameSimulation {
   private updateRivalEncounter(dt: number): void {
     if (!this.rival) {
       if (this.elapsedSec >= this.nextRivalCheckSec && !this.dialogueActive) {
+        // Reduced rivalry encounter frequency by 70% (calm, balanced pacing; zero simultaneous encounters!)
         const chance =
           this.career === 'tag'
             ? this.difficulty === 'hard'
-              ? 0.85
+              ? 0.42
               : this.difficulty === 'easy'
-              ? 0.48
-              : 0.7
-            : 0.88;
-        this.nextRivalCheckSec = this.elapsedSec + (this.career === 'tag' ? 42 : 28);
+              ? 0.24
+              : 0.32
+            : 0.38;
+        this.nextRivalCheckSec = this.elapsedSec + (this.career === 'tag' ? 140 : 95);
         if (Math.random() < chance) {
           this.triggerRivalEncounter();
         }
@@ -3556,7 +3618,7 @@ export class GameSimulation {
         this.rival = null;
         this.rivalProfile = null;
         this.tagCarEdgeId = -1;
-        this.nextRivalCheckSec = this.elapsedSec + 36;
+        this.nextRivalCheckSec = this.elapsedSec + 115;
         this.pushHudSnapshot();
         return;
       }
@@ -3566,7 +3628,7 @@ export class GameSimulation {
         this.rival = null;
         this.rivalProfile = null;
         this.tagCarEdgeId = -1;
-        this.nextRivalCheckSec = this.elapsedSec + 24;
+        this.nextRivalCheckSec = this.elapsedSec + 95;
         this.pushHudSnapshot();
       }
       return;
@@ -3605,14 +3667,7 @@ export class GameSimulation {
       riv.tension = Math.max(0, riv.tension - dt * 12);
     }
 
-    // High tension can spook an impatient passenger into cancelling politely!
-    if (riv.tension > 78 && this.activeRide && this.activeRide.archetype.patience < 0.95 && Math.random() < dt * 0.35) {
-      const lostName = this.activeRide.archetype.name;
-      this.activeRide = null;
-      this.callbacks.onToast(`${lostName}: "Kusura bakma kaptan, gerilim yükseldi ben yürüyeyim!" (Yolculuk iptal)`, 'red');
-    }
-
-    // Reached Safe Zone -> Escaped!
+    // Reached Safe Zone -> Escaped! (TAG passenger & active trip ALWAYS preserved!)
     const safeDist = Math.hypot(this.playerX - riv.safeZoneX, this.playerZ - riv.safeZoneZ);
     if (safeDist < 15 || riv.timeRemaining <= 0) {
       const rp = this.rivalProfile ?? RIVAL_PROFILES[0];
@@ -3628,6 +3683,7 @@ export class GameSimulation {
       this.emitFloat(`KAÇIŞ +₺${bonus}`, this.playerX, this.playerZ, '#28f085');
       this.rival = null;
       this.rivalProfile = null;
+      this.nextRivalCheckSec = this.elapsedSec + 125;
       this.callbacks.onRivalOutcome({
         won: true,
         title: 'GÜVENLİ BÖLGEYE ULAŞTIN!',
@@ -3639,18 +3695,18 @@ export class GameSimulation {
       return;
     }
 
-    // Tension reached 100% -> Humorous non-graphic mission failure!
+    // Tension reached 100% -> Small humorous fine ONLY; ALWAYS preserve active TAG passenger & trip!
     if (riv.tension >= 100) {
       const rp = this.rivalProfile ?? RIVAL_PROFILES[0];
       const fine = 45;
       sound.playHorn(true);
       this.recordExpense('fines', fine, 'Durak Çayı', '#ff5959');
-      this.activeRide = null;
       this.rival = null;
       this.rivalProfile = null;
+      this.nextRivalCheckSec = this.elapsedSec + 125;
       this.callbacks.onRivalOutcome({
         won: false,
-        title: rp.caughtTitle,
+        title: this.activeRide ? `${rp.caughtTitle} · Yolculuğun devam ediyor!` : rp.caughtTitle,
         message: rp.caughtMessage,
         bonusOrFine: -fine,
         rival: rp,
@@ -3660,6 +3716,8 @@ export class GameSimulation {
   }
 
   private triggerRivalEncounter(): void {
+    // Strictly prevent simultaneous rivalry encounters!
+    if (this.rival || this.dialogueActive) return;
     const rp = RIVAL_PROFILES[Math.floor(Math.random() * RIVAL_PROFILES.length)];
     this.rivalProfile = rp;
 

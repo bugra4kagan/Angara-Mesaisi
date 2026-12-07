@@ -485,7 +485,7 @@ const consolidatedGraph = (() => {
       const vDead = deg[e.v] === 1 && !protectedNodes.has(e.v);
       if (uDead || vDead) {
         const len = Math.hypot(curNodes[e.u].x - curNodes[e.v].x, curNodes[e.u].z - curNodes[e.v].z);
-        if (len < 38) {
+        if (len < 52) {
           removed++;
           continue;
         }
@@ -496,9 +496,9 @@ const consolidatedGraph = (() => {
     if (removed === 0) break;
   }
 
-  // Pass 5: Smooth unnecessary sharp bends & micro-kinks on degree-2 road chains
+  // Pass 5: Smooth unnecessary sharp bends & micro-kinks on degree-2 road chains (3 passes)
   // while protecting district centers, landmarks & recognizable Ankara boulevard geometry!
-  for (let pass = 0; pass < 2; pass++) {
+  for (let pass = 0; pass < 3; pass++) {
     const n5 = curNodes.length;
     const adj5: Array<Array<{ to: number; cls: number; ni: number }>> = Array.from({ length: n5 }, () => []);
     for (let i = 0; i < curEdges.length; i++) {
@@ -520,16 +520,16 @@ const consolidatedGraph = (() => {
       const l2 = Math.hypot(v2x, v2z);
       if (l1 < 1 || l2 < 1) continue;
       const dot = (v1x * v2x + v1z * v2z) / (l1 * l2);
-      // Relax unnecessary sharp bends & jagged kinks on short-to-medium segments while keeping crisp major corners
-      const isSharpKink = dot < 0.94 && (dot > 0.15 || (l1 < 38 && l2 < 38));
+      // Smooth unnecessary sharp bends & jagged kinks while preserving intentional boulevard turns
+      const isSharpKink = dot < 0.96 && (dot > 0.05 || (l1 < 44 && l2 < 44));
       if (!isSharpKink) continue;
       const midX = (a.x + b.x) * 0.5;
       const midZ = (a.z + b.z) * 0.5;
-      const pull = dot < 0.5 ? 0.44 : 0.34;
+      const pull = dot < 0.45 ? 0.48 : 0.36;
       let dx = (midX - p.x) * pull;
       let dz = (midZ - p.z) * pull;
       const dMag = Math.hypot(dx, dz);
-      const maxShift = 4.2;
+      const maxShift = 4.8;
       if (dMag > maxShift) {
         dx = (dx / dMag) * maxShift;
         dz = (dz / dMag) * maxShift;
@@ -1893,15 +1893,26 @@ function isBuildingFootprintClear(
   const sinR = Math.sin(rot);
   const hw = w * 0.5;
   const hd = d * 0.5;
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) {
-      const cx = x + sx * hw * cosR - sz * hd * sinR;
-      const cz = z + sx * hw * sinR + sz * hd * cosR;
-      if (isNearAnyRoadEdge(cx, cz, roadPad)) return false;
-      if (isInsideAnyLandmarkFootprint(cx, cz, 2.2)) return false;
-    }
+  // Check ALL 4 corners AND 4 wall midpoints so wide buildings NEVER intrude onto sidewalks or roads!
+  const samplePts: Array<[number, number]> = [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1],
+    [0, -1],
+    [0, 1],
+    [-1, 0],
+    [1, 0],
+  ];
+  for (let i = 0; i < samplePts.length; i++) {
+    const sx = samplePts[i][0];
+    const sz = samplePts[i][1];
+    const cx = x + sx * hw * cosR - sz * hd * sinR;
+    const cz = z + sx * hw * sinR + sz * hd * cosR;
+    if (isNearAnyRoadEdge(cx, cz, roadPad)) return false;
+    if (isInsideAnyLandmarkFootprint(cx, cz, 2.4)) return false;
   }
-  if (!isClearOfExistingBuildings(x, z, diagRad, 1.25)) return false;
+  if (!isClearOfExistingBuildings(x, z, diagRad, 1.35)) return false;
   return true;
 }
 
@@ -1911,7 +1922,7 @@ for (let i = 0; i < RAW_OSM_BUILDINGS.length; i++) {
   const w = Number(Math.min(20.0, Math.max(5.8, raw.w)).toFixed(1));
   const d = Number(Math.min(18.0, Math.max(5.6, raw.d)).toFixed(1));
   const h = Number(Math.min(16.6, Math.max(8.2, raw.h)).toFixed(1));
-  if (!isBuildingFootprintClear(raw.x, raw.z, w, d, raw.rot, 2.35, true)) continue;
+  if (!isBuildingFootprintClear(raw.x, raw.z, w, d, raw.rot, 2.85, true)) continue;
   const b: WorldBuilding = {
     x: raw.x,
     z: raw.z,
@@ -2031,10 +2042,10 @@ export function getChunkData(cx: number, cz: number): ChunkData | null {
           const seed = Math.abs(Math.round(px * 13 + pz * 19 + side * 7 + s * 31));
           const w = 6.8 + (seed % 4) * 1.25;
           const d = 6.2 + ((seed >> 2) % 3) * 1.15;
-          const offset = e.width * 0.5 + d * 0.5 + 2.85;
+          const offset = e.width * 0.5 + d * 0.5 + 3.15;
           const bx = px + nx * side * offset;
           const bz = pz + nz * side * offset;
-          if (!canPlaceInfillBuilding(bx, bz, w, d, rot, 2.35)) continue;
+          if (!canPlaceInfillBuilding(bx, bz, w, d, rot, 2.9)) continue;
 
           const distCenter = Math.hypot(bx, bz);
           const baseH = distCenter < 1100 ? 10.2 : 8.2;

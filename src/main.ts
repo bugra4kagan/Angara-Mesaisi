@@ -292,17 +292,23 @@ function bootstrap(): void {
     });
   };
 
+  let cachedStageW = canvasHost.clientWidth || 390;
+  let cachedStageH = canvasHost.clientHeight || 780;
+
   const sim = new GameSimulation(canvasHost, profile, {
     onHudUpdate: (snap) => {
       latestHudSnap = snap;
       hud.update(snap);
       pushMinimapFrame(performance.now() * 0.001);
-      const w = canvasHost.clientWidth || 390;
-      const h = canvasHost.clientHeight || 780;
-      hud.updateFloatingTexts((wx, wy, wz) => sim.renderer.projectToScreen(wx, wy, wz, w, h));
+      if (hud.hasFloatingTexts()) {
+        hud.updateFloatingTexts((wx, wy, wz) => sim.renderer.projectToScreen(wx, wy, wz, cachedStageW, cachedStageH));
+      }
     },
     onMinimapTick: (elapsedSec) => {
       pushMinimapFrame(elapsedSec);
+      if (hud.hasFloatingTexts()) {
+        hud.updateFloatingTexts((wx, wy, wz) => sim.renderer.projectToScreen(wx, wy, wz, cachedStageW, cachedStageH));
+      }
     },
     onToast: (msg, tone) => hud.showToast(msg, tone),
     onOpenDialogue: (session) => {
@@ -355,19 +361,11 @@ function bootstrap(): void {
     }
   }
 
-  // Smoothly project floating labels
-  const syncFloatsLoop = () => {
-    if (inGame && !document.hidden) {
-      const w = canvasHost.clientWidth || 390;
-      const h = canvasHost.clientHeight || 780;
-      hud.updateFloatingTexts((wx, wy, wz) => sim.renderer.projectToScreen(wx, wy, wz, w, h));
-    }
-    requestAnimationFrame(syncFloatsLoop);
-  };
-  requestAnimationFrame(syncFloatsLoop);
-
+  // Floating labels now project inside sim's tick only when active (zero duplicate 60fps RAF or forced layout reflow!)
   const resizeObserver = new ResizeObserver(() => {
-    sim.renderer.resize(canvasHost.clientWidth, canvasHost.clientHeight);
+    cachedStageW = canvasHost.clientWidth || 390;
+    cachedStageH = canvasHost.clientHeight || 780;
+    sim.renderer.resize(cachedStageW, cachedStageH);
   });
   resizeObserver.observe(canvasHost);
 

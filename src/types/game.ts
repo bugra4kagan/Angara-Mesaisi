@@ -432,6 +432,9 @@ export interface ActiveRide {
   pendingQuestionTopic?: string | null;
   verificationCode?: string;
   verified?: boolean;
+  estimatedArrivalSec?: number;
+  elapsedRideSec?: number;
+  delayWarningShown?: boolean;
 }
 
 export interface TagRideOffer {
