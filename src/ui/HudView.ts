@@ -745,7 +745,12 @@ export class HudView {
     this.hornFlashCdFill.style.width = `${readyPct}%`;
 
     const isCarrying = Boolean(snap.activeRide && snap.activeRide.phase === 'carrying');
-    this.konusBtn.classList.toggle('is-hidden', !isCarrying);
+    const famNear = !isCarrying ? snap.nearbyFamiliarDriver ?? null : null;
+    this.konusBtn.classList.toggle('is-hidden', !isCarrying && !famNear);
+    const konusLabel = this.konusBtn.querySelector('span');
+    if (konusLabel) {
+      konusLabel.textContent = famNear ? `${famNear.name.toLocaleUpperCase('tr-TR')} İLE KONUŞ` : 'KONUŞ';
+    }
 
     const nitroPct = Math.max(0, Math.min(100, Math.round(snap.nitroCharge)));
     const nitroUnavailable = snap.nitroCharge <= 4 && !snap.nitroActive;
@@ -768,10 +773,16 @@ export class HudView {
         this.lastRadioCallId = rc.id;
         const pName = getDistrictById(rc.pickupDistrict).name;
         const dName = getDistrictById(rc.dropoffDistrict).name;
-        this.radioTitleEl.textContent = `TELSİZ · ${rc.standName.toLocaleUpperCase('tr-TR')}`;
+        this.radioTitleEl.textContent = rc.managerName
+          ? `TELSİZ · ${rc.managerName.toLocaleUpperCase('tr-TR')}`
+          : `TELSİZ · ${rc.standName.toLocaleUpperCase('tr-TR')}`;
         this.radioFareEl.textContent = `~₺${rc.estimatedFare}`;
-        this.radioRouteEl.textContent = `${pName} → ${dName}`;
-        this.radioMetaEl.textContent = `Alım: ${rc.pickupDistanceKm.toFixed(1).replace('.', ',')} km · Yol: ${rc.tripDistanceKm.toFixed(1).replace('.', ',')} km · ${rc.archetype.name}`;
+        this.radioRouteEl.textContent = rc.missionLabel
+          ? `${rc.missionLabel}: ${pName} → ${dName}`
+          : `${pName} → ${dName}`;
+        this.radioMetaEl.textContent = rc.radioQuip
+          ? `"${rc.radioQuip}" · ${rc.archetype.name} (${rc.tripDistanceKm.toFixed(1).replace('.', ',')} km)`
+          : `Alım: ${rc.pickupDistanceKm.toFixed(1).replace('.', ',')} km · Yol: ${rc.tripDistanceKm.toFixed(1).replace('.', ',')} km · ${rc.archetype.name}`;
       }
     } else {
       this.radioCard.classList.remove('is-visible');

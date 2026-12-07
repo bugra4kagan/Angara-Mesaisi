@@ -1522,4 +1522,67 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'Vay be hemşehrim, aksiyonu bile bol memleketin! Bas gaza kurtulalım!',
     { isTourist: true, tipGenerosity: 1.75, patience: 1.25, rating: 4.9 }
   ),
+  p(
+    'arab_tourist_tarik',
+    'Tarık Bey',
+    'Misafir Turist · Otel & Havalimanı',
+    'tourist',
+    '#f8fafc',
+    {
+      skin: '#d9a47b',
+      hairColor: '#1a1614',
+      hairStyle: 'short',
+      shirtColor: '#f8fafc',
+      accentColor: '#e2e8f0',
+      hat: 'ghutra',
+      glasses: 'none',
+      facialHair: 'beard',
+      accessory: 'none',
+      age: 'adult',
+      gender: 'm',
+      bgColor: '#f2e4c9',
+      noseStyle: 'normal',
+      jawStyle: 'square',
+    },
+    ['cankaya', 'kizilay', 'tunali', 'esenboga'],
+    ['esenboga', 'cankaya', 'kizilay', 'anitkabir'],
+    [
+      'Selamün aleyküm kaptan! Ankara çok güzel şehir, {DEST} tarafına sakin ve konforlu gidebilir miyiz?',
+      'Merhaba dostum! Otelden çıktım, {DEST} yönüne rahat bir yolculuk yapalım inşallah!',
+    ],
+    {
+      accept: 'Hoş geldiniz Tarık Bey, buyurun en konforlu sürüşle gidelim!',
+      acceptReply: 'Çok teşekkür ederim kaptan, Türk misafirperverliği gerçekten harika!',
+      politeReject: 'Kusura bakmayın Tarık Bey, şu an başka bir çağrım var.',
+      politeRejectReply: 'Hiç sorun değil kardeşim, hayırlı işler dilerim!',
+      sassyReject: 'Esenboğa yolu uzun ama güzel, başka zaman götüreyim!',
+      sassyRejectReply: 'Haha tamam dostum, Allah kolaylık versin!',
+      shortReject: 'Üzgünüm şu an müsait değilim.',
+      shortRejectReply: 'Tamamdır teşekkürler.',
+    },
+    [
+      {
+        prompt: 'Ankara’nın otelleri, baklavası ve sıcacık çayı beni çok etkiledi kaptan! Bir de yumuşak sürünce keyfime diyecek yok!',
+        choices: [
+          {
+            label: 'Hoş geldiniz Tarık Bey! En sakin ve güvenli sürüşle ulaştıracağım!',
+            reply: 'Çok naziksiniz kaptan! Bu güzel hizmet için cömert bir bahşiş hak ettiniz!',
+            satisfactionDelta: 18,
+            mood: 'happy',
+          },
+          {
+            label: 'Dönmeden Ankara Kalesi’nden gün batımını mutlaka görün!',
+            reply: 'Harika tavsiye, fotoğraf çekmeye bayılırım! Teşekkürler dostum!',
+            satisfactionDelta: 14,
+            mood: 'happy',
+          },
+        ],
+      },
+    ],
+    'Maşallah çok rahat ve güvenli sürdün kaptan! Bu cömert bahşiş gönlümden koptu, teşekkürler!',
+    'Teşekkür ederim dostum, güzel bir yolculuktu!',
+    'Biraz sarsıldık ama sağ salim geldik, teşekkürler kaptan.',
+    'Aman dikkatli ol kaptan, güvenli bir yere geçelim lütfen!',
+    { isTourist: true, isVip: true, tipGenerosity: 1.9, patience: 1.3, rating: 4.95 }
+  ),
 ];

@@ -568,10 +568,11 @@ for (let i = 0; i < OSM_NODES.length; i++) {
 export function getNodeHubRadius(nodeId: number): number {
   const maxW = OSM_NODE_MAX_WIDTH[nodeId] || 8.2;
   const deg = OSM_NODE_DEGREE[nodeId] || 1;
+  // Strictly flush with the widest connected street half-width — ZERO bulging circular asphalt blobs!
   if (deg >= 3) {
-    return Math.max(5.4, maxW * 0.56 + 0.95);
+    return maxW * 0.51;
   }
-  return maxW * 0.505;
+  return maxW * 0.5;
 }
 
 export const OSM_PARKS: OsmPark[] = osm.parks.map((p, id) => ({
@@ -986,6 +987,7 @@ const LANDMARK_META: Record<
   armada: { category: 'mall', description: 'Eskişehir Yolu üzerinde ikiz cam kuleli alışveriş merkezi', discoveryRadius: 95, accentColor: '#2b88d8', iconGlyph: '🏢' },
   ankamall: { category: 'mall', description: 'Konya Yolu kavşağında dev cam kubbeli alışveriş merkezi', discoveryRadius: 105, accentColor: '#d93848', iconGlyph: '🛍' },
   ankara_sign: { category: 'sign', description: 'Keçiören yamacında dev ANKARA yazısı ve 06 şehir tabelası', discoveryRadius: 105, accentColor: '#f4b41a', iconGlyph: '06' },
+  taxi_stand: { category: 'transport', description: 'Niyazi Abi’nin yönettiği, semaveri hiç sönmeyen 06 Başkent Taksi Durağı', discoveryRadius: 68, accentColor: '#f4b41a', iconGlyph: '🚕' },
 };
 
 interface LocalColliderSpec {
@@ -1108,6 +1110,7 @@ export const LANDMARK_LAYOUT: Record<LandmarkModelId, LandmarkLayoutSpec> = {
   },
   esenboga: {
     footprintRadius: 31.0,
+    safePos: [250.0, -1012.0],
     colliders: [
       { ox: -5.0, oz: 3.5, shape: 'box', hw: 20.5, hd: 7.4, radius: 22.0 },
       { ox: 22.0, oz: 3.5, shape: 'circle', radius: 4.4 },
@@ -1153,6 +1156,13 @@ export const LANDMARK_LAYOUT: Record<LandmarkModelId, LandmarkLayoutSpec> = {
       { ox: 0, oz: 0, shape: 'circle', radius: 12.8 },
     ],
   },
+  taxi_stand: {
+    footprintRadius: 10.5,
+    safePos: [-18.0, 16.0],
+    colliders: [
+      { ox: 0, oz: -1.2, shape: 'box', hw: 5.0, hd: 3.4, radius: 6.2 },
+    ],
+  },
 };
 
 const CORE_LANDMARK_MODELS = new Set<LandmarkModelId>([
@@ -1170,36 +1180,63 @@ const CORE_LANDMARK_MODELS = new Set<LandmarkModelId>([
   'kugulu_park',
   'segmenler_parki',
   'tbmm',
+  'esenboga',
   'hamamonu',
   'armada',
+  'taxi_stand',
 ]);
 
-export const ANKARA_LANDMARKS: LandmarkDef[] = osm.landmarks
-  .filter((lm) => CORE_LANDMARK_MODELS.has(lm.model))
-  .map((lm) => {
-    const meta = LANDMARK_META[lm.model];
-    const layout = LANDMARK_LAYOUT[lm.model];
-    const sx = layout?.safePos ? layout.safePos[0] : lm.x;
-    const sz = layout?.safePos ? layout.safePos[1] : lm.z;
-    return {
-      id: lm.id,
-      name: lm.name,
-      district: lm.district,
-      model: lm.model,
-      category: meta.category,
-      description: meta.description,
-      lat: lm.lat,
-      lon: lm.lon,
-      x: sx,
-      z: sz,
-      pickupX: lm.pickupX,
-      pickupZ: lm.pickupZ,
-      pickupNode: consolidatedGraph.rawToNew[lm.pickupNode] ?? 0,
-      discoveryRadius: meta.discoveryRadius,
-      accentColor: meta.accentColor,
-      iconGlyph: meta.iconGlyph,
-    };
-  });
+export const ANKARA_LANDMARKS: LandmarkDef[] = [
+  ...osm.landmarks
+    .filter((lm) => CORE_LANDMARK_MODELS.has(lm.model))
+    .map((lm) => {
+      const meta = LANDMARK_META[lm.model];
+      const layout = LANDMARK_LAYOUT[lm.model];
+      const sx = layout?.safePos ? layout.safePos[0] : lm.x;
+      const sz = layout?.safePos ? layout.safePos[1] : lm.z;
+      const isCompactAirport = lm.model === 'esenboga';
+      const pickupNode = isCompactAirport
+        ? consolidatedGraph.rawToNew[6370] ?? consolidatedGraph.rawToNew[lm.pickupNode] ?? 0
+        : consolidatedGraph.rawToNew[lm.pickupNode] ?? 0;
+      const pNodePos = OSM_NODES[pickupNode];
+      return {
+        id: lm.id,
+        name: lm.name,
+        district: lm.district,
+        model: lm.model,
+        category: meta.category,
+        description: meta.description,
+        lat: lm.lat,
+        lon: lm.lon,
+        x: sx,
+        z: sz,
+        pickupX: isCompactAirport && pNodePos ? pNodePos.x : lm.pickupX,
+        pickupZ: isCompactAirport && pNodePos ? pNodePos.z : lm.pickupZ,
+        pickupNode,
+        discoveryRadius: meta.discoveryRadius,
+        accentColor: meta.accentColor,
+        iconGlyph: meta.iconGlyph,
+      };
+    }),
+  {
+    id: 'lm_niyazi_durak',
+    name: '06 Başkent Taksi Durağı (Niyazi Abi)',
+    district: 'kizilay',
+    model: 'taxi_stand',
+    category: 'transport',
+    description: LANDMARK_META.taxi_stand.description,
+    lat: 39.9203,
+    lon: 32.8538,
+    x: -18.0,
+    z: 16.0,
+    pickupX: OSM_NODES[consolidatedGraph.rawToNew[4920] ?? 0]?.x ?? -5.1,
+    pickupZ: OSM_NODES[consolidatedGraph.rawToNew[4920] ?? 0]?.z ?? 2.5,
+    pickupNode: consolidatedGraph.rawToNew[4920] ?? 0,
+    discoveryRadius: 68,
+    accentColor: '#f4b41a',
+    iconGlyph: '🚕',
+  },
+];
 
 export const LANDMARK_COLLIDERS: LandmarkCollider[] = [];
 for (const lm of ANKARA_LANDMARKS) {

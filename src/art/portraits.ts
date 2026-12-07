@@ -246,10 +246,26 @@ export function buildComicPortraitSvg(spec: PortraitSpec, mood: PortraitMood = '
     backHair = `<circle cx="90" cy="34" r="19" fill="${spec.hairColor}" stroke="${INK}" stroke-width="4"/>`;
   } else if (spec.hat === 'headscarf') {
     backHair = `<path d="M42 76 C36 112 40 150 52 174 H128 C140 150 144 112 138 76 C130 40 50 40 42 76 Z" fill="${spec.accentColor}" stroke="${INK}" stroke-width="4.2" stroke-linejoin="round"/>`;
+  } else if (spec.hat === 'ghutra') {
+    backHair = `<path d="M36 68 C30 112 34 156 46 182 H134 C146 156 150 112 144 68 C136 28 44 28 36 68 Z" fill="#f8fafc" stroke="${INK}" stroke-width="4.2" stroke-linejoin="round"/>
+      <path d="M46 98 L40 178 M134 98 L140 178" stroke="#cbd5e1" stroke-width="3" stroke-linecap="round"/>`;
   }
 
-  // Shoulders, jacket, shirt & collar
-  const shoulders = `
+  // Shoulders, jacket, shirt & collar (traditional white thobe omits dark jacket lapels)
+  const isThobe = spec.hat === 'ghutra';
+  const shoulders = isThobe
+    ? `
+    <g>
+      <path d="M18 182 C22 142 46 130 90 130 C134 130 158 142 162 182 Z" fill="#f8fafc" stroke="${INK}" stroke-width="4.4" stroke-linejoin="round"/>
+      <path d="M116 134 C142 140 156 154 160 182 H126 C126 164 122 148 116 134 Z" fill="#e2e8f0"/>
+      <rect x="78" y="130" width="24" height="12" rx="4" fill="#ffffff" stroke="${INK}" stroke-width="3"/>
+      <line x1="90" y1="142" x2="90" y2="176" stroke="#cbd5e1" stroke-width="3"/>
+      <!-- Neck -->
+      <path d="M74 116 H106 V142 C106 150 74 150 74 142 Z" fill="${skinShade}" stroke="${INK}" stroke-width="4"/>
+      <path d="M76 118 H104 V131 C96 136 84 136 76 131 Z" fill="${INK}" opacity="0.16"/>
+    </g>
+  `
+    : `
     <g>
       <path d="M18 182 C22 142 46 130 90 130 C134 130 158 142 162 182 Z" fill="${spec.shirtColor}" stroke="${INK}" stroke-width="4.4" stroke-linejoin="round"/>
       <path d="M112 133 C142 138 156 152 160 182 H122 C122 162 118 146 112 133 Z" fill="${shirtShade}"/>
@@ -510,6 +526,13 @@ export function buildComicPortraitSvg(spec: PortraitSpec, mood: PortraitMood = '
     hat = `<g fill="#ffffff" stroke="${INK}" stroke-width="3.8">
       <circle cx="66" cy="36" r="16"/><circle cx="90" cy="28" r="19"/><circle cx="114" cy="36" r="16"/>
       <rect x="56" y="42" width="68" height="20" rx="3" fill="#edf2f7"/>
+    </g>`;
+  } else if (spec.hat === 'ghutra') {
+    // White ghutra forehead fold + classic black double-cord agal headband
+    hat = `<g>
+      <path d="M44 68 C46 34 68 24 90 24 C112 24 134 34 136 68 C122 54 108 48 90 48 C72 48 58 54 44 68 Z" fill="#f8fafc" stroke="${INK}" stroke-width="4.2" stroke-linejoin="round"/>
+      <rect x="46" y="34" width="88" height="10" rx="5" fill="#181b24" stroke="${INK}" stroke-width="2.6"/>
+      <rect x="48" y="43" width="84" height="7" rx="3.5" fill="#252a38" stroke="${INK}" stroke-width="2.2"/>
     </g>`;
   }
 

@@ -51,8 +51,10 @@ export interface ComicTextureLibrary {
     hasHat: boolean,
     hatColor: string,
     gender?: 'm' | 'f',
-    hairColor?: string
+    hairColor?: string,
+    isThobe?: boolean
   ) => [THREE.CanvasTexture, THREE.CanvasTexture];
+  getDriverNameplate: (label: string) => THREE.CanvasTexture;
   getCarTopTexture: (bodyColor: string, accentColor: string, isTaxi: boolean) => THREE.CanvasTexture;
   setNightFactor: (nightFactor: number) => void;
 }
@@ -954,7 +956,8 @@ function createPassengerFrame(
   hatColor: string,
   raised: boolean,
   gender: 'm' | 'f' = 'm',
-  hairColor = '#2b1e16'
+  hairColor = '#2b1e16',
+  isThobe = false
 ): THREE.CanvasTexture {
   const W = 220;
   const H = 260;
@@ -971,8 +974,8 @@ function createPassengerFrame(
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
 
-  // Comic sneakers/shoes
-  ctx.fillStyle = '#1e2433';
+  // Shoes / sandals
+  ctx.fillStyle = isThobe ? '#6b4426' : '#1e2433';
   roundRect(ctx, 73, 224, 30, 14, 6);
   ctx.fill();
   ctx.stroke();
@@ -980,61 +983,98 @@ function createPassengerFrame(
   ctx.fill();
   ctx.stroke();
 
-  // Legs / trousers with cel shading
-  ctx.fillStyle = gender === 'f' ? '#2c3d59' : '#243045';
-  roundRect(ctx, 78, 168, 26, 60, 8);
-  ctx.fill();
-  ctx.stroke();
-  roundRect(ctx, 116, 168, 26, 60, 8);
-  ctx.fill();
-  ctx.stroke();
+  if (isThobe) {
+    // Traditional full-length crisp white thobe robe + travel suitcase
+    ctx.fillStyle = '#f8fafc';
+    roundRect(ctx, 64, 98, 92, 132, 20);
+    ctx.fill();
+    ctx.fillStyle = '#e2e8f0';
+    roundRect(ctx, 122, 104, 30, 122, 10);
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 6;
+    roundRect(ctx, 64, 98, 92, 132, 20);
+    ctx.stroke();
+    // Subtle thobe front placket line
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(110, 102);
+    ctx.lineTo(110, 154);
+    ctx.stroke();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 6;
+    // Left arm + travel suitcase
+    ctx.fillStyle = '#f8fafc';
+    roundRect(ctx, 44, 108, 24, 58, 11);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#d9a47b';
+    ctx.beginPath();
+    ctx.arc(56, 170, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#3b4f6e';
+    roundRect(ctx, 32, 174, 36, 44, 6);
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    // Legs / trousers with cel shading
+    ctx.fillStyle = gender === 'f' ? '#2c3d59' : '#243045';
+    roundRect(ctx, 78, 168, 26, 60, 8);
+    ctx.fill();
+    ctx.stroke();
+    roundRect(ctx, 116, 168, 26, 60, 8);
+    ctx.fill();
+    ctx.stroke();
 
-  // Back hair layer for female caricatures
-  if (gender === 'f' && !hasHat) {
-    ctx.fillStyle = hairColor;
-    roundRect(ctx, 64, 52, 92, 68, 28);
+    // Back hair layer for female caricatures
+    if (gender === 'f' && !hasHat) {
+      ctx.fillStyle = hairColor;
+      roundRect(ctx, 64, 52, 92, 68, 28);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // Left arm holding shopping bag / purse for comic street detail
+    ctx.fillStyle = color;
+    roundRect(ctx, 44, 108, 24, 58, 11);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#f2be94';
+    ctx.beginPath();
+    ctx.arc(56, 170, 11, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Small Ankara shopping tote / briefcase
+    ctx.fillStyle = '#e89d2c';
+    roundRect(ctx, 36, 174, 34, 34, 6);
+    ctx.fill();
+    ctx.stroke();
+
+    // Expressive cel-shaded torso coat/jacket with lapel & collar
+    roundRect(ctx, 64, 98, 92, 82, 22);
+    ctx.fillStyle = color;
+    ctx.fill();
+    // Sunlit left shoulder highlight
+    ctx.fillStyle = 'rgba(255,255,255,0.22)';
+    roundRect(ctx, 72, 106, 28, 62, 12);
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 6;
+    roundRect(ctx, 64, 98, 92, 82, 22);
+    ctx.stroke();
+
+    // Crisp inner white shirt V-neck & lapel lines
+    ctx.fillStyle = '#fff9eb';
+    ctx.beginPath();
+    ctx.moveTo(92, 98);
+    ctx.lineTo(110, 134);
+    ctx.lineTo(128, 98);
+    ctx.closePath();
     ctx.fill();
     ctx.stroke();
   }
-
-  // Left arm holding shopping bag / purse for comic street detail
-  ctx.fillStyle = color;
-  roundRect(ctx, 44, 108, 24, 58, 11);
-  ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = '#f2be94';
-  ctx.beginPath();
-  ctx.arc(56, 170, 11, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-  // Small Ankara shopping tote / briefcase
-  ctx.fillStyle = '#e89d2c';
-  roundRect(ctx, 36, 174, 34, 34, 6);
-  ctx.fill();
-  ctx.stroke();
-
-  // Expressive cel-shaded torso coat/jacket with lapel & collar
-  roundRect(ctx, 64, 98, 92, 82, 22);
-  ctx.fillStyle = color;
-  ctx.fill();
-  // Sunlit left shoulder highlight
-  ctx.fillStyle = 'rgba(255,255,255,0.22)';
-  roundRect(ctx, 72, 106, 28, 62, 12);
-  ctx.fill();
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 6;
-  roundRect(ctx, 64, 98, 92, 82, 22);
-  ctx.stroke();
-
-  // Crisp inner white shirt V-neck & lapel lines
-  ctx.fillStyle = '#fff9eb';
-  ctx.beginPath();
-  ctx.moveTo(92, 98);
-  ctx.lineTo(110, 134);
-  ctx.lineTo(128, 98);
-  ctx.closePath();
-  ctx.fill();
-  ctx.stroke();
 
   // Animated waving right arm!
   ctx.save();
@@ -1104,9 +1144,26 @@ function createPassengerFrame(
   ctx.fill();
   ctx.stroke();
 
-  // Hat or stylized comic hair crown
+  // Hat, traditional white ghutra + black agal, or stylized comic hair crown
   ctx.lineWidth = 5.5;
-  if (hasHat) {
+  if (isThobe) {
+    ctx.fillStyle = '#f8fafc';
+    ctx.beginPath();
+    ctx.arc(110, 56, 39, Math.PI * 0.92, Math.PI * 2.08);
+    ctx.lineTo(150, 96);
+    ctx.lineTo(138, 96);
+    ctx.lineTo(138, 56);
+    ctx.lineTo(82, 56);
+    ctx.lineTo(82, 96);
+    ctx.lineTo(70, 96);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#181b24';
+    roundRect(ctx, 73, 30, 74, 13, 6);
+    ctx.fill();
+    ctx.stroke();
+  } else if (hasHat) {
     ctx.beginPath();
     ctx.ellipse(110, 34, 40, 11, 0, 0, Math.PI * 2);
     ctx.fillStyle = hatColor;
@@ -1156,6 +1213,7 @@ export function getComicTextureLibrary(): ComicTextureLibrary {
   });
 
   const districtSigns = new Map<string, THREE.CanvasTexture>();
+  const driverNameplates = new Map<string, THREE.CanvasTexture>();
   const passengerSprites = new Map<string, [THREE.CanvasTexture, THREE.CanvasTexture]>();
   const carTopTextures = new Map<string, THREE.CanvasTexture>();
 
@@ -1220,18 +1278,27 @@ export function getComicTextureLibrary(): ComicTextureLibrary {
       hasHat: boolean,
       hatColor: string,
       gender: 'm' | 'f' = 'm',
-      hairColor = '#2b1e16'
+      hairColor = '#2b1e16',
+      isThobe = false
     ): [THREE.CanvasTexture, THREE.CanvasTexture] {
-      const k = `${color}|${hasHat}|${hatColor}|${gender}|${hairColor}`;
+      const k = `${color}|${hasHat}|${hatColor}|${gender}|${hairColor}|${isThobe}`;
       let frames = passengerSprites.get(k);
       if (!frames) {
         frames = [
-          createPassengerFrame(color, hasHat, hatColor, false, gender, hairColor),
-          createPassengerFrame(color, hasHat, hatColor, true, gender, hairColor),
+          createPassengerFrame(color, hasHat, hatColor, false, gender, hairColor, isThobe),
+          createPassengerFrame(color, hasHat, hatColor, true, gender, hairColor, isThobe),
         ];
         passengerSprites.set(k, frames);
       }
       return frames;
+    },
+    getDriverNameplate(label: string): THREE.CanvasTexture {
+      let t = driverNameplates.get(label);
+      if (!t) {
+        t = createBadgeTexture(label, '#ffe052', INK, 180, 68);
+        driverNameplates.set(label, t);
+      }
+      return t;
     },
     getCarTopTexture(bodyColor: string, accentColor: string, isTaxi: boolean): THREE.CanvasTexture {
       const k = `${bodyColor}|${accentColor}|${isTaxi}`;

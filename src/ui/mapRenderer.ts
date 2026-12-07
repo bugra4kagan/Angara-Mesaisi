@@ -491,12 +491,12 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
 
     if (OSM_NODE_DEGREE[e.u] >= 3 && !junctionNodes.has(e.u)) {
       const nCls = Math.min(5, Math.max(0, OSM_NODE_MAX_CLS[e.u] || cls));
-      const rPx = Math.max(roadCoreWidth(nCls) * 0.52, getNodeHubRadius(e.u) * zoom);
+      const rPx = Math.max(roadCoreWidth(nCls) * 0.5, getNodeHubRadius(e.u) * zoom);
       junctionNodes.set(e.u, { x: e.ax, z: e.az, cls: nCls, radiusPx: rPx });
     }
     if (OSM_NODE_DEGREE[e.v] >= 3 && !junctionNodes.has(e.v)) {
       const nCls = Math.min(5, Math.max(0, OSM_NODE_MAX_CLS[e.v] || cls));
-      const rPx = Math.max(roadCoreWidth(nCls) * 0.52, getNodeHubRadius(e.v) * zoom);
+      const rPx = Math.max(roadCoreWidth(nCls) * 0.5, getNodeHubRadius(e.v) * zoom);
       junctionNodes.set(e.v, { x: e.bx, z: e.bz, cls: nCls, radiusPx: rPx });
     }
   }

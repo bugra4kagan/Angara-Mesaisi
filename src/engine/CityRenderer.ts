@@ -39,6 +39,7 @@ export interface TrafficCarRenderState {
   color: string;
   isTaxi: boolean;
   isPolice?: boolean;
+  familiarLabel?: string;
 }
 
 export interface PedestrianRenderState {
@@ -1345,7 +1346,7 @@ export class CityRenderer {
       const tx = (e.bx - e.ax) / e.length;
       const tz = (e.bz - e.az) / e.length;
 
-      // Layer 1: Clean travertine sidewalk backing (strictly below curb bevel & asphalt)
+      // Layer 1: Clean travertine sidewalk backing (strictly flush with curb bevel & asphalt)
       if (highDetail) {
         this.pushSlopedRibbon(
           sidewalkBatch,
@@ -1353,17 +1354,17 @@ export class CityRenderer {
           e.az,
           e.bx,
           e.bz,
-          e.width * 0.5 + 2.4,
+          e.width * 0.5 + 2.2,
           0.04,
           10,
           0,
           0,
-          (e.width + 4.8) / 10
+          (e.width + 4.4) / 10
         );
       }
 
-      // Layer 1.5: Clean concrete curb bevel strictly beneath asphalt (ZERO black seams or diagonal lines!)
-      this.pushSlopedRibbon(curbBevelBatch, e.ax, e.az, e.bx, e.bz, e.width * 0.5 + 0.28, 0.085, 14, 0, 0, 1);
+      // Layer 1.5: Clean concrete curb bevel strictly beneath asphalt (ZERO black seams or irregular bulges!)
+      this.pushSlopedRibbon(curbBevelBatch, e.ax, e.az, e.bx, e.bz, e.width * 0.5 + 0.24, 0.085, 14, 0, 0, 1);
 
       // Layer 2: ONE SINGLE UNIFIED CONTINUOUS ASPHALT SURFACE (zero overlapping meshes, zero height-step seams!)
       this.pushSlopedRibbon(asphaltBatch, e.ax, e.az, e.bx, e.bz, e.width * 0.5, 0.15, 14, 0, 0, 1);
@@ -1378,7 +1379,7 @@ export class CityRenderer {
         const hubU = getNodeHubRadius(e.u);
         const hubV = getNodeHubRadius(e.v);
         const computeEndTrim = (nodeId: number, deg: number, hubR: number, outTx: number, outTz: number): number => {
-          if (deg >= 3) return hubR + 1.25;
+          if (deg >= 3) return hubR + 0.75;
           if (deg === 2) {
             const adj = OSM_ADJ[nodeId];
             if (adj) {
@@ -1389,15 +1390,14 @@ export class CityRenderer {
                 if (!other || other.length < 0.5) continue;
                 const otx = other.u === nodeId ? (other.bx - other.ax) / other.length : (other.ax - other.bx) / other.length;
                 const otz = other.u === nodeId ? (other.bz - other.az) / other.length : (other.az - other.bz) / other.length;
-                // dot near -1 means straight continuation; > -0.92 means a bend where edge lines need corner trim
                 const dot = outTx * otx + outTz * otz;
                 if (dot > -0.92) {
-                  return Math.max(1.2, e.width * 0.36);
+                  return Math.max(1.0, e.width * 0.34);
                 }
               }
             }
           }
-          return 0.65;
+          return 0.5;
         };
         const trimU = computeEndTrim(e.u, degU, hubU, tx, tz);
         const trimV = computeEndTrim(e.v, degV, hubV, -tx, -tz);
@@ -1526,14 +1526,17 @@ export class CityRenderer {
       }
     }
 
-    // Terrain-conforming circular sidewalk aprons, curb bevels & unified asphalt intersection plazas (SAME asphaltBatch!)
+    // Flush terrain-conforming sidewalk corners, curb bevels & asphalt joins (STRICTLY matched to street half-width — ZERO bulges!)
     for (const [nid, pt] of seenNodes) {
+      const deg = OSM_NODE_DEGREE[nid] || 1;
       const hubR = getNodeHubRadius(nid);
       if (highDetail) {
-        sidewalkBatch.addSlopedDisc(pt.x, pt.z, 0.04, hubR + 2.4, 20, 0.1);
+        sidewalkBatch.addSlopedDisc(pt.x, pt.z, 0.04, hubR + 2.2, 16, 0.1);
       }
-      curbBevelBatch.addSlopedDisc(pt.x, pt.z, 0.085, hubR + 0.28, 24, 1 / 14);
-      asphaltBatch.addSlopedDisc(pt.x, pt.z, 0.15, hubR, 24, 1 / 14);
+      curbBevelBatch.addSlopedDisc(pt.x, pt.z, 0.085, hubR + 0.24, 18, 1 / 14);
+      if (deg >= 2) {
+        asphaltBatch.addSlopedDisc(pt.x, pt.z, 0.15, hubR, 18, 1 / 14);
+      }
     }
 
     const addBatchMesh = (batch: SurfaceBatch, mat: THREE.Material, order: number) => {
@@ -1877,11 +1880,24 @@ export class CityRenderer {
         mesh = createOutlinedVehicleMesh(
           car.color,
           car.isPolice ? '#1652b5' : '#e6ebf2',
-          car.isPolice ? 'sedan' : car.id % 3 === 0 ? 'hatchback' : 'sedan',
+          car.isPolice ? 'sedan' : car.familiarLabel ? 'sedan' : car.id % 3 === 0 ? 'hatchback' : 'sedan',
           car.isTaxi,
           this.textures,
           Boolean(car.isPolice)
         );
+        if (car.familiarLabel) {
+          const nameplate = new THREE.Sprite(
+            new THREE.SpriteMaterial({
+              map: this.textures.getDriverNameplate(car.familiarLabel),
+              transparent: true,
+              depthTest: false,
+            })
+          );
+          nameplate.scale.set(2.8, 1.05, 1);
+          nameplate.position.set(0, 3.25, 0);
+          nameplate.renderOrder = 13;
+          mesh.add(nameplate);
+        }
         this.scene.add(mesh);
         this.trafficMeshes.set(car.id, mesh);
       }
@@ -1949,13 +1965,15 @@ export class CityRenderer {
         ring.position.y = 0.36;
         group.add(ring);
 
+        const isThobe = wp.archetype.portrait.hat === 'ghutra';
         const hatColor = wp.archetype.portrait.hat === 'hardhat' ? '#f7c825' : '#52493f';
         const frames = this.textures.getPassengerSpriteFrames(
           wp.archetype.spriteColor,
           Boolean(wp.archetype.portrait.hat && wp.archetype.portrait.hat !== 'none'),
           hatColor,
           wp.archetype.portrait.gender,
-          wp.archetype.portrait.hairColor
+          wp.archetype.portrait.hairColor,
+          isThobe
         );
         // ~30% larger expressive comic-book caricature street passengers!
         const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: frames[0], transparent: true }));

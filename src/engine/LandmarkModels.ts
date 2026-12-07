@@ -1029,6 +1029,64 @@ export function buildLandmarkModel(
       addTurkishFlagTo(g, 9.5, 5.2, -1.5, 11, textures, flags);
       break;
     }
+
+    case 'taxi_stand': {
+      // Original Turkish taxi-sitcom-inspired 06 Başkent Taksi Durağı (Niyazi Abi's cozy stand!)
+      const apron = new THREE.Mesh(
+        new THREE.PlaneGeometry(18, 15).rotateX(-Math.PI / 2),
+        stoneLight
+      );
+      apron.position.y = 0.08;
+      g.add(apron);
+
+      const curbStripe = new THREE.Mesh(
+        new THREE.BoxGeometry(16, 0.25, 0.8),
+        new THREE.MeshStandardMaterial({ color: '#f4b41a', roughness: 0.7 })
+      );
+      curbStripe.position.set(0, 0.2, 6.8);
+      g.add(curbStripe);
+
+      addOutlinedBox(g, 9.4, 4.4, 6.0, marbleMat, 0, 2.3, -1.2);
+      addOutlinedBox(g, 9.8, 0.75, 6.4, new THREE.MeshStandardMaterial({ color: '#f4b41a', roughness: 0.5 }), 0, 4.7, -1.2, 0.14);
+      for (let i = 0; i < 6; i++) {
+        const aw = new THREE.Mesh(
+          new THREE.BoxGeometry(1.45, 0.28, 2.1),
+          new THREE.MeshStandardMaterial({ color: i % 2 === 0 ? '#cc2f28' : '#fff8e6', roughness: 0.8 })
+        );
+        aw.position.set(-3.65 + i * 1.46, 3.65, 2.55);
+        aw.rotation.x = 0.24;
+        g.add(aw);
+      }
+      const win = new THREE.Mesh(
+        new THREE.BoxGeometry(5.8, 1.9, 0.2),
+        new THREE.MeshStandardMaterial({ color: '#ffe596', emissive: '#ffbf3b', emissiveIntensity: 0.55 })
+      );
+      win.position.set(0, 2.4, 1.88);
+      g.add(win);
+
+      const standSign = new THREE.Mesh(
+        new THREE.BoxGeometry(9.6, 2.0, 0.65),
+        new THREE.MeshBasicMaterial({
+          map: makeArchitecturalSignTexture('NİYAZİ ABİ · 06 TAKSİ DURAĞI', '#1a2742', '#ffd43b', '#ffbf00', 320, 72),
+        })
+      );
+      standSign.position.set(0, 6.05, 1.3);
+      g.add(standSign);
+
+      // Outdoor tea table + brass semaver + two wooden tabure stools
+      const woodMat = new THREE.MeshStandardMaterial({ color: '#8f552d', roughness: 0.88 });
+      addOutlinedBox(g, 2.2, 1.15, 2.2, woodMat, 6.4, 0.65, 2.6, 0.08);
+      const semaver = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.45, 1.15, 10), bronzeMat);
+      semaver.position.set(6.4, 1.8, 2.6);
+      g.add(semaver);
+      for (const [sx, sz] of [[4.7, 2.6], [8.1, 2.6]]) {
+        addOutlinedBox(g, 0.85, 0.7, 0.85, woodMat, sx, 0.4, sz, 0.06);
+      }
+
+      addStylizedTreeTo(g, -6.8, 0.1, 2.2, 1.05);
+      addTurkishFlagTo(g, -6.4, 0.1, -4.6, 10.5, textures, flags);
+      break;
+    }
   }
 
   return { landmark: lm, group: g, animatedParts };

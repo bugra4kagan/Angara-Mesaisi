@@ -52,7 +52,8 @@ export type LandmarkModelId =
   | 'odtu'
   | 'armada'
   | 'ankamall'
-  | 'ankara_sign';
+  | 'ankara_sign'
+  | 'taxi_stand';
 
 export interface LandmarkDef {
   id: string;
@@ -280,7 +281,8 @@ export interface PortraitSpec {
     | 'headscarf'
     | 'cap'
     | 'beret'
-    | 'chef';
+    | 'chef'
+    | 'ghutra';
   glasses?: 'none' | 'round' | 'square' | 'sunglasses';
   facialHair?: 'none' | 'mustache' | 'handlebar' | 'beard' | 'stubble';
   accessory?: 'none' | 'tie' | 'scarf_yellow' | 'scarf_red' | 'camera' | 'headphones' | 'necklace' | 'badge';
@@ -385,6 +387,9 @@ export interface ActiveRide {
   topicsAsked: number;
   chattedCount: number;
   sessionTopics: string[];
+  missionKind?: 'standard' | 'airport' | 'hotel';
+  missionLabel?: string;
+  crashCount?: number;
   chatHistory?: ChatMessage[];
   usedReplyKeys?: string[];
   pendingQuestionTopic?: string | null;
@@ -413,6 +418,10 @@ export interface TaxiRadioCall {
   id: string;
   archetype: PassengerArchetype;
   standName: string;
+  managerName?: string;
+  radioQuip?: string;
+  missionKind?: 'standard' | 'airport' | 'hotel';
+  missionLabel?: string;
   pickupDistrict: DistrictId;
   dropoffDistrict: DistrictId;
   pickupStreet: string;
@@ -514,6 +523,7 @@ export interface GameHudSnapshot {
   headlightFlashing: boolean;
   speedKmh: number;
   nearbyPassenger: WaitingPassenger | null;
+  nearbyFamiliarDriver?: { id: string; name: string; title: string; isStandManager?: boolean } | null;
   incomingRadioCall: TaxiRadioCall | null;
   pendingTagOffersCount: number;
   tagDemandLabel: string;
