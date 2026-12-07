@@ -3475,35 +3475,40 @@ body,
   }
 }
 
-/* Compact, non-obstructive Taxi/TAG rivalry indicator */
+/* Ultra-compact corner Taxi/TAG rivalry pill (never obstructs road view!) */
 .rival-tension-card {
   position: absolute;
-  top: 8px;
-  left: 8px;
+  top: 6px;
+  left: 6px;
   right: auto;
-  width: min(178px, 46vw);
-  padding: 5px 8px;
-  border-radius: 8px;
-  border: 2.5px solid var(--ink);
-  background: rgba(17, 22, 34, 0.88);
+  width: auto;
+  min-width: 108px;
+  max-width: 146px;
+  padding: 3px 7px;
+  border-radius: 7px;
+  border: 2px solid var(--ink);
+  background: rgba(17, 22, 34, 0.86);
   color: #ffffff;
-  box-shadow: 2px 3px 0 var(--ink);
-  gap: 3px;
+  box-shadow: 2px 2px 0 var(--ink);
+  gap: 2px;
   pointer-events: none;
 }
 
 .rival-tension-card.is-tag-chase {
   border-color: var(--tag-teal-bright);
-  background: rgba(11, 32, 22, 0.9);
+  background: rgba(11, 32, 22, 0.88);
 }
 
 .rival-tension-card .rival-tension-head {
-  font-size: 11px;
+  font-size: 10.5px;
   letter-spacing: 0.2px;
+  gap: 6px;
 }
 
 .rival-tension-card .rival-tension-track {
-  height: 6px;
+  margin-top: 2px;
+  height: 4px;
+  border-width: 1px;
 }
 
 .rival-tension-card.is-tag-chase .rival-tension-fill {
@@ -3511,10 +3516,9 @@ body,
 }
 
 .rival-tension-card .rival-tension-sub {
-  font-size: 10px;
-  color: #dbeafe;
-  line-height: 1.15;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  display: none;
+}
+
+.landmark-discovery-banner {
+  display: none !important;
 }

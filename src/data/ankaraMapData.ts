@@ -1719,7 +1719,7 @@ function isPointInAnyPark(x: number, z: number, pad = 2.0): boolean {
   return false;
 }
 
-function isNearAnyRoadEdge(x: number, z: number, clearancePad: number): boolean {
+export function isNearAnyRoadEdge(x: number, z: number, clearancePad: number): boolean {
   const gx = Math.floor(x / EDGE_GRID_CELL);
   const gz = Math.floor(z / EDGE_GRID_CELL);
   for (let dx = -1; dx <= 1; dx++) {
@@ -2083,10 +2083,10 @@ export function getChunkData(cx: number, cz: number): ChunkData | null {
           const seed = Math.abs(Math.round(px * 23 + pz * 11 + side * 17));
           const w = 5.4 + (seed % 3) * 0.95;
           const d = 5.2 + ((seed >> 1) % 3) * 0.85;
-          const offset = e.width * 0.5 + d * 0.5 + 2.75;
+          const offset = e.width * 0.5 + d * 0.5 + 3.05;
           const bx = px + nx * side * offset;
           const bz = pz + nz * side * offset;
-          if (!canPlaceInfillBuilding(bx, bz, w, d, rot, 2.35)) continue;
+          if (!canPlaceInfillBuilding(bx, bz, w, d, rot, 2.85)) continue;
 
           const h = 7.6 + (seed % 5) * 1.35;
           const b: WorldBuilding = {
@@ -2119,7 +2119,7 @@ export function getChunkData(cx: number, cz: number): ChunkData | null {
           const w = 7.6 + (seed % 4) * 1.3;
           const d = 7.0 + ((seed >> 3) % 3) * 1.2;
           const rot = Math.atan2(nearSeg.edge.bz - nearSeg.edge.az, nearSeg.edge.bx - nearSeg.edge.ax);
-          if (!canPlaceInfillBuilding(jx, jz, w, d, rot, 2.1)) continue;
+          if (!canPlaceInfillBuilding(jx, jz, w, d, rot, 2.85)) continue;
 
           const distCenter = Math.hypot(jx, jz);
           const h = Math.min(16.0, (distCenter < 1100 ? 10.6 : 8.4) + (seed % 5) * 1.4);
@@ -2156,15 +2156,7 @@ export function getChunkData(cx: number, cz: number): ChunkData | null {
         const px = e.ax + (e.bx - e.ax) * frac;
         const pz = e.az + (e.bz - e.az) * frac;
         const side = (i + s) % 2 === 0 ? 1 : -1;
-        const offset = e.width * 0.5 + 1.8;
-        const sx = px + nx * side * offset;
-        const sz = pz + nz * side * offset;
-        const cell = `${Math.floor(sx / 12)},${Math.floor(sz / 12)}`;
-        if (propCells.has(cell)) continue;
-        if (!canPlaceStreetProp(sx, sz, 1.25)) continue;
-        propCells.add(cell);
-
-        const hash = Math.abs(Math.round(sx * 17 + sz * 29));
+        const hash = Math.abs(Math.round(px * 17 + pz * 29 + side * 7));
         let kind: StreetProp['kind'] = 'tree';
         if (e.clsCode >= 2 && hash % 10 === 0) {
           kind = 'bus_stop';
@@ -2173,11 +2165,27 @@ export function getChunkData(cx: number, cz: number): ChunkData | null {
         } else if (hash % 8 === 1) {
           kind = 'bench';
         }
+        // Strict sidewalk clearance: bus stops & trees sit well back from curb; NEVER spawn on road lanes!
+        const offset = e.width * 0.5 + (kind === 'bus_stop' ? 2.25 : 1.95);
+        const minRoadClear = kind === 'bus_stop' ? 1.8 : 1.45;
+        let sx = px + nx * side * offset;
+        let sz = pz + nz * side * offset;
+        let placedSide = side;
+        if (!canPlaceStreetProp(sx, sz, minRoadClear)) {
+          placedSide = -side;
+          sx = px + nx * placedSide * offset;
+          sz = pz + nz * placedSide * offset;
+          if (!canPlaceStreetProp(sx, sz, minRoadClear)) continue;
+        }
+        const cell = `${Math.floor(sx / 12)},${Math.floor(sz / 12)}`;
+        if (propCells.has(cell)) continue;
+        propCells.add(cell);
+
         ch.streetProps.push({
           kind,
           x: Number(sx.toFixed(1)),
           z: Number(sz.toFixed(1)),
-          rot: e.angle + (side > 0 ? Math.PI / 2 : -Math.PI / 2),
+          rot: e.angle + (placedSide > 0 ? Math.PI / 2 : -Math.PI / 2),
           scale: 0.85 + (hash % 4) * 0.12,
           variant: hash % 3,
         });

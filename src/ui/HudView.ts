@@ -591,18 +591,9 @@ export class HudView {
     this.touchKnob.style.transform = `translate(calc(-50% + ${dx * 36}px), calc(-50% + ${dy * 36}px))`;
   }
 
-  showLandmarkDiscovery(landmark: LandmarkDef, isNew: boolean): void {
-    window.clearTimeout(this.landmarkBannerTimer);
-    this.landmarkBanner.classList.toggle('is-new', isNew);
-    this.landmarkBannerBadge.textContent = isNew
-      ? '★ YENİ SİMGE KEŞFEDİLDİ · +40 XP'
-      : '06 ANKARA SİMGESİ';
-    this.landmarkBannerTitle.textContent = landmark.name;
-    this.landmarkBannerDesc.textContent = landmark.description;
-    this.landmarkBanner.classList.add('is-visible');
-    this.landmarkBannerTimer = window.setTimeout(() => {
-      this.landmarkBanner.classList.remove('is-visible');
-    }, isNew ? 4200 : 2600);
+  showLandmarkDiscovery(_landmark: LandmarkDef, _isNew: boolean): void {
+    // Landmark discovery popups removed to keep driving view unobstructed
+    this.landmarkBanner.classList.remove('is-visible');
   }
 
   update(snap: GameHudSnapshot): void {
@@ -754,14 +745,10 @@ export class HudView {
       const prog = isTagChase
         ? Math.min(100, Math.round(snap.rival.captureProgress ?? 0))
         : Math.min(100, Math.round(snap.rival.tension));
-      this.rivalTitleEl.textContent = isTagChase ? `TAG TAKİP · %${prog}` : `RAKİP · %${prog}`;
-      this.rivalTimerEl.textContent = isTagChase
-        ? `${snap.rival.distanceMeters ?? 0}m`
-        : `${Math.max(0, Math.ceil(snap.rival.timeRemaining))}sn`;
+      this.rivalTitleEl.textContent = isTagChase ? `TAG · ${snap.rival.distanceMeters ?? 0}m` : `RAKİP · ${Math.max(0, Math.ceil(snap.rival.timeRemaining))}sn`;
+      this.rivalTimerEl.textContent = `%${prog}`;
       this.rivalFillEl.style.width = `${prog}%`;
-      this.rivalSubEl.textContent = isTagChase
-        ? `Yakın takipte kal (+₺${snap.rival.rewardAmount ?? 150})`
-        : `Güvenli bölge: ${snap.rival.safeZoneName}`;
+      this.rivalSubEl.textContent = '';
     } else {
       this.rivalCard.classList.remove('is-visible', 'is-tag-chase');
     }

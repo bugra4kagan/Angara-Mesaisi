@@ -16,8 +16,10 @@ import {
   getAnkaraElevation,
   getChunkCoords,
   getChunkData,
+  getNearestRoadSegment,
   getNodeHubRadius,
   getTrafficLightState,
+  isNearAnyRoadEdge,
   isPointBlockedBySolid,
   isPointInsideOtherRoad,
 } from '../data/ankaraMapData';
@@ -1506,11 +1508,29 @@ export class CityRenderer {
 
   private buildRadarSigns(): void {
     for (const r of RADAR_ZONES) {
-      const y = getAnkaraElevation(r.x, r.z);
+      const near = getNearestRoadSegment(r.x, r.z);
+      const nx = Math.cos(near.edge.angle);
+      const nz = -Math.sin(near.edge.angle);
+      const baseOff = near.edge.width * 0.5 + 2.05;
+      let sx = 0;
+      let sz = 0;
+      let found = false;
+      for (const side of [1, -1]) {
+        const cx = near.projX + nx * side * baseOff;
+        const cz = near.projZ + nz * side * baseOff;
+        if (!isNearAnyRoadEdge(cx, cz, 1.05) && !isPointBlockedBySolid(cx, cz, 0.75)) {
+          sx = cx;
+          sz = cz;
+          found = true;
+          break;
+        }
+      }
+      if (!found) continue;
+      const y = getAnkaraElevation(sx, sz);
       const pole = new THREE.Mesh(TL_POLE_GEO, POLE_MAT);
-      pole.position.set(r.x + 6.5, y + 2.9, r.z);
+      pole.position.set(sx, y + 2.9, sz);
       const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.textures.radarSign, transparent: true }));
-      sprite.position.set(r.x + 6.5, y + 6.4, r.z);
+      sprite.position.set(sx, y + 6.4, sz);
       sprite.scale.set(3.6, 3.6, 1);
       this.scene.add(pole, sprite);
     }
@@ -1700,6 +1720,7 @@ export class CityRenderer {
         for (let t = 0; t < pk.points.length; t += treeStep) {
           const tx = pk.points[t][0] * 0.62 + pk.cx * 0.38;
           const tz = pk.points[t][1] * 0.62 + pk.cz * 0.38;
+          if (isNearAnyRoadEdge(tx, tz, 1.55) || isPointBlockedBySolid(tx, tz, 0.8)) continue;
           const ty = getAnkaraElevation(tx, tz);
           pushMatrix(treeTrunkMats, tx, ty + 1.05, tz, 0, 1, 1, 1);
           pushMatrix(treeCrownMats[(i + t) % TREE_CROWN_MATS.length], tx, ty + 3.1, tz, 0, 1, 1, 1);
@@ -1788,20 +1809,17 @@ export class CityRenderer {
         disposableMats.push(nsBulb, ewBulb);
 
         const placeSidewalkSignal = (cornerAng: number, bulbMat: THREE.MeshBasicMaterial) => {
-          let r = Math.max(6.2, hubR + 1.55);
+          let r = Math.max(6.8, hubR + 1.75);
           let px = tl.x + Math.cos(cornerAng) * r;
           let pz = tl.z + Math.sin(cornerAng) * r;
-          // Ensure the pole NEVER lands inside any road asphalt edge OR inside a building footprint!
-          const dummyEdge = adj[0] ? OSM_EDGES[adj[0].edgeId] : undefined;
+          // Strictly verify against ALL road edges, intersection hubs & buildings (ZERO road-lane poles!)
           let validSpot = false;
-          for (let step = 0; step < 3; step++) {
-            const onRoad = dummyEdge ? isPointInsideOtherRoad(px, pz, dummyEdge, 0.4) : false;
-            const inBldg = isPointBlockedBySolid(px, pz, 0.75);
-            if (!onRoad && !inBldg) {
+          for (let step = 0; step < 5; step++) {
+            if (!isNearAnyRoadEdge(px, pz, 0.95) && !isPointBlockedBySolid(px, pz, 0.7)) {
               validSpot = true;
               break;
             }
-            r += 1.05;
+            r += 1.1;
             px = tl.x + Math.cos(cornerAng) * r;
             pz = tl.z + Math.sin(cornerAng) * r;
           }
@@ -1832,8 +1850,20 @@ export class CityRenderer {
       for (const e of data.streetSignEdges) {
         const nx = Math.cos(e.angle);
         const nz = -Math.sin(e.angle);
-        const sx = e.mx + nx * (e.width * 0.5 + 2.0);
-        const sz = e.mz + nz * (e.width * 0.5 + 2.0);
+        let sx = 0;
+        let sz = 0;
+        let placed = false;
+        for (const side of [1, -1]) {
+          const cx = e.mx + nx * side * (e.width * 0.5 + 2.05);
+          const cz = e.mz + nz * side * (e.width * 0.5 + 2.05);
+          if (!isNearAnyRoadEdge(cx, cz, 1.05) && !isPointBlockedBySolid(cx, cz, 0.75)) {
+            sx = cx;
+            sz = cz;
+            placed = true;
+            break;
+          }
+        }
+        if (!placed) continue;
         const sy = getAnkaraElevation(sx, sz);
         const pole = new THREE.Mesh(TL_POLE_GEO, POLE_MAT);
         pole.position.set(sx, sy + 2.6, sz);

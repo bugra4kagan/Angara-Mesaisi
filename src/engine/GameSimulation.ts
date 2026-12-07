@@ -1775,12 +1775,11 @@ export class GameSimulation {
     // 3. Player arcade driving
     this.updatePlayerMovement(dt);
 
-    // 4. District, Street Name & Iconic Landmark Discovery!
+    // 4. District, Street Name & Iconic Landmark Discovery (tracked silently without popup notifications!)
     const curDistrict = getDistrictAtPosition(this.playerX, this.playerZ);
     if (!this.profile.discoveredDistricts.includes(curDistrict.id)) {
       this.profile.discoveredDistricts.push(curDistrict.id);
       this.profile.xp += 25;
-      this.callbacks.onToast(`Yeni Ankara semti keşfedildi: ${curDistrict.name}! (+25 XP)`, 'gold');
       saveProfile(this.profile);
     }
 
@@ -2087,11 +2086,6 @@ export class GameSimulation {
           this.profile.xp += 40;
           saveProfile(this.profile);
           this.callbacks.onProfileChanged(this.profile);
-          sound.playCash();
-          this.emitFloat(`${lm.name} +40 XP`, lm.x, lm.z, '#ffda47');
-          this.callbacks.onLandmarkDiscovered?.(lm, true);
-        } else if (this.lastNearbyLandmarkId !== lm.id) {
-          this.callbacks.onLandmarkDiscovered?.(lm, false);
         }
         break;
       }
