@@ -25,10 +25,12 @@ import {
   CameraSettings,
   CareerMode,
   NavRoutePoint,
+  VehicleCustomizationState,
   VehicleDef,
   WaitingPassenger,
   WeatherMood,
 } from '../types/game';
+import { getCustomPart } from '../data/customization';
 import { LandmarkRenderHandle, buildLandmarkModel } from './LandmarkModels';
 
 export interface TrafficCarRenderState {
@@ -64,6 +66,7 @@ export interface WorldRenderInput {
   headlightFlash: number; // 0..1 double-pulse headlight flash intensity (visible day & night!)
   career: CareerMode;
   vehicle: VehicleDef;
+  customization?: VehicleCustomizationState;
   cameraSettings: CameraSettings;
   trafficCars: TrafficCarRenderState[];
   pedestrians: PedestrianRenderState[];
@@ -98,6 +101,7 @@ interface LoadedChunk {
   group: THREE.Group;
   disposableGeos: THREE.BufferGeometry[];
   disposableMats: THREE.Material[];
+  disposableInstanced: THREE.InstancedMesh[];
   trafficLights: TrafficLightMeshGroup[];
 }
 
@@ -308,13 +312,13 @@ function getSoftCarShadowTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-function createHeadlightBeamMesh(width: number, length: number): THREE.Mesh {
-  const beamGeo = new THREE.PlaneGeometry(width * 1.6, 7.2);
+let cachedHeadlightBeamTex: THREE.CanvasTexture | null = null;
+function getHeadlightBeamTexture(): THREE.CanvasTexture {
+  if (cachedHeadlightBeamTex) return cachedHeadlightBeamTex;
   const beamCanvas = document.createElement('canvas');
   beamCanvas.width = 64;
   beamCanvas.height = 128;
   const bctx = beamCanvas.getContext('2d')!;
-  // Note: rotateX(-PI/2) maps canvas top (y=0) to -Z (near bumper) and bottom (y=128) to +Z (far ahead)
   const grad = bctx.createLinearGradient(32, 0, 32, 128);
   grad.addColorStop(0, 'rgba(255, 244, 185, 0.62)');
   grad.addColorStop(0.55, 'rgba(255, 232, 145, 0.22)');
@@ -327,9 +331,125 @@ function createHeadlightBeamMesh(width: number, length: number): THREE.Mesh {
   bctx.lineTo(0, 128);
   bctx.closePath();
   bctx.fill();
-  const beamTex = new THREE.CanvasTexture(beamCanvas);
+  const tex = new THREE.CanvasTexture(beamCanvas);
+  tex.needsUpdate = true;
+  cachedHeadlightBeamTex = tex;
+  return tex;
+}
+
+const cachedPlateTextures = new Map<string, THREE.CanvasTexture>();
+function getLicensePlateTexture(plateText: string, accentHex: string): THREE.CanvasTexture {
+  const key = `${plateText}|${accentHex}`;
+  const hit = cachedPlateTextures.get(key);
+  if (hit) return hit;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 36;
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#fcf8ee';
+  ctx.fillRect(0, 0, 128, 36);
+  ctx.fillStyle = '#15519c';
+  ctx.fillRect(0, 0, 18, 36);
+  ctx.fillStyle = '#ffffff';
+  ctx.font = 'bold 10px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('TR', 9, 26);
+  ctx.strokeStyle = accentHex === '#fcf8ee' ? '#141720' : accentHex;
+  ctx.lineWidth = 3;
+  ctx.strokeRect(1.5, 1.5, 125, 33);
+  ctx.fillStyle = '#141720';
+  ctx.font = '900 18px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(plateText, 73, 19);
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  cachedPlateTextures.set(key, tex);
+  return tex;
+}
+
+function attachVehicleCustomParts(
+  group: THREE.Group,
+  width: number,
+  length: number,
+  bodyH: number,
+  cabinH: number,
+  cabinZ: number,
+  isTaxi: boolean,
+  custom?: VehicleCustomizationState
+): void {
+  if (!custom) return;
+  const wrapId = custom.equippedWrap || 'wrap_stock';
+  const accId = custom.equippedAccessory || 'acc_none';
+  const roofId = custom.equippedRoofSign || 'roof_stock';
+
+  // Wrap stripes (always preserves yellow Taxi & green TAG base body color!)
+  if (wrapId === 'wrap_stripe' || wrapId === 'wrap_ankara06') {
+    const stripeCol = wrapId === 'wrap_ankara06' ? '#15519c' : '#1b2230';
+    const subCol = wrapId === 'wrap_ankara06' ? '#f4b41a' : '#f8fafc';
+    const stripeMat = new THREE.MeshBasicMaterial({ color: stripeCol });
+    const subMat = new THREE.MeshBasicMaterial({ color: subCol });
+    for (const sx of [-0.2, 0.2]) {
+      const hoodS = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.03, length * 0.28), stripeMat);
+      hoodS.position.set(sx, bodyH + 0.305, length * 0.31);
+      const trunkS = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.03, length * 0.18), stripeMat);
+      trunkS.position.set(sx, bodyH + 0.305, -length * 0.36);
+      group.add(hoodS, trunkS);
+    }
+    const centerPin = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.032, length * 0.26), subMat);
+    centerPin.position.set(0, bodyH + 0.308, length * 0.31);
+    group.add(centerPin);
+  }
+
+  // Non-taxi (TAG) optional sleek roof beacon accent (subtle green/gold/LED strip — preserves TAG civilian look!)
+  if (!isTaxi && roofId !== 'roof_stock') {
+    const roofCol = roofId === 'roof_vip' ? '#ffd700' : roofId === 'roof_neon' ? '#38bdf8' : '#24c96b';
+    const bar = new THREE.Mesh(
+      new THREE.BoxGeometry(0.86, 0.14, 0.26),
+      new THREE.MeshStandardMaterial({ color: roofCol, emissive: roofCol, emissiveIntensity: 0.65, roughness: 0.25 })
+    );
+    bar.position.set(0, bodyH + cabinH + 0.34, cabinZ + 0.06);
+    const barBase = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.06, 0.32), INK_MAT);
+    barBase.position.set(0, bodyH + cabinH + 0.25, cabinZ + 0.06);
+    group.add(barBase, bar);
+  }
+
+  // Lightweight 3D accessories
+  if (accId === 'acc_spoiler') {
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(width * 0.88, 0.08, 0.32), INK_MAT);
+    wing.position.set(0, bodyH + 0.56, -length * 0.44);
+    for (const sx of [-width * 0.3, width * 0.3]) {
+      const strut = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.26, 0.14), INK_MAT);
+      strut.position.set(sx, bodyH + 0.4, -length * 0.43);
+      group.add(strut);
+    }
+    group.add(wing);
+  } else if (accId === 'acc_flag') {
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.035, 1.35, 6), INK_MAT);
+    mast.position.set(width * 0.38, bodyH + 0.88, -length * 0.38);
+    const flag = new THREE.Mesh(
+      new THREE.BoxGeometry(0.05, 0.34, 0.54),
+      new THREE.MeshBasicMaterial({ color: '#e11d48' })
+    );
+    flag.position.set(width * 0.38, bodyH + 1.38, -length * 0.38 - 0.26);
+    group.add(mast, flag);
+  } else if (accId === 'acc_fog') {
+    const fogMat = new THREE.MeshBasicMaterial({ color: '#ffe55c' });
+    const exhMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.2, metalness: 0.75 });
+    for (const side of [-1, 1]) {
+      const fog = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.13, 0.1), fogMat);
+      fog.position.set(side * (width * 0.33), 0.36, length * 0.5 + 0.16);
+      const pipe = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.32, 8).rotateX(Math.PI / 2), exhMat);
+      pipe.position.set(side * (width * 0.24), 0.26, -length * 0.5 - 0.12);
+      group.add(fog, pipe);
+    }
+  }
+}
+
+function createHeadlightBeamMesh(width: number, length: number): THREE.Mesh {
+  const beamGeo = new THREE.PlaneGeometry(width * 1.6, 7.2);
   const beamMat = new THREE.MeshBasicMaterial({
-    map: beamTex,
+    map: getHeadlightBeamTexture(),
     transparent: true,
     opacity: 0.7,
     depthWrite: false,
@@ -352,13 +472,18 @@ function createStylizedTaxiMesh(
   bodyColor: string,
   accentColor: string,
   style: 'sedan' | 'hatchback' | 'sport' | 'suv' | 'vip',
-  textures: ComicTextureLibrary
+  textures: ComicTextureLibrary,
+  customization?: VehicleCustomizationState
 ): THREE.Group {
   const group = new THREE.Group();
   const length = style === 'hatchback' ? 3.85 : style === 'suv' ? 4.45 : style === 'vip' ? 4.5 : 4.25;
   const width = style === 'suv' ? 2.24 : 2.12;
   const bodyH = style === 'suv' ? 0.8 : 0.72;
   const taxiYellow = bodyColor || '#ffbf00';
+  const isGlossWrap = customization?.equippedWrap === 'wrap_gloss';
+  const rimPart = customization ? getCustomPart(customization.equippedRim) : null;
+  const platePart = customization ? getCustomPart(customization.equippedPlate) : null;
+  const roofId = customization?.equippedRoofSign || 'roof_stock';
 
   // 1. Soft rounded ground shadow
   const shadow = new THREE.Mesh(
@@ -387,8 +512,8 @@ function createStylizedTaxiMesh(
 
   const paintMat = new THREE.MeshStandardMaterial({
     color: taxiYellow,
-    roughness: 0.34,
-    metalness: 0.12,
+    roughness: isGlossWrap ? 0.14 : 0.34,
+    metalness: isGlossWrap ? 0.36 : 0.12,
   });
   const chassisMesh = new THREE.Mesh(chassisGeo, paintMat);
   chassisMesh.position.y = 0.27;
@@ -430,10 +555,12 @@ function createStylizedTaxiMesh(
   grille.position.set(0, 0.57, length * 0.5 + 0.08);
   const grilleBar = new THREE.Mesh(new THREE.BoxGeometry(width * 0.46, 0.045, 0.12), chromeMat);
   grilleBar.position.set(0, 0.61, length * 0.5 + 0.09);
-  const plateMat = new THREE.MeshBasicMaterial({ color: '#fbf8ee' });
-  const frontPlate = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.13, 0.06), plateMat);
+  const plateMat = platePart
+    ? new THREE.MeshBasicMaterial({ map: getLicensePlateTexture(platePart.plateText || '06 T 006', platePart.swatch) })
+    : new THREE.MeshBasicMaterial({ color: '#fbf8ee' });
+  const frontPlate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.15, 0.06), plateMat);
   frontPlate.position.set(0, 0.36, length * 0.5 + 0.17);
-  const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(0.56, 0.13, 0.06), plateMat);
+  const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.15, 0.06), plateMat);
   rearPlate.position.set(0, 0.36, -length * 0.5 - 0.15);
   group.add(frontBumper, rearBumper, grille, grilleBar, frontPlate, rearPlate);
 
@@ -502,19 +629,29 @@ function createStylizedTaxiMesh(
   roofCap.position.set(0, bodyH + cabinH + 0.26, cabinZ - 0.03);
   group.add(roofCap);
 
-  // 5. Iconic glowing TAKSİ roof lightbox on dark mounting cradle
-  const mountBase = new THREE.Mesh(new THREE.BoxGeometry(1.06, 0.09, 0.44), INK_MAT);
+  // 5. Iconic glowing TAKSİ roof lightbox on dark mounting cradle (customizable style!)
+  const signW = roofId === 'roof_retro' ? 1.24 : roofId === 'roof_vip' ? 1.12 : 0.98;
+  const signH = roofId === 'roof_vip' ? 0.4 : 0.34;
+  const signEmissive = roofId === 'roof_neon' ? '#b8f2ff' : roofId === 'roof_vip' ? '#ffd700' : '#ffdf4d';
+  const signIntensity = roofId === 'roof_neon' ? 1.35 : roofId === 'roof_vip' ? 1.1 : 0.85;
+  const mountBase = new THREE.Mesh(
+    new THREE.BoxGeometry(signW + 0.08, 0.09, 0.44),
+    roofId === 'roof_vip' ? new THREE.MeshStandardMaterial({ color: '#ffd700', roughness: 0.25, metalness: 0.65 }) : INK_MAT
+  );
   mountBase.position.set(0, bodyH + cabinH + 0.4, cabinZ + 0.08);
   const signMat = new THREE.MeshStandardMaterial({
     map: textures.carRoofTaxi,
-    emissive: new THREE.Color('#ffdf4d'),
-    emissiveIntensity: 0.85,
-    roughness: 0.28,
+    emissive: new THREE.Color(signEmissive),
+    emissiveIntensity: signIntensity,
+    roughness: 0.25,
   });
-  const taxiSign = new THREE.Mesh(new THREE.BoxGeometry(0.98, 0.34, 0.38), signMat);
+  const taxiSign = new THREE.Mesh(new THREE.BoxGeometry(signW, signH, 0.38), signMat);
   taxiSign.position.set(0, bodyH + cabinH + 0.56, cabinZ + 0.08);
-  const signInkCap = new THREE.Mesh(new THREE.BoxGeometry(1.04, 0.05, 0.42), INK_MAT);
-  signInkCap.position.set(0, bodyH + cabinH + 0.74, cabinZ + 0.08);
+  const signInkCap = new THREE.Mesh(
+    new THREE.BoxGeometry(signW + 0.06, 0.055, 0.42),
+    roofId === 'roof_vip' ? new THREE.MeshStandardMaterial({ color: '#ffd700', roughness: 0.2, metalness: 0.7 }) : INK_MAT
+  );
+  signInkCap.position.set(0, bodyH + cabinH + 0.56 + signH * 0.5 + 0.02, cabinZ + 0.08);
   group.add(mountBase, taxiSign, signInkCap);
 
   // 6. Stylized side mirrors (great top-down game-car silhouette!)
@@ -534,10 +671,17 @@ function createStylizedTaxiMesh(
     group.add(stripe);
   }
 
-  // 8. Chunky recessed arcade tires with bright silver alloy hubcaps
+  // 8. Chunky recessed arcade tires with customizable alloy hubcaps
+  const rimMat = rimPart
+    ? new THREE.MeshStandardMaterial({
+        color: rimPart.swatch,
+        roughness: rimPart.id === 'rim_chrome' ? 0.1 : rimPart.id === 'rim_black' ? 0.55 : 0.24,
+        metalness: rimPart.id === 'rim_chrome' ? 0.9 : rimPart.id === 'rim_gold' ? 0.72 : 0.5,
+      })
+    : chromeMat;
   const wheelGeo = new THREE.CylinderGeometry(0.37, 0.37, 0.26, 14);
   wheelGeo.rotateZ(Math.PI / 2);
-  const hubGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.28, 12);
+  const hubGeo = new THREE.CylinderGeometry(0.21, 0.21, 0.28, 12);
   hubGeo.rotateZ(Math.PI / 2);
   for (const [wx, wy, wz] of [
     [-width * 0.5 - 0.04, 0.37, length * 0.3],
@@ -547,7 +691,7 @@ function createStylizedTaxiMesh(
   ]) {
     const tire = new THREE.Mesh(wheelGeo, INK_MAT);
     tire.position.set(wx, wy, wz);
-    const hub = new THREE.Mesh(hubGeo, chromeMat);
+    const hub = new THREE.Mesh(hubGeo, rimMat);
     hub.position.set(wx, wy, wz);
     group.add(tire, hub);
   }
@@ -570,7 +714,8 @@ function createStylizedTaxiMesh(
     group.add(hlBezel, hl, tlBezel, tl, ind);
   }
 
-  // 10. Headlight beam cone (preserved for Selektör headlight flash & night mode)
+  // 10. Custom garage wraps & accessories + headlight beam cone
+  attachVehicleCustomParts(group, width, length, bodyH, cabinH, cabinZ, true, customization);
   group.add(createHeadlightBeamMesh(width, length));
 
   return group;
@@ -582,10 +727,11 @@ function createOutlinedVehicleMesh(
   style: 'sedan' | 'hatchback' | 'sport' | 'suv' | 'vip',
   isTaxi: boolean,
   textures: ComicTextureLibrary,
-  isPolice = false
+  isPolice = false,
+  customization?: VehicleCustomizationState
 ): THREE.Group {
   if (isTaxi && !isPolice) {
-    return createStylizedTaxiMesh(bodyColor, accentColor, style, textures);
+    return createStylizedTaxiMesh(bodyColor, accentColor, style, textures, customization);
   }
 
   const group = new THREE.Group();
@@ -610,9 +756,18 @@ function createOutlinedVehicleMesh(
   group.add(outlineChassis);
 
   const effectiveBody = isPolice ? '#f5f8fc' : bodyColor;
+  const isGlossWrap = !isPolice && customization?.equippedWrap === 'wrap_gloss';
   const carTex = isPolice ? textures.policeCarTop : textures.getCarTopTexture(bodyColor, accentColor, false);
-  const sideMat = new THREE.MeshStandardMaterial({ color: effectiveBody, roughness: 0.48, metalness: 0.1 });
-  const topMat = new THREE.MeshStandardMaterial({ map: carTex, roughness: 0.45, metalness: 0.1 });
+  const sideMat = new THREE.MeshStandardMaterial({
+    color: effectiveBody,
+    roughness: isGlossWrap ? 0.16 : 0.48,
+    metalness: isGlossWrap ? 0.34 : 0.1,
+  });
+  const topMat = new THREE.MeshStandardMaterial({
+    map: carTex,
+    roughness: isGlossWrap ? 0.16 : 0.45,
+    metalness: isGlossWrap ? 0.32 : 0.1,
+  });
   const chassis = new THREE.Mesh(
     new THREE.BoxGeometry(width, bodyH, length),
     [sideMat, sideMat, topMat, sideMat, sideMat, sideMat]
@@ -675,8 +830,17 @@ function createOutlinedVehicleMesh(
     group.add(hoodTrim);
   }
 
+  const rimPart = !isPolice && customization ? getCustomPart(customization.equippedRim) : null;
+  const rimMat = rimPart
+    ? new THREE.MeshStandardMaterial({
+        color: rimPart.swatch,
+        roughness: rimPart.id === 'rim_chrome' ? 0.1 : 0.3,
+        metalness: rimPart.id === 'rim_chrome' ? 0.9 : 0.55,
+      })
+    : null;
   const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 10);
   wheelGeo.rotateZ(Math.PI / 2);
+  const hubGeo = rimMat ? new THREE.CylinderGeometry(0.19, 0.19, 0.26, 10).rotateZ(Math.PI / 2) : null;
   for (const [wx, wy, wz] of [
     [-width / 2 - 0.02, 0.34, length * 0.3],
     [width / 2 + 0.02, 0.34, length * 0.3],
@@ -686,6 +850,24 @@ function createOutlinedVehicleMesh(
     const w = new THREE.Mesh(wheelGeo, INK_MAT);
     w.position.set(wx, wy, wz);
     group.add(w);
+    if (rimMat && hubGeo) {
+      const h = new THREE.Mesh(hubGeo, rimMat);
+      h.position.set(wx, wy, wz);
+      group.add(h);
+    }
+  }
+
+  if (!isPolice && customization) {
+    const platePart = getCustomPart(customization.equippedPlate);
+    const pMat = new THREE.MeshBasicMaterial({
+      map: getLicensePlateTexture(platePart.plateText || '06 T 006', platePart.swatch),
+    });
+    const fp = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.14, 0.06), pMat);
+    fp.position.set(0, 0.34, length / 2 + 0.1);
+    const rp = new THREE.Mesh(new THREE.BoxGeometry(0.58, 0.14, 0.06), pMat);
+    rp.position.set(0, 0.34, -length / 2 - 0.1);
+    group.add(fp, rp);
+    attachVehicleCustomParts(group, width, length, bodyH, cabinH, cabinZ, false, customization);
   }
 
   const headMat = new THREE.MeshBasicMaterial({ color: '#fff7c2' });
@@ -774,19 +956,48 @@ export class CityRenderer {
   private currentCamPos = new THREE.Vector3(0, 65, 45);
   private currentLookAt = new THREE.Vector3(0, 1, 0);
 
+  // Mobile Adaptive Performance & Zero-GC Scratch Pool
+  private readonly isMobileTouch: boolean;
+  private readonly maxDpr: number;
+  private currentDpr: number;
+  private frameTimeEmaMs = 16.6;
+  private adaptiveFrameCount = 0;
+  private lowPerfMode = false;
+  private contextLost = false;
+  private lastViewportW = 390;
+  private lastViewportH = 780;
+  private readonly tmpVecA = new THREE.Vector3();
+  private readonly tmpVecB = new THREE.Vector3();
+  private readonly tmpBgColor = new THREE.Color();
+
   constructor(container: HTMLElement) {
     this.textures = getComicTextureLibrary();
+    this.isMobileTouch =
+      typeof window !== 'undefined' &&
+      (('ontouchstart' in window) || (navigator.maxTouchPoints ?? 0) > 0);
+    const nativeDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    this.maxDpr = Math.min(nativeDpr, this.isMobileTouch ? 1.65 : 2.0);
+    this.currentDpr = Math.min(nativeDpr, this.isMobileTouch ? 1.35 : 1.75);
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
+      antialias: !this.isMobileTouch || nativeDpr <= 1.5,
       powerPreference: 'high-performance',
       alpha: false,
+      stencil: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(this.currentDpr);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.domElement.style.imageRendering = 'auto';
+    this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.contextLost = true;
+    });
+    this.renderer.domElement.addEventListener('webglcontextrestored', () => {
+      this.contextLost = false;
+      this.resize(this.lastViewportW, this.lastViewportH);
+    });
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
@@ -1050,9 +1261,35 @@ export class CityRenderer {
   resize(width: number, height: number): void {
     const w = Math.max(240, width);
     const h = Math.max(320, height);
+    this.lastViewportW = w;
+    this.lastViewportH = h;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    this.renderer.setPixelRatio(this.currentDpr);
     this.renderer.setSize(w, h, false);
+  }
+
+  private updateAdaptiveResolution(dtSec: number): void {
+    const frameMs = Math.min(80, Math.max(4, dtSec * 1000));
+    this.frameTimeEmaMs = this.frameTimeEmaMs * 0.92 + frameMs * 0.08;
+    this.adaptiveFrameCount++;
+    if (this.adaptiveFrameCount < 45) return;
+    this.adaptiveFrameCount = 0;
+
+    let nextDpr = this.currentDpr;
+    if (this.frameTimeEmaMs > 26 && this.currentDpr > 0.85) {
+      nextDpr = Math.max(0.85, Number((this.currentDpr - 0.15).toFixed(2)));
+      this.lowPerfMode = true;
+    } else if (this.frameTimeEmaMs < 18.5 && this.currentDpr < this.maxDpr) {
+      nextDpr = Math.min(this.maxDpr, Number((this.currentDpr + 0.1).toFixed(2)));
+      if (nextDpr >= 1.15) this.lowPerfMode = false;
+    }
+
+    if (Math.abs(nextDpr - this.currentDpr) >= 0.04) {
+      this.currentDpr = nextDpr;
+      this.renderer.setPixelRatio(this.currentDpr);
+      this.renderer.setSize(this.lastViewportW, this.lastViewportH, false);
+    }
   }
 
   private buildRadarSigns(): void {
@@ -1106,12 +1343,33 @@ export class CityRenderer {
     this.worldRoot.remove(chunk.group);
     for (const g of chunk.disposableGeos) g.dispose();
     for (const m of chunk.disposableMats) m.dispose();
+    for (const inst of chunk.disposableInstanced) inst.dispose();
+  }
+
+  private createInstancedBatch(
+    geo: THREE.BufferGeometry,
+    mat: THREE.Material | THREE.Material[],
+    matrices: THREE.Matrix4[],
+    group: THREE.Group,
+    disposableInstanced: THREE.InstancedMesh[]
+  ): void {
+    if (matrices.length === 0) return;
+    const inst = new THREE.InstancedMesh(geo, mat, matrices.length);
+    for (let i = 0; i < matrices.length; i++) {
+      inst.setMatrixAt(i, matrices[i]);
+    }
+    inst.instanceMatrix.needsUpdate = true;
+    inst.computeBoundingSphere();
+    inst.frustumCulled = true;
+    group.add(inst);
+    disposableInstanced.push(inst);
   }
 
   private buildChunkMesh(cx: number, cz: number, lod: 'high' | 'low', data: ChunkData | null): LoadedChunk {
     const group = new THREE.Group();
     const disposableGeos: THREE.BufferGeometry[] = [];
     const disposableMats: THREE.Material[] = [];
+    const disposableInstanced: THREE.InstancedMesh[] = [];
     const trafficLights: TrafficLightMeshGroup[] = [];
 
     const x0 = cx * CHUNK_SIZE;
@@ -1158,8 +1416,34 @@ export class CityRenderer {
     group.add(terrainMesh);
 
     if (!data) {
-      return { key: `${cx},${cz}`, cx, cz, lod, group, disposableGeos, disposableMats, trafficLights };
+      return { key: `${cx},${cz}`, cx, cz, lod, group, disposableGeos, disposableMats, disposableInstanced, trafficLights };
     }
+
+    // Reusable matrix composer for GPU-instanced chunk trees, lamps & buildings (>90% fewer WebGL draw calls!)
+    const dummy = new THREE.Object3D();
+    const pushMatrix = (
+      arr: THREE.Matrix4[],
+      px: number,
+      py: number,
+      pz: number,
+      ry: number,
+      sx: number,
+      sy: number,
+      sz: number
+    ) => {
+      dummy.position.set(px, py, pz);
+      dummy.rotation.set(0, ry, 0);
+      dummy.scale.set(sx, sy, sz);
+      dummy.updateMatrix();
+      arr.push(dummy.matrix.clone());
+    };
+
+    const treeTrunkMats: THREE.Matrix4[] = [];
+    const treeCrownMats: THREE.Matrix4[][] = TREE_CROWN_MATS.map(() => []);
+    const treeCrownOutMats: THREE.Matrix4[] = [];
+    const lampPoleMats: THREE.Matrix4[] = [];
+    const lampArmMats: THREE.Matrix4[] = [];
+    const lampBulbMats: THREE.Matrix4[] = [];
 
     // 2. Real OSM Parks & Lakes (world-scaled seamless organic comic meadow UVs — ZERO grid!)
     for (let i = 0; i < data.parks.length; i++) {
@@ -1195,20 +1479,16 @@ export class CityRenderer {
       pMesh.renderOrder = 0;
       group.add(pMesh);
 
-      // Lush comic park trees in high-detail chunks
+      // Lush comic park trees in high-detail chunks (batched into InstancedMesh!)
       if (lod === 'high' && !pk.isWater) {
         const treeStep = Math.max(1, Math.floor(pk.points.length / 5));
         for (let t = 0; t < pk.points.length; t += treeStep) {
           const tx = pk.points[t][0] * 0.62 + pk.cx * 0.38;
           const tz = pk.points[t][1] * 0.62 + pk.cz * 0.38;
           const ty = getAnkaraElevation(tx, tz);
-          const trunk = new THREE.Mesh(TREE_TRUNK_GEO, TREE_TRUNK_MAT);
-          trunk.position.set(tx, ty + 1.05, tz);
-          const crown = new THREE.Mesh(TREE_CROWN_GEO, TREE_CROWN_MATS[(i + t) % TREE_CROWN_MATS.length]);
-          crown.position.set(tx, ty + 3.1, tz);
-          const crownOut = new THREE.Mesh(TREE_CROWN_OUTLINE_GEO, OUTLINE_MAT);
-          crownOut.position.set(tx, ty + 3.1, tz);
-          group.add(trunk, crown, crownOut);
+          pushMatrix(treeTrunkMats, tx, ty + 1.05, tz, 0, 1, 1, 1);
+          pushMatrix(treeCrownMats[(i + t) % TREE_CROWN_MATS.length], tx, ty + 3.1, tz, 0, 1, 1, 1);
+          pushMatrix(treeCrownOutMats, tx, ty + 3.1, tz, 0, 1, 1, 1);
         }
       }
     }
@@ -1217,21 +1497,44 @@ export class CityRenderer {
     const edgesToDraw = lod === 'high' ? data.edges : data.edges.filter((e) => e.clsCode >= 2);
     this.buildBatchedRoadsForChunk(group, edgesToDraw, lod === 'high', disposableGeos);
 
-    // 4. Real OSM Building Footprints + Dense Road-Aligned Sidewalk Infill Buildings
+    // 4. Real OSM Building Footprints + Dense Road-Aligned Sidewalk Infill Buildings (GPU-Instanced per style!)
     const allBuildings: WorldBuilding[] =
       lod === 'high'
         ? [...data.osmBuildings, ...data.infillBuildings]
         : [...data.osmBuildings.filter((_, idx) => idx % 2 === 0), ...data.infillBuildings.filter((_, idx) => idx % 2 === 0)];
 
-    for (let i = 0; i < allBuildings.length; i++) {
-      this.addBuildingToChunk(group, allBuildings[i], lod === 'high');
-    }
+    this.buildInstancedBuildingsForChunk(group, allBuildings, lod === 'high', disposableInstanced);
 
     // 5. High-Detail Only: Boulevard Trees, Streetlamps, EGO Bus Stops, Benches, Traffic Lights & Street Signs
     if (lod === 'high') {
       for (let i = 0; i < data.streetProps.length; i++) {
-        this.addStreetPropToChunk(group, data.streetProps[i]);
+        const prop = data.streetProps[i];
+        const py = getAnkaraElevation(prop.x, prop.z) + 0.05;
+        if (prop.kind === 'tree') {
+          const sc = prop.scale;
+          pushMatrix(treeTrunkMats, prop.x, py + 1.05 * sc, prop.z, 0, sc, sc, sc);
+          pushMatrix(treeCrownMats[prop.variant % TREE_CROWN_MATS.length], prop.x, py + 2.95 * sc, prop.z, 0, sc, sc * 0.92, sc);
+          pushMatrix(treeCrownOutMats, prop.x, py + 2.95 * sc, prop.z, 0, sc, sc * 0.92, sc);
+        } else if (prop.kind === 'lamp') {
+          const sinR = Math.sin(prop.rot);
+          const cosR = Math.cos(prop.rot);
+          pushMatrix(lampPoleMats, prop.x, py + 2.7, prop.z, prop.rot, 1, 1, 1);
+          pushMatrix(lampArmMats, prop.x + sinR * 0.55, py + 5.3, prop.z + cosR * 0.55, prop.rot, 1, 1, 1);
+          pushMatrix(lampBulbMats, prop.x + sinR * 1.15, py + 5.15, prop.z + cosR * 1.15, 0, 1, 1, 1);
+        } else {
+          this.addStreetPropToChunk(group, prop);
+        }
       }
+
+      // Emit instanced trees & streetlamps in a handful of draw calls
+      this.createInstancedBatch(TREE_TRUNK_GEO, TREE_TRUNK_MAT, treeTrunkMats, group, disposableInstanced);
+      for (let c = 0; c < TREE_CROWN_MATS.length; c++) {
+        this.createInstancedBatch(TREE_CROWN_GEO, TREE_CROWN_MATS[c], treeCrownMats[c], group, disposableInstanced);
+      }
+      this.createInstancedBatch(TREE_CROWN_OUTLINE_GEO, OUTLINE_MAT, treeCrownOutMats, group, disposableInstanced);
+      this.createInstancedBatch(LAMP_POLE_GEO, LAMP_POST_MAT, lampPoleMats, group, disposableInstanced);
+      this.createInstancedBatch(LAMP_ARM_GEO, LAMP_POST_MAT, lampArmMats, group, disposableInstanced);
+      this.createInstancedBatch(LAMP_BULB_GEO, LAMP_BULB_MAT, lampBulbMats, group, disposableInstanced);
 
       for (const tl of data.trafficLights) {
         const y = getAnkaraElevation(tl.x, tl.z);
@@ -1272,7 +1575,7 @@ export class CityRenderer {
       }
     }
 
-    return { key: `${cx},${cz}`, cx, cz, lod, group, disposableGeos, disposableMats, trafficLights };
+    return { key: `${cx},${cz}`, cx, cz, lod, group, disposableGeos, disposableMats, disposableInstanced, trafficLights };
   }
 
   private pushSlopedRibbon(
@@ -1624,107 +1927,124 @@ export class CityRenderer {
     group.add(bench, benchOut);
   }
 
-  private addBuildingToChunk(group: THREE.Group, b: WorldBuilding, highDetail: boolean): void {
-    const cosR = Math.cos(b.rot);
-    const sinR = Math.sin(b.rot);
-    const hw = b.w * 0.5;
-    const hd = b.d * 0.5;
-    const cElev = getAnkaraElevation(b.x, b.z);
-    // Sample terrain across corners so buildings NEVER float on sloped Ankara hills!
-    let minElev = cElev;
-    let maxElev = cElev;
-    if (highDetail) {
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          const cx = b.x + sx * hw * cosR - sz * hd * sinR;
-          const cz = b.z + sx * hw * sinR + sz * hd * cosR;
-          const e = getAnkaraElevation(cx, cz);
-          if (e < minElev) minElev = e;
-          if (e > maxElev) maxElev = e;
+  private buildInstancedBuildingsForChunk(
+    group: THREE.Group,
+    buildings: WorldBuilding[],
+    highDetail: boolean,
+    disposableInstanced: THREE.InstancedMesh[]
+  ): void {
+    if (buildings.length === 0) return;
+
+    const styleCount = this.textures.buildingSets.length;
+    const bodyByStyle: THREE.Matrix4[][] = Array.from({ length: styleCount }, () => []);
+    const hipRoofByStyle: THREE.Matrix4[][] = Array.from({ length: styleCount }, () => []);
+    const boxOutlines: THREE.Matrix4[] = [];
+    const hipRoofOutlines: THREE.Matrix4[] = [];
+    const chimneys: THREE.Matrix4[] = [];
+    const parapets: THREE.Matrix4[] = [];
+
+    const dummy = new THREE.Object3D();
+    const pushM = (
+      arr: THREE.Matrix4[],
+      px: number,
+      py: number,
+      pz: number,
+      ry: number,
+      sx: number,
+      sy: number,
+      sz: number
+    ) => {
+      dummy.position.set(px, py, pz);
+      dummy.rotation.set(0, ry, 0);
+      dummy.scale.set(sx, sy, sz);
+      dummy.updateMatrix();
+      arr.push(dummy.matrix.clone());
+    };
+
+    for (let i = 0; i < buildings.length; i++) {
+      const b = buildings[i];
+      const cosR = Math.cos(b.rot);
+      const sinR = Math.sin(b.rot);
+      const hw = b.w * 0.5;
+      const hd = b.d * 0.5;
+      const cElev = getAnkaraElevation(b.x, b.z);
+      let minElev = cElev;
+      let maxElev = cElev;
+      if (highDetail) {
+        for (const sx of [-1, 1]) {
+          for (const sz of [-1, 1]) {
+            const cx = b.x + sx * hw * cosR - sz * hd * sinR;
+            const cz = b.z + sx * hw * sinR + sz * hd * cosR;
+            const e = getAnkaraElevation(cx, cz);
+            if (e < minElev) minElev = e;
+            if (e > maxElev) maxElev = e;
+          }
         }
       }
-    }
 
-    const set = this.textures.buildingSets[b.styleIdx % this.textures.buildingSets.length];
-    const h = b.h;
-    const baseBottom = minElev - 1.8;
-    const roofTop = maxElev + h;
-    const totalH = Math.max(4.5, roofTop - baseBottom);
-    const midY = (baseBottom + roofTop) * 0.5;
+      const styleSlot = b.styleIdx % styleCount;
+      const h = b.h;
+      const baseBottom = minElev - 1.8;
+      const roofTop = maxElev + h;
+      const totalH = Math.max(4.5, roofTop - baseBottom);
+      const midY = (baseBottom + roofTop) * 0.5;
 
-    const mesh = new THREE.Mesh(
-      UNIT_BOX,
-      [set.wall, set.wall, set.roof, set.roof, set.wall, set.wall]
-    );
-    mesh.scale.set(b.w, totalH, b.d);
-    mesh.position.set(b.x, midY, b.z);
-    mesh.rotation.y = -b.rot;
-    group.add(mesh);
+      pushM(bodyByStyle[styleSlot], b.x, midY, b.z, -b.rot, b.w, totalH, b.d);
 
-    if (highDetail) {
-      // Crisp comic ink outline shell aligned flush with the building walls
-      const outline = new THREE.Mesh(UNIT_BOX, OUTLINE_MAT);
-      outline.scale.set(b.w + 0.32, totalH + 0.22, b.d + 0.32);
-      outline.position.set(b.x, midY, b.z);
-      outline.rotation.y = -b.rot;
-      group.add(outline);
+      if (highDetail) {
+        pushM(boxOutlines, b.x, midY, b.z, -b.rot, b.w + 0.32, totalH + 0.22, b.d + 0.32);
 
-      // Classic nostalgic Ankara hipped terracotta roof ("kırma çatı") on ~60% of buildings (100% wall-aligned!)
-      if (b.styleIdx % 5 !== 1 && b.styleIdx % 5 !== 4) {
-        const roofH = Math.min(2.9, Math.max(1.45, Math.min(b.w, b.d) * 0.24));
-        const roofW = b.w + 0.42;
-        const roofD = b.d + 0.42;
-        const roof = new THREE.Mesh(UNIT_HIP_ROOF, set.pitchedRoof);
-        roof.scale.set(roofW, roofH, roofD);
-        roof.position.set(b.x, roofTop + roofH * 0.5 - 0.04, b.z);
-        roof.rotation.y = -b.rot;
-        const roofOut = new THREE.Mesh(UNIT_HIP_ROOF_OUTLINE, OUTLINE_MAT);
-        roofOut.scale.set(roofW, roofH, roofD);
-        roofOut.position.copy(roof.position);
-        roofOut.rotation.y = -b.rot;
-        group.add(roof, roofOut);
+        if (b.styleIdx % 5 !== 1 && b.styleIdx % 5 !== 4) {
+          const roofH = Math.min(2.9, Math.max(1.45, Math.min(b.w, b.d) * 0.24));
+          const roofW = b.w + 0.42;
+          const roofD = b.d + 0.42;
+          const roofY = roofTop + roofH * 0.5 - 0.04;
+          pushM(hipRoofByStyle[styleSlot], b.x, roofY, b.z, -b.rot, roofW, roofH, roofD);
+          pushM(hipRoofOutlines, b.x, roofY, b.z, -b.rot, roofW, roofH, roofD);
 
-        // Classic brick apartment chimney rising cleanly through the terracotta roof
-        const chimOx = b.w * 0.22;
-        const chimOz = -b.d * 0.16;
-        const chim = new THREE.Mesh(UNIT_BOX, CHIMNEY_MAT);
-        chim.scale.set(0.95, 1.35, 0.95);
-        chim.position.set(
-          b.x + chimOx * cosR - chimOz * sinR,
-          roofTop + roofH * 0.72,
-          b.z + chimOx * sinR + chimOz * cosR
-        );
-        chim.rotation.y = -b.rot;
-        group.add(chim);
-      } else {
-        // Clean raised travertine cornice lip + classic stairwell penthouse box ("çatı çıkışı") on flat-roofed apartments
-        const cornice = new THREE.Mesh(UNIT_BOX, PARAPET_CAP_MAT);
-        cornice.scale.set(b.w + 0.28, 0.34, b.d + 0.28);
-        cornice.position.set(b.x, roofTop + 0.14, b.z);
-        cornice.rotation.y = -b.rot;
-        group.add(cornice);
-
-        if (b.w >= 7 && b.d >= 6) {
-          const pentW = Math.min(3.4, b.w * 0.32);
-          const pentD = Math.min(3.2, b.d * 0.32);
-          const pentOx = b.w * 0.18;
-          const pentOz = b.d * 0.16;
-          const pent = new THREE.Mesh(UNIT_BOX, PARAPET_CAP_MAT);
-          pent.scale.set(pentW, 1.45, pentD);
-          pent.position.set(
-            b.x + pentOx * cosR - pentOz * sinR,
-            roofTop + 0.85,
-            b.z + pentOx * sinR + pentOz * cosR
+          const chimOx = b.w * 0.22;
+          const chimOz = -b.d * 0.16;
+          pushM(
+            chimneys,
+            b.x + chimOx * cosR - chimOz * sinR,
+            roofTop + roofH * 0.72,
+            b.z + chimOx * sinR + chimOz * cosR,
+            -b.rot,
+            0.95,
+            1.35,
+            0.95
           );
-          pent.rotation.y = -b.rot;
-          const pentOut = new THREE.Mesh(UNIT_BOX, OUTLINE_MAT);
-          pentOut.scale.set(pentW + 0.2, 1.6, pentD + 0.2);
-          pentOut.position.copy(pent.position);
-          pentOut.rotation.y = -b.rot;
-          group.add(pent, pentOut);
+        } else {
+          pushM(parapets, b.x, roofTop + 0.14, b.z, -b.rot, b.w + 0.28, 0.34, b.d + 0.28);
+          if (b.w >= 7 && b.d >= 6) {
+            const pentW = Math.min(3.4, b.w * 0.32);
+            const pentD = Math.min(3.2, b.d * 0.32);
+            const pentOx = b.w * 0.18;
+            const pentOz = b.d * 0.16;
+            const px = b.x + pentOx * cosR - pentOz * sinR;
+            const pz = b.z + pentOx * sinR + pentOz * cosR;
+            pushM(parapets, px, roofTop + 0.85, pz, -b.rot, pentW, 1.45, pentD);
+            pushM(boxOutlines, px, roofTop + 0.85, pz, -b.rot, pentW + 0.2, 1.6, pentD + 0.2);
+          }
         }
       }
     }
+
+    for (let s = 0; s < styleCount; s++) {
+      const set = this.textures.buildingSets[s];
+      this.createInstancedBatch(
+        UNIT_BOX,
+        [set.wall, set.wall, set.roof, set.roof, set.wall, set.wall],
+        bodyByStyle[s],
+        group,
+        disposableInstanced
+      );
+      this.createInstancedBatch(UNIT_HIP_ROOF, set.pitchedRoof, hipRoofByStyle[s], group, disposableInstanced);
+    }
+    this.createInstancedBatch(UNIT_BOX, OUTLINE_MAT, boxOutlines, group, disposableInstanced);
+    this.createInstancedBatch(UNIT_HIP_ROOF_OUTLINE, OUTLINE_MAT, hipRoofOutlines, group, disposableInstanced);
+    this.createInstancedBatch(UNIT_BOX, CHIMNEY_MAT, chimneys, group, disposableInstanced);
+    this.createInstancedBatch(UNIT_BOX, PARAPET_CAP_MAT, parapets, group, disposableInstanced);
   }
 
   // ==================== DYNAMIC 20 LANDMARK STREAMING ====================
@@ -1768,8 +2088,15 @@ export class CityRenderer {
     }
   }
 
-  private ensurePlayerMesh(vehicle: VehicleDef, career: CareerMode): void {
-    const key = `${vehicle.id}|${career}`;
+  private ensurePlayerMesh(
+    vehicle: VehicleDef,
+    career: CareerMode,
+    customization?: VehicleCustomizationState
+  ): void {
+    const custKey = customization
+      ? `${customization.equippedRim}|${customization.equippedWrap}|${customization.equippedPlate}|${customization.equippedRoofSign}|${customization.equippedAccessory}`
+      : 'default';
+    const key = `${vehicle.id}|${career}|${custKey}`;
     if (this.playerVehicleKey === key && this.playerCarMesh) return;
     if (this.playerCarMesh) this.playerGroup.remove(this.playerCarMesh);
     this.playerCarMesh = createOutlinedVehicleMesh(
@@ -1777,7 +2104,9 @@ export class CityRenderer {
       vehicle.accentColor,
       vehicle.style,
       career === 'taxi',
-      this.textures
+      this.textures,
+      false,
+      customization
     );
     this.playerGroup.add(this.playerCarMesh);
     this.playerVehicleKey = key;
@@ -1845,12 +2174,17 @@ export class CityRenderer {
       nightFactor = Math.max(nightFactor, 0.38);
     }
 
-    const bgColor = new THREE.Color(bgHex);
-    this.scene.background = bgColor;
+    this.tmpBgColor.set(bgHex);
+    if (this.scene.background instanceof THREE.Color) {
+      this.scene.background.copy(this.tmpBgColor);
+    } else {
+      this.scene.background = this.tmpBgColor.clone();
+    }
     if (this.scene.fog instanceof THREE.Fog) {
-      this.scene.fog.color.copy(bgColor);
-      this.scene.fog.near = weather === 'ayaz' ? 145 : weather === 'rain' ? 150 : 185;
-      this.scene.fog.far = weather === 'ayaz' ? 360 : weather === 'rain' ? 370 : 460;
+      this.scene.fog.color.copy(this.tmpBgColor);
+      const perfScale = this.lowPerfMode ? 0.84 : 1.0;
+      this.scene.fog.near = (weather === 'ayaz' ? 145 : weather === 'rain' ? 150 : 185) * perfScale;
+      this.scene.fog.far = (weather === 'ayaz' ? 360 : weather === 'rain' ? 370 : 460) * perfScale;
     }
     this.sunLight.color.set(sunHex);
     this.sunLight.intensity = sunIntensity;
@@ -2093,7 +2427,9 @@ export class CityRenderer {
   }
 
   render(input: WorldRenderInput): void {
-    this.ensurePlayerMesh(input.vehicle, input.career);
+    if (this.contextLost) return;
+    this.updateAdaptiveResolution(input.dt || 0.016);
+    this.ensurePlayerMesh(input.vehicle, input.career, input.customization);
     this.updateLighting(input.timeMinutes, input.weather);
 
     // 1. Dynamic Chunk Streaming & 20 Landmarks Streaming
@@ -2301,8 +2637,10 @@ export class CityRenderer {
     } else {
       const posAlpha = 1 - Math.exp(-7.2 * dt);
       const lookAlpha = 1 - Math.exp(-9.2 * dt);
-      this.currentCamPos.lerp(new THREE.Vector3(desiredCamX, this.smoothPlayerY + vertHeight, desiredCamZ), posAlpha);
-      this.currentLookAt.lerp(new THREE.Vector3(desiredLookX, this.smoothPlayerY + 0.8, desiredLookZ), lookAlpha);
+      this.tmpVecA.set(desiredCamX, this.smoothPlayerY + vertHeight, desiredCamZ);
+      this.tmpVecB.set(desiredLookX, this.smoothPlayerY + 0.8, desiredLookZ);
+      this.currentCamPos.lerp(this.tmpVecA, posAlpha);
+      this.currentLookAt.lerp(this.tmpVecB, lookAlpha);
     }
 
     this.camera.position.copy(this.currentCamPos);
@@ -2313,13 +2651,22 @@ export class CityRenderer {
 
   projectToScreen(worldX: number, worldY: number, worldZ: number, width: number, height: number): { x: number; y: number; visible: boolean } {
     const elev = getAnkaraElevation(worldX, worldZ);
-    const v = new THREE.Vector3(worldX, elev + worldY, worldZ);
-    v.project(this.camera);
-    const visible = v.z < 1 && v.x >= -1.2 && v.x <= 1.2 && v.y >= -1.2 && v.y <= 1.2;
+    this.tmpVecA.set(worldX, elev + worldY, worldZ);
+    this.tmpVecA.project(this.camera);
+    const visible = this.tmpVecA.z < 1 && this.tmpVecA.x >= -1.2 && this.tmpVecA.x <= 1.2 && this.tmpVecA.y >= -1.2 && this.tmpVecA.y <= 1.2;
     return {
-      x: (v.x * 0.5 + 0.5) * width,
-      y: (-v.y * 0.5 + 0.5) * height,
+      x: (this.tmpVecA.x * 0.5 + 0.5) * width,
+      y: (-this.tmpVecA.y * 0.5 + 0.5) * height,
       visible,
+    };
+  }
+
+  getPerformanceStats(): { dpr: number; emaFrameMs: number; lowPerfMode: boolean; drawCalls: number } {
+    return {
+      dpr: this.currentDpr,
+      emaFrameMs: Number(this.frameTimeEmaMs.toFixed(1)),
+      lowPerfMode: this.lowPerfMode,
+      drawCalls: this.renderer.info.render.calls,
     };
   }
 

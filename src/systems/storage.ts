@@ -1,9 +1,20 @@
-import { ExpenseLedger, PlayerProfile } from '../types/game';
+import { ExpenseLedger, PlayerProfile, VehicleCustomizationState } from '../types/game';
 import { computeTagLevel } from '../data/vehicles';
 
 const STORAGE_KEY = 'angara_mesaisi_save_v3';
 const LEGACY_ANKARA_KEY = 'ankara_mesaisi_save_v2';
 const LEGACY_STORAGE_KEY = 'baskent_taksi_ankara_save_v1';
+
+export function createDefaultCustomization(): VehicleCustomizationState {
+  return {
+    ownedIds: ['rim_stock', 'wrap_stock', 'plate_stock', 'roof_stock', 'acc_none'],
+    equippedRim: 'rim_stock',
+    equippedWrap: 'wrap_stock',
+    equippedPlate: 'plate_stock',
+    equippedRoofSign: 'roof_stock',
+    equippedAccessory: 'acc_none',
+  };
+}
 
 export function createEmptyLedger(): ExpenseLedger {
   return {
@@ -40,6 +51,8 @@ export function createDefaultProfile(): PlayerProfile {
     rivalsEscaped: 0,
     rivalsResolvedPeacefully: 0,
     conversationMemory: {},
+    storyProgress: {},
+    customization: createDefaultCustomization(),
     savedShift: null,
     highScores: [
       { username: 'Kızılaylı Reis', score: 940, career: 'taxi', trips: 11, date: 'Ankara' },
@@ -85,6 +98,26 @@ export function loadProfile(): PlayerProfile {
         parsed.conversationMemory && typeof parsed.conversationMemory === 'object'
           ? parsed.conversationMemory
           : {},
+      storyProgress:
+        parsed.storyProgress && typeof parsed.storyProgress === 'object'
+          ? parsed.storyProgress
+          : {},
+      customization: {
+        ...createDefaultCustomization(),
+        ...(parsed.customization ?? {}),
+        ownedIds: Array.isArray(parsed.customization?.ownedIds)
+          ? Array.from(
+              new Set([
+                'rim_stock',
+                'wrap_stock',
+                'plate_stock',
+                'roof_stock',
+                'acc_none',
+                ...parsed.customization.ownedIds,
+              ])
+            )
+          : createDefaultCustomization().ownedIds,
+      },
       camera: { ...defaults.camera, ...(parsed.camera ?? {}), mode: '2.5d' },
       voice: { ...defaults.voice, ...(parsed.voice ?? {}) },
       driving: { ...defaults.driving, ...(parsed.driving ?? {}) },

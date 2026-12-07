@@ -191,6 +191,15 @@ export interface SavedShiftSnapshot {
   playerAngle: number;
 }
 
+export interface VehicleCustomizationState {
+  ownedIds: string[];
+  equippedRim: string;
+  equippedWrap: string;
+  equippedPlate: string;
+  equippedRoofSign: string;
+  equippedAccessory: string;
+}
+
 export interface PlayerProfile {
   username: string;
   driverPortraitId?: string;
@@ -212,6 +221,8 @@ export interface PlayerProfile {
   rivalsEscaped: number;
   rivalsResolvedPeacefully: number;
   conversationMemory: Record<string, PassengerMemoryEntry>;
+  storyProgress?: Record<string, number>;
+  customization?: VehicleCustomizationState;
   savedShift?: SavedShiftSnapshot | null;
   highScores: HighScoreEntry[];
   camera: CameraSettings;
@@ -360,6 +371,8 @@ export interface WaitingPassenger {
   spawnTime: number;
   wavePhase: number;
   fromStand?: boolean;
+  storyId?: string;
+  storyChapter?: number;
 }
 
 export interface ChatMessage {
@@ -389,6 +402,8 @@ export interface ActiveRide {
   sessionTopics: string[];
   missionKind?: 'standard' | 'airport' | 'hotel';
   missionLabel?: string;
+  storyId?: string;
+  storyChapter?: number;
   crashCount?: number;
   chatHistory?: ChatMessage[];
   usedReplyKeys?: string[];
@@ -412,6 +427,9 @@ export interface TagRideOffer {
   rating: number;
   expiresAt: number;
   durationMs: number;
+  storyId?: string;
+  storyChapter?: number;
+  missionLabel?: string;
 }
 
 export interface TaxiRadioCall {
@@ -422,6 +440,8 @@ export interface TaxiRadioCall {
   radioQuip?: string;
   missionKind?: 'standard' | 'airport' | 'hotel';
   missionLabel?: string;
+  storyId?: string;
+  storyChapter?: number;
   pickupDistrict: DistrictId;
   dropoffDistrict: DistrictId;
   pickupStreet: string;

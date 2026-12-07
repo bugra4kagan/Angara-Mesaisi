@@ -817,6 +817,7 @@ const CORE_DISTRICT_IDS = new Set<DistrictId>([
   'cankaya',
   'atakule',
   'dikmen',
+  'esenboga',
 ]);
 
 const EXTRA_INNER_DISTRICTS: Array<{
@@ -837,11 +838,11 @@ const EXTRA_INNER_DISTRICTS: Array<{
 const ALL_DISTRICTS_RAW = [
   ...osm.districts.map((d) => ({
     id: d.id,
-    name: d.name,
-    shortName: d.shortName,
-    x: d.x,
-    z: d.z,
-    roadNode: consolidatedGraph.rawToNew[d.roadNode] ?? 0,
+    name: d.id === 'esenboga' ? 'Esenboğa Havalimanı' : d.name,
+    shortName: d.id === 'esenboga' ? 'Esenboğa' : d.shortName,
+    x: d.id === 'esenboga' ? 250.0 : d.x,
+    z: d.id === 'esenboga' ? -1012.0 : d.z,
+    roadNode: consolidatedGraph.rawToNew[d.id === 'esenboga' ? 6370 : d.roadNode] ?? 0,
   })),
   ...EXTRA_INNER_DISTRICTS.map((d) => ({
     ...d,

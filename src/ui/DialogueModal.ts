@@ -27,6 +27,7 @@ export class DialogueModal {
   private currentSession: DialogueSession | null = null;
   private currentCareer: CareerMode = 'taxi';
   private activeMic: MicSession | null = null;
+  private viewportHandler: (() => void) | null = null;
 
   constructor() {
     this.root = document.createElement('div');
@@ -120,6 +121,15 @@ export class DialogueModal {
     this.freeChatInput.className = 'free-chat-input';
     this.freeChatInput.placeholder = 'Serbest konuş: kendi cevabını yaz...';
     this.freeChatInput.maxLength = 140;
+    this.freeChatInput.autocomplete = 'off';
+    this.freeChatInput.enterKeyHint = 'send';
+    this.freeChatInput.addEventListener('focus', () => {
+      this.syncMobileKeyboardOffset();
+      window.setTimeout(() => this.syncMobileKeyboardOffset(), 260);
+    });
+    this.freeChatInput.addEventListener('blur', () => {
+      window.setTimeout(() => this.syncMobileKeyboardOffset(), 120);
+    });
 
     this.micBtn = document.createElement('button');
     this.micBtn.type = 'button';
@@ -202,6 +212,29 @@ export class DialogueModal {
       this.activeMic = null;
     }
     this.micBtn.classList.remove('is-listening');
+  }
+
+  private syncMobileKeyboardOffset(): void {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const keyboardHeight = Math.max(0, window.innerHeight - vv.height - vv.offsetTop);
+    this.root.style.paddingBottom = keyboardHeight > 60 ? `${Math.round(keyboardHeight + 8)}px` : '';
+  }
+
+  private bindViewportListener(): void {
+    if (this.viewportHandler || !window.visualViewport) return;
+    this.viewportHandler = () => this.syncMobileKeyboardOffset();
+    window.visualViewport.addEventListener('resize', this.viewportHandler);
+    window.visualViewport.addEventListener('scroll', this.viewportHandler);
+  }
+
+  private unbindViewportListener(): void {
+    if (this.viewportHandler && window.visualViewport) {
+      window.visualViewport.removeEventListener('resize', this.viewportHandler);
+      window.visualViewport.removeEventListener('scroll', this.viewportHandler);
+    }
+    this.viewportHandler = null;
+    this.root.style.paddingBottom = '';
   }
 
   open(session: DialogueSession, career: CareerMode, driverPortraitId?: string): void {
@@ -301,10 +334,13 @@ export class DialogueModal {
     }
 
     this.root.classList.add('is-open');
+    this.bindViewportListener();
+    this.syncMobileKeyboardOffset();
   }
 
   close(): void {
     this.stopMic();
+    this.unbindViewportListener();
     this.currentSession = null;
     this.root.classList.remove('is-open');
   }

@@ -496,20 +496,30 @@ export class HudView {
     `;
     this.nitroBarFill = this.nitroBtn.querySelector('.nitro-bar-fill') as HTMLElement;
 
-    const startN = (e: Event) => {
+    let nitroPointerId: number | null = null;
+    const startN = (e: PointerEvent) => {
       e.preventDefault();
       e.stopPropagation();
+      if (nitroPointerId !== null) return;
+      nitroPointerId = e.pointerId;
+      try {
+        this.nitroBtn.setPointerCapture(e.pointerId);
+      } catch {
+        // Safe fallback on browsers rejecting synthetic pointer capture
+      }
       callbacks.onNitroStart();
     };
-    const endN = (e: Event) => {
+    const endN = (e: PointerEvent) => {
+      if (nitroPointerId !== null && e.pointerId !== nitroPointerId) return;
       e.preventDefault();
       e.stopPropagation();
+      nitroPointerId = null;
       callbacks.onNitroEnd();
     };
     this.nitroBtn.addEventListener('pointerdown', startN);
     this.nitroBtn.addEventListener('pointerup', endN);
-    this.nitroBtn.addEventListener('pointerleave', endN);
     this.nitroBtn.addEventListener('pointercancel', endN);
+    this.nitroBtn.addEventListener('lostpointercapture', endN);
     bottomRight.append(this.hornFlashBtn, this.nitroBtn);
 
     this.speedHint = document.createElement('div');
@@ -664,13 +674,14 @@ export class HudView {
         : '';
 
     if (snap.activeRide) {
+      const storyStar = snap.activeRide.storyId ? '★ ' : '';
       if (snap.activeRide.phase === 'going_to_pickup') {
         const pName = getDistrictById(snap.activeRide.pickupDistrict).shortName;
-        this.tickerRouteEl.textContent = `AL: ${snap.activeRide.archetype.name} (${pName})${distTag}`;
+        this.tickerRouteEl.textContent = `${storyStar}AL: ${snap.activeRide.archetype.name} (${pName})${distTag}`;
         this.tickerMeterEl.textContent = `₺${snap.activeRide.fixedFare}`;
       } else {
         const dName = getDistrictById(snap.activeRide.dropoffDistrict).shortName;
-        this.tickerRouteEl.textContent = `${snap.activeRide.archetype.name} ▸ ${dName}${distTag}`;
+        this.tickerRouteEl.textContent = `${storyStar}${snap.activeRide.archetype.name} ▸ ${dName}${distTag}`;
         this.tickerMeterEl.textContent =
           snap.career === 'taxi' ? `₺${Math.round(snap.activeRide.meterFare)}` : `₺${snap.activeRide.fixedFare}`;
       }

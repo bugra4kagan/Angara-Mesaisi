@@ -1,6 +1,8 @@
 import { ANKARA_DISTRICTS, getDistrictById } from '../data/ankaraMapData';
+import { CUSTOM_PARTS, CustomSlot, getCustomPart } from '../data/customization';
+import { PASSENGER_STORYLINES } from '../data/storylines';
 import { RivalProfile } from '../data/rivals';
-import { VEHICLES, computeTagLevel } from '../data/vehicles';
+import { VEHICLES, computeTagLevel, getVehicleById } from '../data/vehicles';
 import { DaySummaryReport } from '../engine/GameSimulation';
 import {
   CareerMode,
@@ -9,10 +11,11 @@ import {
   PlayerProfile,
   SessionMode,
   TagRideOffer,
+  VehicleCustomizationState,
 } from '../types/game';
 import { DRIVER_PORTRAIT_PRESETS, renderComicPortraitHtml } from '../art/portraits';
 import { renderPixelIconHtml } from '../art/pixelIcons';
-import { sumLedger } from '../systems/storage';
+import { createDefaultCustomization, sumLedger } from '../systems/storage';
 import { sound } from '../systems/audio';
 
 function attachLightDismissFallback(dialog: HTMLDialogElement): void {
@@ -77,6 +80,93 @@ function createDialogShell(titleText: string, headerExtraClass = ''): {
   document.body.appendChild(dialog);
 
   return { dialog, body, footer, titleEl };
+}
+
+function renderGaragePreviewSvg(
+  career: CareerMode,
+  vehicleColor: string,
+  custom: VehicleCustomizationState
+): string {
+  const isTaxi = career === 'taxi';
+  const bodyHex = isTaxi ? (vehicleColor || '#ffbf00') : (vehicleColor || '#1db954');
+  const rim = getCustomPart(custom.equippedRim);
+  const plate = getCustomPart(custom.equippedPlate);
+  const wrapId = custom.equippedWrap || 'wrap_stock';
+  const roofId = custom.equippedRoofSign || 'roof_stock';
+  const accId = custom.equippedAccessory || 'acc_none';
+
+  const wrapMarkup =
+    wrapId === 'wrap_stripe'
+      ? `<rect x="78" y="64" width="164" height="5" fill="#1b2230"/><rect x="78" y="72" width="164" height="3" fill="#f8fafc"/>`
+      : wrapId === 'wrap_ankara06'
+      ? `<rect x="76" y="63" width="168" height="6" fill="#15519c"/><rect x="76" y="71" width="168" height="3" fill="#f4b41a"/>`
+      : wrapId === 'wrap_gloss'
+      ? `<polygon points="88,48 132,48 112,102 68,102" fill="#ffffff" opacity="0.24"/><polygon points="154,48 182,48 162,102 134,102" fill="#ffffff" opacity="0.18"/>`
+      : '';
+
+  const roofMarkup = isTaxi
+    ? roofId === 'roof_vip'
+      ? `<rect x="132" y="21" width="56" height="16" rx="4" fill="#ffd700" stroke="#141720" stroke-width="2.5"/><text x="160" y="33" text-anchor="middle" font-size="9" font-weight="900" fill="#141720">VIP TAKSİ</text>`
+      : roofId === 'roof_neon'
+      ? `<rect x="134" y="23" width="52" height="14" rx="4" fill="#e0f7ff" stroke="#0ea5e9" stroke-width="2.5"/><text x="160" y="33" text-anchor="middle" font-size="9.5" font-weight="900" fill="#0c4a6e">TAKSİ</text>`
+      : roofId === 'roof_retro'
+      ? `<rect x="128" y="22" width="64" height="15" rx="3" fill="#fbbf24" stroke="#141720" stroke-width="2.5"/><text x="160" y="33" text-anchor="middle" font-size="9.5" font-weight="900" fill="#141720">06 TAKSİ</text>`
+      : `<rect x="137" y="23" width="46" height="14" rx="3" fill="#ffe04d" stroke="#141720" stroke-width="2.5"/><text x="160" y="33" text-anchor="middle" font-size="9.5" font-weight="900" fill="#141720">TAKSİ</text>`
+    : roofId !== 'roof_stock'
+    ? `<rect x="136" y="26" width="48" height="10" rx="4" fill="${roofId === 'roof_vip' ? '#ffd700' : roofId === 'roof_neon' ? '#38bdf8' : '#24c96b'}" stroke="#141720" stroke-width="2"/>`
+    : '';
+
+  const accMarkup =
+    accId === 'acc_spoiler'
+      ? `<path d="M52,66 L66,66 L62,54 L46,54 Z" fill="#141720"/><rect x="44" y="51" width="24" height="5" rx="2" fill="#252e42" stroke="#141720" stroke-width="1.8"/>`
+      : accId === 'acc_flag'
+      ? `<line x1="66" y1="68" x2="60" y2="26" stroke="#141720" stroke-width="2.5"/><rect x="38" y="27" width="22" height="14" rx="1.5" fill="#e11d48" stroke="#141720" stroke-width="1.6"/><circle cx="47" cy="34" r="3" fill="#ffffff"/>`
+      : accId === 'acc_fog'
+      ? `<rect x="256" y="88" width="12" height="8" rx="3" fill="#ffe55c" stroke="#141720" stroke-width="1.8"/><rect x="46" y="96" width="12" height="5" rx="2" fill="#e2e8f0" stroke="#141720" stroke-width="1.5"/>`
+      : '';
+
+  const checkerBand = isTaxi
+    ? `<g fill="#141720">${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+        .map((i) => `<rect x="${92 + i * 13}" y="${i % 2 === 0 ? 79 : 84}" width="6.5" height="5"/>`)
+        .join('')}</g>`
+    : `<rect x="92" y="81" width="130" height="4" rx="2" fill="#0f5132" opacity="0.5"/>`;
+
+  return `
+    <svg viewBox="0 0 320 144" class="garage-preview-svg" aria-label="Canlı araç önizlemesi">
+      <defs>
+        <linearGradient id="gpSky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#1e2a42"/>
+          <stop offset="100%" stop-color="#32476b"/>
+        </linearGradient>
+      </defs>
+      <rect x="0" y="0" width="320" height="144" rx="10" fill="url(#gpSky)"/>
+      <rect x="0" y="106" width="320" height="38" fill="#3a4252"/>
+      <line x1="0" y1="106" x2="320" y2="106" stroke="#e2d9c5" stroke-width="3"/>
+      <ellipse cx="160" cy="116" rx="106" ry="10" fill="#0b0f18" opacity="0.48"/>
+      ${accMarkup}
+      ${roofMarkup}
+      <path d="M96,64 L118,38 L202,38 L226,64 Z" fill="#203b58" stroke="#141720" stroke-width="3.5" stroke-linejoin="round"/>
+      <path d="M122,42 L156,42 L156,62 L104,62 Z" fill="#6ab5e8" opacity="0.55"/>
+      <path d="M164,42 L198,42 L216,62 L164,62 Z" fill="#6ab5e8" opacity="0.45"/>
+      <rect x="54" y="62" width="212" height="42" rx="13" fill="${bodyHex}" stroke="#141720" stroke-width="3.5"/>
+      ${wrapMarkup}
+      ${checkerBand}
+      <rect x="252" y="72" width="14" height="12" rx="4" fill="#fffbe0" stroke="#141720" stroke-width="2"/>
+      <rect x="54" y="72" width="12" height="12" rx="3" fill="#ef4444" stroke="#141720" stroke-width="2"/>
+      <circle cx="104" cy="105" r="18" fill="#181c24" stroke="#0d1016" stroke-width="3"/>
+      <circle cx="104" cy="105" r="10.5" fill="${rim.swatch}" stroke="#141720" stroke-width="2"/>
+      <circle cx="104" cy="105" r="3.5" fill="#141720"/>
+      <circle cx="218" cy="105" r="18" fill="#181c24" stroke="#0d1016" stroke-width="3"/>
+      <circle cx="218" cy="105" r="10.5" fill="${rim.swatch}" stroke="#141720" stroke-width="2"/>
+      <circle cx="218" cy="105" r="3.5" fill="#141720"/>
+      <g transform="translate(114, 118)">
+        <rect x="0" y="0" width="92" height="20" rx="3" fill="#fcf8ee" stroke="${plate.swatch === '#fcf8ee' ? '#141720' : plate.swatch}" stroke-width="2.2"/>
+        <rect x="0" y="0" width="14" height="20" rx="2" fill="#15519c"/>
+        <text x="7" y="14" text-anchor="middle" font-size="7.5" font-weight="900" fill="#ffffff">TR</text>
+        <text x="53" y="14" text-anchor="middle" font-size="11" font-weight="900" fill="#141720">${plate.plateText || '06 T 006'}</text>
+      </g>
+    </svg>
+  `;
 }
 
 export class ModalManager {
@@ -528,9 +618,24 @@ export class ModalManager {
     this.show(dialog);
   }
 
-  // ==================== 2. MAĞAZA (Sarı Taksi & TAG Araçları) ====================
+  // ==================== 2. MAĞAZA & GARAJ ÖZELLEŞTİRME (Sarı Taksi & TAG Araçları) ====================
   openStore(profile: PlayerProfile, onUpdateProfile: (p: PlayerProfile) => void): void {
     const { dialog, body, footer } = this.storeDlg;
+    if (!profile.customization) profile.customization = createDefaultCustomization();
+
+    let activeTab: 'vehicles' | 'garage' = 'vehicles';
+    let activeSlot: CustomSlot = 'rim';
+    let previewCareer: CareerMode = profile.preferredCareer ?? 'taxi';
+    let previewOverride: Partial<VehicleCustomizationState> = {};
+
+    const slotMeta: Array<{ slot: CustomSlot; label: string; field: keyof Omit<VehicleCustomizationState, 'ownedIds'> }> = [
+      { slot: 'rim', label: 'JANT', field: 'equippedRim' },
+      { slot: 'wrap', label: 'KAPLAMA', field: 'equippedWrap' },
+      { slot: 'plate', label: 'PLAKA', field: 'equippedPlate' },
+      { slot: 'roofSign', label: 'TAVAN', field: 'equippedRoofSign' },
+      { slot: 'accessory', label: 'AKSESUAR', field: 'equippedAccessory' },
+    ];
+
     const render = () => {
       body.replaceChildren();
       footer.replaceChildren();
@@ -549,107 +654,268 @@ export class ModalManager {
       wallet.append(wLeft, wRight);
       body.appendChild(wallet);
 
-      const sections: Array<{ title: string; career: CareerMode }> = [
-        { title: 'SARI ANKARA TAKSİLERİ', career: 'taxi' },
-        { title: 'TAG SİVİL ARAÇLARI', career: 'tag' },
-      ];
+      // Top Mode Tabs: ARAÇLAR | GARAJ ÖZELLEŞTİRME
+      const mainTabs = document.createElement('div');
+      mainTabs.className = 'segmented-group garage-top-tabs';
+      const vehTabBtn = document.createElement('button');
+      vehTabBtn.type = 'button';
+      vehTabBtn.className = `seg-btn ${activeTab === 'vehicles' ? 'is-active' : ''}`;
+      vehTabBtn.textContent = 'ARAÇLAR';
+      vehTabBtn.addEventListener('click', () => {
+        sound.playClick();
+        activeTab = 'vehicles';
+        render();
+      });
+      const garTabBtn = document.createElement('button');
+      garTabBtn.type = 'button';
+      garTabBtn.className = `seg-btn ${activeTab === 'garage' ? 'is-active' : ''}`;
+      garTabBtn.textContent = 'GARAJ ÖZELLEŞTİRME';
+      garTabBtn.addEventListener('click', () => {
+        sound.playClick();
+        activeTab = 'garage';
+        previewOverride = {};
+        render();
+      });
+      mainTabs.append(vehTabBtn, garTabBtn);
+      body.appendChild(mainTabs);
 
-      for (const sec of sections) {
-        const heading = document.createElement('h2');
-        heading.className = 'settings-box-title';
-        heading.style.marginTop = '4px';
-        heading.textContent = sec.title;
-        body.appendChild(heading);
+      if (activeTab === 'garage') {
+        const cust = profile.customization!;
+        const effectivePreview: VehicleCustomizationState = { ...cust, ...previewOverride };
+        const activeVeh = getVehicleById(
+          previewCareer === 'taxi' ? profile.activeTaxiVehicle : profile.activeTagVehicle
+        );
 
-        for (const v of VEHICLES.filter((x) => x.career === sec.career)) {
-          const owned = profile.unlockedVehicles.includes(v.id);
-          const equipped =
-            (sec.career === 'taxi' && profile.activeTaxiVehicle === v.id) ||
-            (sec.career === 'tag' && profile.activeTagVehicle === v.id);
+        // Live Vehicle Preview Card + Career Toggle (preserves Yellow Taxi & Green TAG identities!)
+        const previewCard = document.createElement('div');
+        previewCard.className = 'garage-preview-card';
+
+        const prevHead = document.createElement('div');
+        prevHead.className = 'garage-preview-head';
+        const prevTitle = document.createElement('span');
+        prevTitle.textContent = `CANLI ÖNİZLEME · ${activeVeh.name.toLocaleUpperCase('tr-TR')}`;
+        const careerToggle = document.createElement('div');
+        careerToggle.className = 'segmented-group';
+        const tBtn = document.createElement('button');
+        tBtn.type = 'button';
+        tBtn.className = `seg-btn ${previewCareer === 'taxi' ? 'is-active' : ''}`;
+        tBtn.textContent = 'SARI TAKSİ';
+        tBtn.addEventListener('click', () => {
+          sound.playClick();
+          previewCareer = 'taxi';
+          render();
+        });
+        const gBtn = document.createElement('button');
+        gBtn.type = 'button';
+        gBtn.className = `seg-btn ${previewCareer === 'tag' ? 'is-active' : ''}`;
+        gBtn.textContent = 'TAG SİVİL';
+        gBtn.addEventListener('click', () => {
+          sound.playClick();
+          previewCareer = 'tag';
+          render();
+        });
+        careerToggle.append(tBtn, gBtn);
+        prevHead.append(prevTitle, careerToggle);
+
+        const prevStage = document.createElement('div');
+        prevStage.className = 'garage-preview-stage';
+        prevStage.innerHTML = renderGaragePreviewSvg(previewCareer, activeVeh.color, effectivePreview);
+
+        previewCard.append(prevHead, prevStage);
+        body.appendChild(previewCard);
+
+        // 5 Customization Category Pills
+        const slotRow = document.createElement('div');
+        slotRow.className = 'garage-slot-pills';
+        for (const sm of slotMeta) {
+          const sb = document.createElement('button');
+          sb.type = 'button';
+          sb.className = `garage-slot-pill ${activeSlot === sm.slot ? 'is-active' : ''}`;
+          sb.textContent = sm.label;
+          sb.addEventListener('click', () => {
+            sound.playClick();
+            activeSlot = sm.slot;
+            previewOverride = {};
+            render();
+          });
+          slotRow.appendChild(sb);
+        }
+        body.appendChild(slotRow);
+
+        // Parts Grid for active category
+        const slotInfo = slotMeta.find((s) => s.slot === activeSlot)!;
+        const partsGrid = document.createElement('div');
+        partsGrid.className = 'garage-parts-grid';
+
+        for (const part of CUSTOM_PARTS.filter((p) => p.slot === activeSlot)) {
+          const owned = part.price === 0 || cust.ownedIds.includes(part.id);
+          const equipped = cust[slotInfo.field] === part.id;
+          const isPreviewing = !equipped && effectivePreview[slotInfo.field] === part.id;
 
           const card = document.createElement('div');
-          card.className = `vehicle-card ${equipped ? 'is-equipped' : ''}`;
+          card.className = `garage-part-card ${equipped ? 'is-equipped' : isPreviewing ? 'is-previewing' : ''}`;
+          card.addEventListener('click', () => {
+            if (owned && !equipped) {
+              sound.playClick();
+              cust[slotInfo.field] = part.id;
+              previewOverride = {};
+              onUpdateProfile({ ...profile, customization: { ...cust, ownedIds: [...cust.ownedIds] } });
+              render();
+            } else if (!owned) {
+              sound.playClick();
+              previewOverride = { [slotInfo.field]: part.id };
+              render();
+            }
+          });
 
-          const head = document.createElement('div');
-          head.className = 'vehicle-head';
-          const left = document.createElement('div');
-          left.style.display = 'flex';
-          left.style.alignItems = 'center';
-          left.style.gap = '9px';
+          const top = document.createElement('div');
+          top.className = 'garage-part-top';
+          const sw = document.createElement('span');
+          sw.className = 'garage-part-swatch';
+          sw.style.background = part.swatch;
+          const nm = document.createElement('div');
+          nm.className = 'garage-part-name';
+          nm.textContent = part.name;
+          top.append(sw, nm);
 
-          const swatch = document.createElement('div');
-          swatch.className = 'vehicle-swatch';
-          swatch.style.background = v.color;
-
-          const nameCol = document.createElement('div');
-          const vName = document.createElement('div');
-          vName.style.fontWeight = '900';
-          vName.style.fontSize = '15px';
-          vName.textContent = v.name;
-          const vPlate = document.createElement('span');
-          vPlate.className = 'vehicle-plate';
-          vPlate.textContent = v.plate;
-          nameCol.append(vName, vPlate);
-          left.append(swatch, nameCol);
+          const desc = document.createElement('div');
+          desc.className = 'garage-part-desc';
+          desc.textContent = part.desc;
 
           const actBtn = document.createElement('button');
           actBtn.type = 'button';
           if (equipped) {
-            actBtn.className = 'comic-btn comic-btn--dark';
-            actBtn.style.padding = '6px 12px';
-            actBtn.textContent = 'SEÇİLİ';
+            actBtn.className = 'comic-btn comic-btn--dark garage-part-btn';
+            actBtn.textContent = 'TAKILI';
             actBtn.disabled = true;
           } else if (owned) {
-            actBtn.className = 'comic-btn comic-btn--yellow';
-            actBtn.style.padding = '6px 12px';
-            actBtn.textContent = 'KULLAN';
-            actBtn.addEventListener('click', () => {
-              sound.playClick();
-              if (sec.career === 'taxi') profile.activeTaxiVehicle = v.id;
-              else profile.activeTagVehicle = v.id;
-              onUpdateProfile({ ...profile });
-              render();
-            });
+            actBtn.className = 'comic-btn comic-btn--yellow garage-part-btn';
+            actBtn.textContent = 'TAK';
           } else {
-            const lvlOk = computeTagLevel(profile.xp).level >= v.minTagLevel;
-            const canBuy = lvlOk && profile.money >= v.price;
-            actBtn.className = `comic-btn ${canBuy ? 'comic-btn--success' : ''}`;
-            actBtn.style.padding = '6px 12px';
-            actBtn.textContent = lvlOk ? `₺${v.price}` : `Sv.${v.minTagLevel}`;
+            const canBuy = profile.money >= part.price;
+            actBtn.className = `comic-btn ${canBuy ? 'comic-btn--success' : ''} garage-part-btn`;
+            actBtn.textContent = `SATIN AL · ₺${part.price}`;
             actBtn.disabled = !canBuy;
-            actBtn.addEventListener('click', () => {
+            actBtn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
               if (!canBuy) return;
               sound.playCash();
-              profile.money -= v.price;
-              profile.unlockedVehicles.push(v.id);
-              if (sec.career === 'taxi') profile.activeTaxiVehicle = v.id;
-              else profile.activeTagVehicle = v.id;
-              onUpdateProfile({ ...profile });
+              profile.money -= part.price;
+              if (!cust.ownedIds.includes(part.id)) cust.ownedIds.push(part.id);
+              cust[slotInfo.field] = part.id;
+              previewOverride = {};
+              onUpdateProfile({ ...profile, customization: { ...cust, ownedIds: [...cust.ownedIds] } });
               render();
             });
           }
 
-          head.append(left, actBtn);
+          card.append(top, desc, actBtn);
+          partsGrid.appendChild(card);
+        }
+        body.appendChild(partsGrid);
+      } else {
+        const sections: Array<{ title: string; career: CareerMode }> = [
+          { title: 'SARI ANKARA TAKSİLERİ', career: 'taxi' },
+          { title: 'TAG SİVİL ARAÇLARI', career: 'tag' },
+        ];
 
-          const desc = document.createElement('p');
-          desc.style.margin = '0';
-          desc.style.fontSize = '12px';
-          desc.style.fontWeight = '600';
-          desc.textContent = v.description;
+        for (const sec of sections) {
+          const heading = document.createElement('h2');
+          heading.className = 'settings-box-title';
+          heading.style.marginTop = '4px';
+          heading.textContent = sec.title;
+          body.appendChild(heading);
 
-          const stats = document.createElement('div');
-          stats.className = 'stat-bars';
-          const speedPct = Math.round((v.topSpeed / 40) * 100);
-          const nitroPct = Math.round(((v.nitroPower - 1.3) / 0.5) * 100);
-          const tipPct = Math.round(((v.tipBonus + 0.1) / 0.45) * 100);
-          stats.innerHTML = `
-            <div>Hız<div class="stat-mini-bar"><span style="width:${speedPct}%"></span></div></div>
-            <div>Nitro<div class="stat-mini-bar"><span style="width:${nitroPct}%"></span></div></div>
-            <div>Bahşiş<div class="stat-mini-bar"><span style="width:${tipPct}%"></span></div></div>
-          `;
+          for (const v of VEHICLES.filter((x) => x.career === sec.career)) {
+            const owned = profile.unlockedVehicles.includes(v.id);
+            const equipped =
+              (sec.career === 'taxi' && profile.activeTaxiVehicle === v.id) ||
+              (sec.career === 'tag' && profile.activeTagVehicle === v.id);
 
-          card.append(head, desc, stats);
-          body.appendChild(card);
+            const card = document.createElement('div');
+            card.className = `vehicle-card ${equipped ? 'is-equipped' : ''}`;
+
+            const head = document.createElement('div');
+            head.className = 'vehicle-head';
+            const left = document.createElement('div');
+            left.style.display = 'flex';
+            left.style.alignItems = 'center';
+            left.style.gap = '9px';
+
+            const swatch = document.createElement('div');
+            swatch.className = 'vehicle-swatch';
+            swatch.style.background = v.color;
+
+            const nameCol = document.createElement('div');
+            const vName = document.createElement('div');
+            vName.style.fontWeight = '900';
+            vName.style.fontSize = '15px';
+            vName.textContent = v.name;
+            const vPlate = document.createElement('span');
+            vPlate.className = 'vehicle-plate';
+            vPlate.textContent = v.plate;
+            nameCol.append(vName, vPlate);
+            left.append(swatch, nameCol);
+
+            const actBtn = document.createElement('button');
+            actBtn.type = 'button';
+            if (equipped) {
+              actBtn.className = 'comic-btn comic-btn--dark';
+              actBtn.style.padding = '6px 12px';
+              actBtn.textContent = 'SEÇİLİ';
+              actBtn.disabled = true;
+            } else if (owned) {
+              actBtn.className = 'comic-btn comic-btn--yellow';
+              actBtn.style.padding = '6px 12px';
+              actBtn.textContent = 'KULLAN';
+              actBtn.addEventListener('click', () => {
+                sound.playClick();
+                if (sec.career === 'taxi') profile.activeTaxiVehicle = v.id;
+                else profile.activeTagVehicle = v.id;
+                onUpdateProfile({ ...profile });
+                render();
+              });
+            } else {
+              const lvlOk = computeTagLevel(profile.xp).level >= v.minTagLevel;
+              const canBuy = lvlOk && profile.money >= v.price;
+              actBtn.className = `comic-btn ${canBuy ? 'comic-btn--success' : ''}`;
+              actBtn.style.padding = '6px 12px';
+              actBtn.textContent = lvlOk ? `₺${v.price}` : `Sv.${v.minTagLevel}`;
+              actBtn.disabled = !canBuy;
+              actBtn.addEventListener('click', () => {
+                if (!canBuy) return;
+                sound.playCash();
+                profile.money -= v.price;
+                profile.unlockedVehicles.push(v.id);
+                if (sec.career === 'taxi') profile.activeTaxiVehicle = v.id;
+                else profile.activeTagVehicle = v.id;
+                onUpdateProfile({ ...profile });
+                render();
+              });
+            }
+
+            head.append(left, actBtn);
+
+            const desc = document.createElement('p');
+            desc.style.margin = '0';
+            desc.style.fontSize = '12px';
+            desc.style.fontWeight = '600';
+            desc.textContent = v.description;
+
+            const stats = document.createElement('div');
+            stats.className = 'stat-bars';
+            const speedPct = Math.round((v.topSpeed / 40) * 100);
+            const nitroPct = Math.round(((v.nitroPower - 1.3) / 0.5) * 100);
+            const tipPct = Math.round(((v.tipBonus + 0.1) / 0.45) * 100);
+            stats.innerHTML = `
+              <div>Hız<div class="stat-mini-bar"><span style="width:${speedPct}%"></span></div></div>
+              <div>Nitro<div class="stat-mini-bar"><span style="width:${nitroPct}%"></span></div></div>
+              <div>Bahşiş<div class="stat-mini-bar"><span style="width:${tipPct}%"></span></div></div>
+            `;
+
+            card.append(head, desc, stats);
+            body.appendChild(card);
+          }
         }
       }
 
@@ -678,6 +944,11 @@ export class ModalManager {
     const pct = Math.min(100, Math.round(((profile.xp - lvl.prevLevelXp) / Math.max(1, lvl.nextLevelXp - lvl.prevLevelXp)) * 100));
     const totalExp = sumLedger(profile.totalExpenses);
     const knownCount = Object.keys(profile.conversationMemory).length;
+    const totalStoryChapters = PASSENGER_STORYLINES.reduce((s, st) => s + st.chapters.length, 0);
+    const doneStoryChapters = PASSENGER_STORYLINES.reduce(
+      (s, st) => s + Math.min(st.chapters.length, profile.storyProgress?.[st.id] ?? 0),
+      0
+    );
 
     const careerBox = document.createElement('div');
     careerBox.className = 'settings-box';
@@ -694,7 +965,7 @@ export class ModalManager {
         <div>Toplam Gider: -₺${Math.round(totalExp)}</div>
         <div>Rakip Atlatma: ${profile.rivalsEscaped}</div>
         <div>Tatlıya Bağlanan: ${profile.rivalsResolvedPeacefully}</div>
-        <div style="grid-column:1 / -1;">Tanıdık Yolcu Hafızası: ${knownCount} / 34 karakter</div>
+        <div style="grid-column:1 / -1;">Tanıdık Yolcu Hafızası: ${knownCount} karakter · Hikaye Bölümleri: ${doneStoryChapters} / ${totalStoryChapters}</div>
       </div>
     `;
 

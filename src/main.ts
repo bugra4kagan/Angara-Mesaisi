@@ -364,7 +364,11 @@ function bootstrap(): void {
     if (!inGame || dialogueModal.isOpen()) return;
     if (dragPointerId !== null) return;
     dragPointerId = e.pointerId;
-    canvasHost.setPointerCapture(e.pointerId);
+    try {
+      canvasHost.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore pointer capture rejection on interrupted touches
+    }
     const rect = shell.getBoundingClientRect();
     dragOriginX = e.clientX - rect.left;
     dragOriginY = e.clientY - rect.top;
@@ -389,6 +393,12 @@ function bootstrap(): void {
     hud.updateTouchStick(true, dragOriginX, dragOriginY, dx, dy);
   });
 
+  const resetAllTouchAndInputs = () => {
+    dragPointerId = null;
+    sim.clearInputs();
+    hud.updateTouchStick(false, 0, 0, 0, 0);
+  };
+
   const endTouchDrag = (e: PointerEvent) => {
     if (e.pointerId !== dragPointerId) return;
     dragPointerId = null;
@@ -397,6 +407,31 @@ function bootstrap(): void {
   };
   canvasHost.addEventListener('pointerup', endTouchDrag);
   canvasHost.addEventListener('pointercancel', endTouchDrag);
+  canvasHost.addEventListener('lostpointercapture', endTouchDrag);
+
+  // Screen interruption, app-switch, phone-call & mobile orientation stability
+  window.addEventListener('blur', () => {
+    resetAllTouchAndInputs();
+    if (inGame) sim.saveCurrentProgress();
+  });
+  window.addEventListener('pagehide', () => {
+    resetAllTouchAndInputs();
+    if (inGame) sim.saveCurrentProgress();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      resetAllTouchAndInputs();
+      if (inGame) sim.saveCurrentProgress();
+    } else {
+      sim.renderer.resize(canvasHost.clientWidth, canvasHost.clientHeight);
+    }
+  });
+  window.addEventListener('orientationchange', () => {
+    resetAllTouchAndInputs();
+    window.setTimeout(() => {
+      sim.renderer.resize(canvasHost.clientWidth, canvasHost.clientHeight);
+    }, 140);
+  });
 
   // ==================== DESKTOP KEYBOARD CONTROLS ====================
   window.addEventListener('keydown', (e) => {
@@ -457,6 +492,7 @@ function bootstrap(): void {
     headlightFlash: 0,
     career: lastSessionConfig.career,
     vehicle: sim.getActiveVehicle(),
+    customization: profile.customization,
     cameraSettings: profile.camera,
     trafficCars: sim.trafficCars,
     pedestrians: [],
