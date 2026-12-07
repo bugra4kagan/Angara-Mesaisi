@@ -1,0 +1,24 @@
+{
+  "name": "angara-mesaisi",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Angara Mesaisi — Tamamen Çevrimdışı Tek Oyunculu 2.5D Çizgi Roman Karikatür Ankara Taksi & TAG Oyunu",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource/baloo-2": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
+    "@fontsource/dynapuff": "^5.3.1",
+    "three": "^0.174.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.174.0",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.0"
+  }
+}

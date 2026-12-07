@@ -1,0 +1,479 @@
+// Unified 100% offline Turkish bold italic comic typography (Barlow Condensed 600–900 Italic + DynaPuff brand logo, 15/15 Turkish glyphs + ₺!)
+import '@fontsource/dynapuff/700.css';
+import '@fontsource/barlow-condensed/600-italic.css';
+import '@fontsource/barlow-condensed/700-italic.css';
+import '@fontsource/barlow-condensed/800-italic.css';
+import '@fontsource/barlow-condensed/900-italic.css';
+import './styles/main.css';
+import { CareerMode, Difficulty, GameHudSnapshot, SessionMode, TagRideOffer } from './types/game';
+import { createEmptyLedger, loadProfile, saveProfile } from './systems/storage';
+import { sound } from './systems/audio';
+import { GameSimulation } from './engine/GameSimulation';
+import { MainMenu } from './ui/MainMenu';
+import { HudView } from './ui/HudView';
+import { DialogueModal } from './ui/DialogueModal';
+import { ModalManager } from './ui/Modals';
+import { CityMapModal } from './ui/CityMapModal';
+import { renderPixelIconHtml } from './art/pixelIcons';
+
+function bootstrap(): void {
+  const appRoot = document.getElementById('app');
+  if (!appRoot) return;
+
+  let profile = loadProfile();
+  sound.configure(profile.voice.sfxEnabled, profile.voice.sfxVolume);
+
+  // Portrait-first 9:16 mobile stage shell
+  const shell = document.createElement('main');
+  shell.className = 'game-shell';
+  appRoot.appendChild(shell);
+
+  // Branded Angara Mesaisi Comic Loading Screen
+  const loadingScreen = document.createElement('div');
+  loadingScreen.className = 'loading-screen';
+  loadingScreen.innerHTML = `
+    <div>${renderPixelIconHtml('taxi_car', 56)}</div>
+    <div class="loading-logo">ANGARA<br/>MESAİSİ</div>
+    <div class="loading-bar-track"><div class="loading-bar-fill" id="load-fill"></div></div>
+    <div class="loading-caption">Angara sokakları hazırlanıyor, gardaşım...</div>
+  `;
+  shell.appendChild(loadingScreen);
+
+  const canvasHost = document.createElement('div');
+  canvasHost.className = 'canvas-host';
+  shell.appendChild(canvasHost);
+
+  let inGame = false;
+  let pendingUpdateReload = false;
+
+  // Unlock iOS Safari / Mobile Chrome Web Audio on first user interaction
+  const unlockAudioOnce = () => {
+    sound.unlock();
+    window.removeEventListener('pointerdown', unlockAudioOnce);
+    window.removeEventListener('touchstart', unlockAudioOnce);
+  };
+  window.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
+  window.addEventListener('touchstart', unlockAudioOnce, { passive: true });
+
+  // Register offline cache & auto-update Service Worker on production builds (GitHub Pages)
+  if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+    const baseUrl = import.meta.env.BASE_URL || './';
+    const swUrl = `${baseUrl}sw.js`;
+    const hadController = Boolean(navigator.serviceWorker.controller);
+    let reloadingForUpdate = false;
+
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (!hadController || reloadingForUpdate) return;
+      if (!inGame) {
+        reloadingForUpdate = true;
+        window.location.reload();
+      } else {
+        pendingUpdateReload = true;
+      }
+    });
+
+    window.addEventListener('load', () => {
+      navigator.serviceWorker
+        .register(swUrl, { scope: baseUrl, updateViaCache: 'none' })
+        .then((reg) => {
+          void reg.update();
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+              void reg.update();
+            }
+          });
+        })
+        .catch(() => {
+          // Non-fatal in private browsing or restricted WebViews
+        });
+    });
+  }
+  let lastSessionConfig: { career: CareerMode; sessionMode: SessionMode; difficulty: Difficulty } = {
+    career: profile.preferredCareer ?? 'taxi',
+    sessionMode: 'career',
+    difficulty: 'medium',
+  };
+  let latestTagOffers: TagRideOffer[] = [];
+  let latestHudSnap: GameHudSnapshot | null = null;
+
+  const dialogueModal = new DialogueModal();
+
+  const cityMapModal = new CityMapModal(shell, {
+    onSelectDestination: (target) => {
+      sim.setCustomNavTarget(target);
+    },
+    onClose: () => {
+      if (inGame) sim.setPaused(false);
+    },
+  });
+
+  const openFullMap = () => {
+    if (!inGame || dialogueModal.isOpen()) return;
+    sim.setPaused(true);
+    cityMapModal.open({
+      career: lastSessionConfig.career,
+      playerX: sim.playerX,
+      playerZ: sim.playerZ,
+      playerAngle: sim.playerAngle,
+      waitingPassengers: sim.waitingPassengers,
+      activeRide: sim.activeRide,
+      activeRoute: sim.getActiveRoute(),
+      routeColor: sim.getCurrentRouteColor(),
+      customNavTarget: sim.customNavTarget,
+      discoveredLandmarks: profile.discoveredLandmarks,
+      rival: sim.rival,
+    });
+  };
+
+  const modals = new ModalManager((openCount) => {
+    if (inGame && !cityMapModal.isOpen()) {
+      sim.setPaused(openCount > 0);
+    }
+  });
+
+  const openFinanceModal = () => {
+    modals.openFinanceReport({
+      career: lastSessionConfig.career,
+      sessionEarned: latestHudSnap?.sessionEarned ?? 0,
+      sessionExpenses: latestHudSnap?.sessionExpenses ?? createEmptyLedger(),
+      money: Math.round(profile.money),
+    });
+  };
+
+  const openTagPhoneModal = () => {
+    modals.openTagPhone(
+      latestTagOffers,
+      latestHudSnap?.tagDemandLabel ?? 'Normal Talep',
+      (id) => sim.acceptTagOffer(id),
+      (id) => sim.rejectTagOffer(id),
+      () => {
+        sim.refreshTagOffers();
+        setTimeout(() => openTagPhoneModal(), 40);
+      }
+    );
+  };
+
+  const openPause = () => {
+    modals.openPauseMenu({
+      currentCareer: lastSessionConfig.career,
+      onResume: () => {},
+      onOpenFinance: () => openFinanceModal(),
+      onOpenProfile: () => {
+        modals.openProfile(profile, (updated) => {
+          profile = updated;
+          sim.updateProfile(updated);
+          mainMenu.updateProfile(updated);
+        });
+      },
+      onOpenStore: () => {
+        modals.openStore(profile, (updated) => {
+          profile = updated;
+          sim.updateProfile(updated);
+          mainMenu.updateProfile(updated);
+        });
+      },
+      onOpenHelp: () => modals.openHelp(),
+      onQuitToMenu: () => returnToMainMenu(),
+    });
+  };
+
+  const hud = new HudView({
+    onOpenMenu: () => {
+      if (!inGame) return;
+      openPause();
+    },
+    onOpenFinance: () => {
+      if (!inGame) return;
+      openFinanceModal();
+    },
+    onOpenFullMap: () => {
+      openFullMap();
+    },
+    onPrimaryTopAction: () => {
+      if (!inGame) return;
+      if (lastSessionConfig.career === 'taxi') {
+        sim.requestTaxiStandDispatch();
+      } else {
+        openTagPhoneModal();
+      }
+    },
+    onAcceptRadioCall: () => {
+      if (!inGame) return;
+      sim.acceptRadioCall();
+    },
+    onRejectRadioCall: () => {
+      if (!inGame) return;
+      sim.rejectRadioCall();
+    },
+    onHornOrHail: () => {
+      if (!inGame) return;
+      sim.triggerHornAndFlash();
+    },
+    onOpenInRideChat: () => {
+      if (!inGame) return;
+      sim.openInRideDialogue();
+    },
+    onNitroStart: () => sim.setNitroPressed(true),
+    onNitroEnd: () => sim.setNitroPressed(false),
+  });
+
+  const mainMenu = new MainMenu(
+    {
+      onStartCareer: (career, difficulty) => {
+        lastSessionConfig = { career, sessionMode: 'career', difficulty };
+        inGame = true;
+        mainMenu.setVisible(false);
+        hud.setVisible(true);
+        sim.startSession(career, 'career', difficulty);
+      },
+      onContinueGame: () => {
+        if (!profile.savedShift) return;
+        inGame = true;
+        mainMenu.setVisible(false);
+        hud.setVisible(true);
+        lastSessionConfig = sim.resumeSavedShift();
+      },
+      onOpenDriverProfile: () => {
+        modals.openDriverProfile(profile, (updated) => {
+          profile = updated;
+          saveProfile(updated);
+          sim.updateProfile(updated);
+          mainMenu.updateProfile(updated);
+        });
+      },
+      onOpenSettings: () => {
+        modals.openProfile(profile, (updated) => {
+          profile = updated;
+          sim.updateProfile(updated);
+          mainMenu.updateProfile(updated);
+        });
+      },
+      onOpenStore: () => {
+        modals.openStore(profile, (updated) => {
+          profile = updated;
+          sim.updateProfile(updated);
+          mainMenu.updateProfile(updated);
+        });
+      },
+      onOpenLeaderboard: () => modals.openLeaderboard(profile),
+      onOpenHelp: () => modals.openHelp(),
+    },
+    lastSessionConfig.difficulty
+  );
+
+  mainMenu.updateProfile(profile);
+
+  shell.append(hud.weatherOverlay, hud.touchStick, hud.floatingLayer, hud.root, dialogueModal.root, mainMenu.root);
+
+  const pushMinimapFrame = (elapsedSec = 0) => {
+    if (!inGame) return;
+    hud.renderMinimap({
+      playerX: sim.playerX,
+      playerZ: sim.playerZ,
+      playerAngle: sim.playerAngle,
+      career: lastSessionConfig.career,
+      waitingPassengers: sim.waitingPassengers,
+      activeRide: sim.activeRide,
+      activeRoute: sim.getActiveRoute(),
+      customNavTarget: sim.customNavTarget,
+      discoveredLandmarks: profile.discoveredLandmarks,
+      rival: sim.rival,
+      elapsedSec,
+    });
+  };
+
+  const sim = new GameSimulation(canvasHost, profile, {
+    onHudUpdate: (snap) => {
+      latestHudSnap = snap;
+      hud.update(snap);
+      pushMinimapFrame(performance.now() * 0.001);
+      const w = canvasHost.clientWidth || 390;
+      const h = canvasHost.clientHeight || 780;
+      hud.updateFloatingTexts((wx, wy, wz) => sim.renderer.projectToScreen(wx, wy, wz, w, h));
+    },
+    onMinimapTick: (elapsedSec) => {
+      pushMinimapFrame(elapsedSec);
+    },
+    onToast: (msg, tone) => hud.showToast(msg, tone),
+    onOpenDialogue: (session) => {
+      dialogueModal.open(session, lastSessionConfig.career, profile.driverPortraitId);
+    },
+    onCloseDialogue: () => dialogueModal.close(),
+    onTagOffersChanged: (offers) => {
+      latestTagOffers = offers;
+    },
+    onDayEnd: (summary) => {
+      modals.openDayEnd(
+        summary,
+        () => sim.startSession(lastSessionConfig.career, lastSessionConfig.sessionMode, lastSessionConfig.difficulty),
+        () => returnToMainMenu()
+      );
+    },
+    onRivalOutcome: (outcome) => {
+      sim.setPaused(true);
+      modals.openRivalOutcome(outcome, () => sim.setPaused(false));
+    },
+    onFloatingText: (item) => hud.spawnFloatingText(item),
+    onProfileChanged: (updated) => {
+      profile = updated;
+      saveProfile(updated);
+      mainMenu.updateProfile(updated);
+    },
+    onLandmarkDiscovered: (landmark, isNew) => {
+      hud.showLandmarkDiscovery(landmark, isNew);
+    },
+  });
+
+  function returnToMainMenu(): void {
+    sim.saveCurrentProgress();
+    inGame = false;
+    dialogueModal.close();
+    sim.setPaused(true);
+    hud.setVisible(false);
+    mainMenu.updateProfile(profile);
+    mainMenu.setVisible(true);
+    if (pendingUpdateReload) {
+      pendingUpdateReload = false;
+      window.location.reload();
+    }
+  }
+
+  // Smoothly project floating labels
+  const syncFloatsLoop = () => {
+    if (inGame && !document.hidden) {
+      const w = canvasHost.clientWidth || 390;
+      const h = canvasHost.clientHeight || 780;
+      hud.updateFloatingTexts((wx, wy, wz) => sim.renderer.projectToScreen(wx, wy, wz, w, h));
+    }
+    requestAnimationFrame(syncFloatsLoop);
+  };
+  requestAnimationFrame(syncFloatsLoop);
+
+  const resizeObserver = new ResizeObserver(() => {
+    sim.renderer.resize(canvasHost.clientWidth, canvasHost.clientHeight);
+  });
+  resizeObserver.observe(canvasHost);
+
+  // ==================== TOUCH & POINTER SWIPE DRIVING ====================
+  let dragPointerId: number | null = null;
+  let dragOriginX = 0;
+  let dragOriginY = 0;
+  const maxStickRadius = 76;
+
+  canvasHost.addEventListener('pointerdown', (e) => {
+    if (!inGame || dialogueModal.isOpen()) return;
+    if (dragPointerId !== null) return;
+    dragPointerId = e.pointerId;
+    canvasHost.setPointerCapture(e.pointerId);
+    const rect = shell.getBoundingClientRect();
+    dragOriginX = e.clientX - rect.left;
+    dragOriginY = e.clientY - rect.top;
+    // Start neutral at 0,0 so touching the screen never causes an accidental forward jolt
+    sim.setTouchInput(true, 0, 0);
+    hud.updateTouchStick(true, dragOriginX, dragOriginY, 0, 0);
+  });
+
+  canvasHost.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== dragPointerId) return;
+    const rect = shell.getBoundingClientRect();
+    const curX = e.clientX - rect.left;
+    const curY = e.clientY - rect.top;
+    let dx = (curX - dragOriginX) / maxStickRadius;
+    let dy = (curY - dragOriginY) / maxStickRadius;
+    const mag = Math.hypot(dx, dy);
+    if (mag > 1) {
+      dx /= mag;
+      dy /= mag;
+    }
+    sim.setTouchInput(true, dx, dy);
+    hud.updateTouchStick(true, dragOriginX, dragOriginY, dx, dy);
+  });
+
+  const endTouchDrag = (e: PointerEvent) => {
+    if (e.pointerId !== dragPointerId) return;
+    dragPointerId = null;
+    sim.setTouchInput(false, 0, 0);
+    hud.updateTouchStick(false, 0, 0, 0, 0);
+  };
+  canvasHost.addEventListener('pointerup', endTouchDrag);
+  canvasHost.addEventListener('pointercancel', endTouchDrag);
+
+  // ==================== DESKTOP KEYBOARD CONTROLS ====================
+  window.addEventListener('keydown', (e) => {
+    const target = e.target as HTMLElement | null;
+    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT')) {
+      return;
+    }
+    if (!inGame) return;
+
+    if (e.code === 'Escape' && !dialogueModal.isOpen() && document.querySelectorAll('dialog[open]').length === 0) {
+      e.preventDefault();
+      openPause();
+      return;
+    }
+
+    if (dialogueModal.isOpen()) return;
+
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+      e.preventDefault();
+    }
+    sim.setKey(e.code, true);
+
+    if (e.code === 'KeyE' || e.code === 'Enter') {
+      sim.interactNearestPassenger();
+    } else if (e.code === 'KeyC') {
+      sim.openInRideDialogue();
+    } else if (e.code === 'KeyH') {
+      sim.triggerHornAndFlash();
+    } else if (e.code === 'KeyT') {
+      if (lastSessionConfig.career === 'taxi') sim.requestTaxiStandDispatch();
+      else openTagPhoneModal();
+    } else if (e.code === 'KeyM') {
+      if (cityMapModal.isOpen()) cityMapModal.close();
+      else openFullMap();
+    }
+  });
+
+  window.addEventListener('keyup', (e) => {
+    sim.setKey(e.code, false);
+  });
+
+  window.addEventListener('beforeunload', () => {
+    if (inGame) sim.saveCurrentProgress();
+  });
+
+  // Render initial Ankara 2.5D backdrop & smoothly dismiss loading screen
+  sim.renderer.render({
+    dt: 0.016,
+    elapsedSec: 0,
+    timeMinutes: 340,
+    weather: 'ayaz',
+    playerX: sim.playerX,
+    playerZ: sim.playerZ,
+    playerAngle: sim.playerAngle,
+    playerSteer: 0,
+    playerSpeed: 0,
+    nitroActive: false,
+    headlightFlash: 0,
+    career: lastSessionConfig.career,
+    vehicle: sim.getActiveVehicle(),
+    cameraSettings: profile.camera,
+    trafficCars: sim.trafficCars,
+    pedestrians: [],
+    waitingPassengers: [],
+    destination: null,
+    activeRoute: [],
+    routeColor: '#f4b41a',
+    rivalCar: null,
+    safeZone: null,
+  });
+
+  const fill = loadingScreen.querySelector('#load-fill') as HTMLElement | null;
+  if (fill) fill.style.width = '100%';
+  window.setTimeout(() => {
+    loadingScreen.classList.add('is-done');
+    window.setTimeout(() => loadingScreen.remove(), 280);
+  }, 260);
+}
+
+bootstrap();

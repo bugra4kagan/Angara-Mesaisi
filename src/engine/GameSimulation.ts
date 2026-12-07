@@ -1,0 +1,3203 @@
+import {
+  ANKARA_DISTRICTS,
+  ANKARA_LANDMARKS,
+  KIZILAY_START_POS,
+  OSM_ADJ,
+  OSM_EDGES,
+  OSM_NODES,
+  RADAR_ZONES,
+  SAFE_ZONES,
+  SidewalkAnchor,
+  TRAFFIC_LIGHTS,
+  TrafficLightNode,
+  WORLD_MAX_X,
+  WORLD_MAX_Z,
+  WORLD_MIN_X,
+  WORLD_MIN_Z,
+  computeShortestRoute,
+  constrainPointToDrivableRoad,
+  formatDistrictText,
+  generateSidewalkAnchors,
+  getBuildingsNear,
+  getChunkCoords,
+  getChunkData,
+  getDistrictAtPosition,
+  getDistrictById,
+  getLandmarkCollidersNear,
+  getNearestRoadNode,
+  getNearestRoadSegment,
+  getNodeHubRadius,
+  getRoadNameAt,
+  getTrafficLightState,
+  isPointBlockedBySolid,
+  isValidSidewalkSpawn,
+  worldDistToKm,
+} from '../data/ankaraMapData';
+import { PASSENGER_ARCHETYPES } from '../data/passengers';
+import { RIVAL_PROFILES, RivalProfile } from '../data/rivals';
+import { computeTagLevel, getVehicleById } from '../data/vehicles';
+import {
+  ActiveRide,
+  CareerMode,
+  CustomNavTarget,
+  DialogueChoice,
+  DialogueSession,
+  Difficulty,
+  DistrictId,
+  ExpenseLedger,
+  FloatingTextEvent,
+  GameHudSnapshot,
+  GpsGuidanceState,
+  LandmarkDef,
+  NavRoutePoint,
+  PassengerArchetype,
+  PlayerProfile,
+  PortraitMood,
+  RivalEncounter,
+  RoadEventState,
+  SessionMode,
+  TagRideOffer,
+  TaxiRadioCall,
+  VehicleDef,
+  WaitingPassenger,
+  WeatherMood,
+} from '../types/game';
+import { CityRenderer, PedestrianRenderState, TrafficCarRenderState } from './CityRenderer';
+import {
+  buildReturningGreeting,
+  evaluateFreeConversation,
+  speakTurkish,
+  stopSpeaking,
+} from '../systems/dialogueEngine';
+import { sound } from '../systems/audio';
+import { createEmptyLedger, saveProfile, sumLedger } from '../systems/storage';
+import { analyzeGpsProgress } from '../systems/gpsNavigation';
+
+interface TrafficCarEntity extends TrafficCarRenderState {
+  edgeId: number;
+  fromNode: number;
+  toNode: number;
+  t: number; // 0..1 progress along current OSM road edge
+  speed: number;
+  maxSpeed: number;
+  yieldTimer: number;
+  yieldOffset: number;
+  targetYieldOffset: number;
+  yieldBoost: number;
+  stuckTimer: number;
+}
+
+interface PedestrianEntity extends PedestrianRenderState {
+  startX: number;
+  startZ: number;
+  endX: number;
+  endZ: number;
+  t: number;
+  dir: 1 | -1;
+  speed: number;
+}
+
+export interface DaySummaryReport {
+  earned: number;
+  expenses: ExpenseLedger;
+  netProfit: number;
+  trips: number;
+  career: CareerMode;
+  rank: string;
+}
+
+export interface SimulationCallbacks {
+  onHudUpdate: (snapshot: GameHudSnapshot) => void;
+  onToast: (message: string, tone?: 'dark' | 'gold' | 'green' | 'red') => void;
+  onOpenDialogue: (session: DialogueSession) => void;
+  onCloseDialogue: () => void;
+  onTagOffersChanged: (offers: TagRideOffer[]) => void;
+  onDayEnd: (summary: DaySummaryReport) => void;
+  onRivalOutcome: (outcome: {
+    won: boolean;
+    peaceful?: boolean;
+    title: string;
+    message: string;
+    bonusOrFine: number;
+    rival: RivalProfile;
+  }) => void;
+  onFloatingText: (item: FloatingTextEvent) => void;
+  onProfileChanged: (profile: PlayerProfile) => void;
+  onLandmarkDiscovered?: (landmark: LandmarkDef, isNew: boolean) => void;
+  onMinimapTick?: (elapsedSec: number) => void;
+}
+
+const TRAFFIC_COLORS = ['#e6e9ef', '#c4cbd4', '#38465e', '#b53939', '#3d7052', '#4c525c', '#d48d3b', '#3a6ba6'];
+
+const ROAD_EVENTS: Array<Omit<RoadEventState, 'endsAt'>> = [
+  {
+    id: 'ev_asti',
+    title: 'AŞTİ Otobüs Akını!',
+    description: 'Şehirlerarası otobüsler yanaştı, AŞTİ ve Kızılay ücretleri +%25 arttı!',
+    district: 'asti',
+    trafficBoost: 0.15,
+    demandBoost: 0.35,
+    fareBoost: 1.25,
+  },
+  {
+    id: 'ev_kizilay_simit',
+    title: 'Kızılay Simit & Kültür Şenliği!',
+    description: 'Merkezde turist sayısı arttı, bahşişler coştu!',
+    district: 'kizilay',
+    trafficBoost: 0.2,
+    demandBoost: 0.3,
+    fareBoost: 1.2,
+  },
+  {
+    id: 'ev_protokol',
+    title: 'Atatürk Bulvarı Protokol Geçişi',
+    description: 'Merkezde trafik yoğunlaştı, taksimetre hızlı işliyor!',
+    district: 'sihhiye',
+    trafficBoost: 0.35,
+    demandBoost: 0.15,
+    fareBoost: 1.15,
+  },
+  {
+    id: 'ev_tunali',
+    title: 'Tunalı & Bahçeli Akşam Hareketi!',
+    description: 'Kafeler doldu, Tunalı ve Bahçelievler çağrıları +%30 kazandı!',
+    district: 'tunali',
+    trafficBoost: 0.2,
+    demandBoost: 0.4,
+    fareBoost: 1.3,
+  },
+];
+
+export class GameSimulation {
+  readonly trafficLights: TrafficLightNode[];
+  readonly anchors: SidewalkAnchor[];
+  readonly renderer: CityRenderer;
+
+  private profile: PlayerProfile;
+  private callbacks: SimulationCallbacks;
+
+  private running = false;
+  private paused = false;
+  private tabHidden = false;
+  private dialogueActive = false;
+  private rafId = 0;
+  private lastFrameMs = 0;
+  private elapsedSec = 0;
+
+  // Session settings & Economy
+  private career: CareerMode = 'taxi';
+  private sessionMode: SessionMode = 'quick';
+  private difficulty: Difficulty = 'medium';
+  private timeMinutes = 300; // 05:00 Ankara dawn!
+  private weather: WeatherMood = 'ayaz';
+  private nextWeatherChangeSec = 55;
+  private lastRushAnnounced = '';
+  private sessionEarned = 0;
+  private sessionExpenses: ExpenseLedger = createEmptyLedger();
+  private tripsCompleted = 0;
+
+  // Operating expense timers (Taxi has Plate Rental + Stand Fee; TAG does NOT!)
+  private lastPlateRentalHour = 5;
+  private lastStandFeeHour = 5;
+  private lastMaintenanceDist = 0;
+
+  // Player vehicle physics (spawns on real Atatürk Bulvarı, Kızılay Meydanı!)
+  playerX = KIZILAY_START_POS.x;
+  playerZ = KIZILAY_START_POS.z;
+  playerAngle = Math.PI;
+  playerSpeed = 0;
+  playerSteer = 0;
+  private smoothThrottle = 0;
+  private brakeHoldTimer = 0;
+  private hornFlashCooldownEndSec = 0;
+  private headlightFlashStartSec = -99;
+  private nitroCharge = 100;
+  private nitroPressed = false;
+  private nitroActive = false;
+  private fuelDistanceAccum = 0;
+  private bumpCooldown = 0;
+  private radarCooldown = 0;
+
+  // Real-time OSM road name, Landmark discovery & Offline A* Turn-by-Turn GPS Navigation
+  currentRoadName = 'Atatürk Bulvarı';
+  customNavTarget: CustomNavTarget | null = null;
+  activeRoute: NavRoutePoint[] = [];
+  trimmedRoute: NavRoutePoint[] = [];
+  activeRouteDistanceKm = 0;
+  gpsState: GpsGuidanceState | null = null;
+  private recalcFlashUntilSec = 0;
+  private lastRouteCalcSec = -99;
+  private lastRouteDestKey = '';
+  private lastRoadLookupSec = -99;
+  private lastNearbyLandmarkId = '';
+
+  // Controls state (keyboard + touch drag)
+  private keys = new Set<string>();
+  touchActive = false;
+  touchDirX = 0;
+  touchDirY = 0;
+
+  // World entities
+  trafficCars: TrafficCarEntity[] = [];
+  private pedestrians: PedestrianEntity[] = [];
+  waitingPassengers: WaitingPassenger[] = [];
+  private pickedUpUids = new Set<string>();
+  private pickupLockedUid: string | null = null;
+  incomingRadioCall: TaxiRadioCall | null = null;
+  private nextRadioCallSec = 30;
+  activeRide: ActiveRide | null = null;
+  tagOffers: TagRideOffer[] = [];
+  rival: RivalEncounter | null = null;
+  private rivalProfile: RivalProfile | null = null;
+  private activeEvent: RoadEventState | null = null;
+
+  // Timers & counters
+  private nextEntityId = 1;
+  private nextFloatId = 1;
+  private lastHudPush = 0;
+  private lastMinimapPush = 0;
+  private lastPassengerSpawn = 0;
+  private lastTagOfferTime = 0;
+  private nextRivalCheckSec = 26;
+  private nextEventSec = 48;
+  private lastArchetypeIds: string[] = [];
+  private autoOpenCooldown = 0;
+  private currentDialogueTurn = 0;
+
+  constructor(canvasHost: HTMLElement, profile: PlayerProfile, callbacks: SimulationCallbacks) {
+    this.profile = profile;
+    this.callbacks = callbacks;
+    this.trafficLights = TRAFFIC_LIGHTS;
+    this.anchors = generateSidewalkAnchors();
+    this.renderer = new CityRenderer(canvasHost);
+
+    this.initPedestrians();
+    this.syncTrafficPool(28);
+
+    // Battery-friendly pause when browser tab / mobile app goes to background
+    document.addEventListener('visibilitychange', this.handleVisibilityChange);
+  }
+
+  private handleVisibilityChange = (): void => {
+    this.tabHidden = document.hidden;
+    if (!this.tabHidden) {
+      this.lastFrameMs = performance.now();
+    }
+  };
+
+  getProfile(): PlayerProfile {
+    return this.profile;
+  }
+
+  getCareer(): CareerMode {
+    return this.career;
+  }
+
+  getWeather(): WeatherMood {
+    return this.weather;
+  }
+
+  updateProfile(profile: PlayerProfile): void {
+    this.profile = profile;
+    sound.configure(profile.voice.sfxEnabled, profile.voice.sfxVolume);
+    saveProfile(profile);
+    this.callbacks.onProfileChanged(profile);
+  }
+
+  getActiveVehicle(): VehicleDef {
+    const id = this.career === 'taxi' ? this.profile.activeTaxiVehicle : this.profile.activeTagVehicle;
+    return getVehicleById(id);
+  }
+
+  private persistShiftSnapshot(): void {
+    this.profile.savedShift = {
+      career: this.career,
+      sessionMode: this.sessionMode,
+      difficulty: this.difficulty,
+      timeMinutes: this.timeMinutes,
+      sessionEarned: this.sessionEarned,
+      sessionExpenses: { ...this.sessionExpenses },
+      tripsCompleted: this.tripsCompleted,
+      playerX: this.playerX,
+      playerZ: this.playerZ,
+      playerAngle: this.playerAngle,
+    };
+    saveProfile(this.profile);
+  }
+
+  saveCurrentProgress(): void {
+    if (!this.running) return;
+    this.persistShiftSnapshot();
+    this.callbacks.onProfileChanged(this.profile);
+  }
+
+  resumeSavedShift(): { career: CareerMode; sessionMode: SessionMode; difficulty: Difficulty } {
+    const saved = this.profile.savedShift;
+    if (!saved) {
+      const career = this.profile.preferredCareer ?? 'taxi';
+      this.startSession(career, 'career', 'medium');
+      return { career, sessionMode: 'career', difficulty: 'medium' };
+    }
+    this.startSession(saved.career, saved.sessionMode, saved.difficulty, true);
+    this.timeMinutes = saved.timeMinutes;
+    this.sessionEarned = saved.sessionEarned;
+    this.sessionExpenses = { ...createEmptyLedger(), ...saved.sessionExpenses };
+    this.tripsCompleted = saved.tripsCompleted;
+    // Snap restored coordinates cleanly onto the nearest clear real OSM road so saves never spawn inside buildings or monuments
+    const snapped = getNearestRoadSegment(saved.playerX, saved.playerZ);
+    this.playerX = snapped.projX;
+    this.playerZ = snapped.projZ;
+    if (isPointBlockedBySolid(this.playerX, this.playerZ, 1.8)) {
+      const safeNode = OSM_NODES[getNearestRoadNode(this.playerX, this.playerZ)];
+      if (safeNode) {
+        this.playerX = safeNode.x;
+        this.playerZ = safeNode.z;
+      }
+    }
+    this.resolveBuildingCollisions();
+    this.playerAngle = saved.playerAngle;
+    this.currentRoadName = snapped.edge.name;
+    this.lastPlateRentalHour = Math.floor(saved.timeMinutes / 60);
+    this.lastStandFeeHour = Math.floor(saved.timeMinutes / 60);
+    this.persistShiftSnapshot();
+    this.callbacks.onProfileChanged(this.profile);
+    this.callbacks.onToast(
+      `Kaldığın mesaiden devam edildi (${saved.career === 'taxi' ? 'Sarı Taksi' : 'TAG'} · ${saved.tripsCompleted} sefer).`,
+      'gold'
+    );
+    this.pushHudSnapshot();
+    return { career: saved.career, sessionMode: saved.sessionMode, difficulty: saved.difficulty };
+  }
+
+  setCustomNavTarget(target: CustomNavTarget | null): void {
+    this.customNavTarget = target;
+    this.lastRouteDestKey = '';
+    this.updateNavigationRoute(true);
+    if (target) {
+      sound.playPhonePing();
+      this.callbacks.onToast(
+        `Rota hesaplandı: ${target.label} (${this.activeRouteDistanceKm.toFixed(1).replace('.', ',')} km)`,
+        'gold'
+      );
+    }
+    this.pushHudSnapshot();
+  }
+
+  getActiveRoute(): NavRoutePoint[] {
+    return this.trimmedRoute.length >= 2 ? this.trimmedRoute : this.activeRoute;
+  }
+
+  getCurrentRouteColor(): string {
+    if (this.rival) return '#22d970';
+    // Clearly visible vivid blue road navigation line for Taxi, TAG & custom GPS routes!
+    return '#2a8cff';
+  }
+
+  private updateNavigationRoute(force = false): void {
+    let targetX: number | null = null;
+    let targetZ: number | null = null;
+    let destKey = '';
+    let destinationName = '';
+    let markerKind: GpsGuidanceState['markerKind'] = 'custom_blue';
+
+    if (this.rival) {
+      targetX = this.rival.safeZoneX;
+      targetZ = this.rival.safeZoneZ;
+      destKey = `rival:${Math.round(targetX)},${Math.round(targetZ)}`;
+      destinationName = this.rival.safeZoneName;
+      markerKind = 'safe_green';
+    } else if (this.activeRide) {
+      if (this.activeRide.phase === 'going_to_pickup') {
+        targetX = this.activeRide.pickupX;
+        targetZ = this.activeRide.pickupZ;
+        destKey = `ride:${this.activeRide.uid}:pickup`;
+        const pDist = getDistrictById(this.activeRide.pickupDistrict).name;
+        destinationName = `Yolcu Alımı: ${this.activeRide.archetype.name} (${pDist})`;
+        markerKind = 'pickup_green';
+      } else {
+        targetX = this.activeRide.dropoffX;
+        targetZ = this.activeRide.dropoffZ;
+        destKey = `ride:${this.activeRide.uid}:dropoff`;
+        const dDist = getDistrictById(this.activeRide.dropoffDistrict).name;
+        destinationName = `${dDist} · ${this.activeRide.archetype.name}`;
+        markerKind = 'dropoff_red';
+      }
+    } else if (this.customNavTarget) {
+      targetX = this.customNavTarget.x;
+      targetZ = this.customNavTarget.z;
+      destKey = `custom:${Math.round(targetX)},${Math.round(targetZ)}`;
+      destinationName = this.customNavTarget.label;
+      markerKind = 'custom_blue';
+    }
+
+    if (targetX === null || targetZ === null) {
+      this.activeRoute = [];
+      this.trimmedRoute = [];
+      this.activeRouteDistanceKm = 0;
+      this.gpsState = null;
+      this.lastRouteDestKey = '';
+      return;
+    }
+
+    // Clear custom waypoint when reached!
+    if (!this.activeRide && !this.rival && this.customNavTarget) {
+      const d = Math.hypot(this.customNavTarget.x - this.playerX, this.customNavTarget.z - this.playerZ);
+      if (d < 22) {
+        const lbl = this.customNavTarget.label;
+        this.customNavTarget = null;
+        this.activeRoute = [];
+        this.trimmedRoute = [];
+        this.activeRouteDistanceKm = 0;
+        this.gpsState = null;
+        sound.playCash();
+        this.callbacks.onToast(`Hedefinize ulaştınız: ${lbl}!`, 'green');
+        return;
+      }
+    }
+
+    const destChanged = destKey !== this.lastRouteDestKey;
+    let shouldCompute = force || destChanged || this.activeRoute.length < 2;
+    let triggeredByWrongTurn = false;
+
+    // Check live progress along existing route & detect wrong turns (off-route > 19.5u)!
+    if (!shouldCompute) {
+      const check = analyzeGpsProgress({
+        playerX: this.playerX,
+        playerZ: this.playerZ,
+        route: this.activeRoute,
+        destinationName,
+        currentStreet: this.currentRoadName,
+        markerKind,
+        recalculating: this.elapsedSec < this.recalcFlashUntilSec,
+      });
+
+      if (check.isOffRoute && this.elapsedSec - this.lastRouteCalcSec > 1.2) {
+        shouldCompute = true;
+        triggeredByWrongTurn = true;
+      } else {
+        this.trimmedRoute = check.trimmedRoute;
+        this.activeRouteDistanceKm = Number((check.guidance.remainingMeters / 1000).toFixed(1));
+        this.gpsState = check.guidance;
+        return;
+      }
+    }
+
+    // Compute fresh offline A* shortest road path on the real Ankara OSM road graph!
+    const route = computeShortestRoute(this.playerX, this.playerZ, targetX, targetZ);
+    this.activeRoute = route.points;
+    this.lastRouteCalcSec = this.elapsedSec;
+    this.lastRouteDestKey = destKey;
+
+    if (triggeredByWrongTurn) {
+      this.recalcFlashUntilSec = this.elapsedSec + 1.5;
+      sound.playPhonePing();
+      this.callbacks.onToast('Rota yeniden hesaplandı! Yeni mavi güzergâhı takip et.', 'gold');
+    }
+
+    const analysis = analyzeGpsProgress({
+      playerX: this.playerX,
+      playerZ: this.playerZ,
+      route: this.activeRoute,
+      destinationName,
+      currentStreet: this.currentRoadName,
+      markerKind,
+      recalculating: triggeredByWrongTurn,
+    });
+    this.trimmedRoute = analysis.trimmedRoute;
+    this.activeRouteDistanceKm = Number((analysis.guidance.remainingMeters / 1000).toFixed(1));
+    this.gpsState = analysis.guidance;
+  }
+
+  private recordExpense(kind: keyof ExpenseLedger, amount: number, label: string, color = '#ffcf70'): void {
+    if (amount <= 0) return;
+    this.profile.money -= amount;
+    this.sessionExpenses[kind] += amount;
+    this.profile.totalExpenses[kind] += amount;
+    this.emitFloat(`${label} -₺${amount}`, this.playerX, this.playerZ, color);
+    this.persistShiftSnapshot();
+    this.callbacks.onProfileChanged(this.profile);
+  }
+
+  startSession(career: CareerMode, sessionMode: SessionMode, difficulty: Difficulty, skipInitialSave = false): void {
+    this.career = career;
+    this.profile.preferredCareer = career;
+
+    this.sessionMode = sessionMode;
+    this.difficulty = difficulty;
+    this.timeMinutes = 300; // 05:00 Ankara dawn!
+    this.weather = 'ayaz';
+    this.nextWeatherChangeSec = this.elapsedSec + 55;
+    this.lastRushAnnounced = '';
+    this.sessionEarned = 0;
+    this.sessionExpenses = createEmptyLedger();
+    this.tripsCompleted = 0;
+    this.lastPlateRentalHour = 5;
+    this.lastStandFeeHour = 5;
+    this.lastMaintenanceDist = 0;
+    this.nitroCharge = 100;
+    this.nitroActive = false;
+    this.nitroPressed = false;
+    this.fuelDistanceAccum = 0;
+    this.activeRide = null;
+    this.rival = null;
+    this.rivalProfile = null;
+    this.activeEvent = null;
+    this.tagOffers = [];
+    this.callbacks.onTagOffersChanged([]);
+    this.dialogueActive = false;
+    this.paused = false;
+
+    // Start on real Atatürk Bulvarı in central Kızılay Meydanı (guaranteed clear of buildings & monuments!)
+    this.playerX = KIZILAY_START_POS.x;
+    this.playerZ = KIZILAY_START_POS.z;
+    this.resolveBuildingCollisions();
+    this.playerAngle = Math.PI; // Facing North along Atatürk Bulvarı toward Sıhhiye & Ulus!
+    this.playerSpeed = 0;
+    this.playerSteer = 0;
+    this.smoothThrottle = 0;
+    this.brakeHoldTimer = 0;
+    this.hornFlashCooldownEndSec = 0;
+    this.headlightFlashStartSec = -99;
+    this.currentRoadName = getRoadNameAt(this.playerX, this.playerZ);
+    this.customNavTarget = null;
+    this.activeRoute = [];
+    this.trimmedRoute = [];
+    this.activeRouteDistanceKm = 0;
+    this.gpsState = null;
+    this.lastRouteDestKey = '';
+    this.lastNearbyLandmarkId = '';
+
+    this.waitingPassengers = [];
+    this.pickedUpUids.clear();
+    this.pickupLockedUid = null;
+    this.incomingRadioCall = null;
+    this.nextRadioCallSec = this.elapsedSec + 24;
+    // Reduced ~50% NPC traffic density for smoother, congestion-free arcade driving!
+    const targetTraffic = difficulty === 'easy' ? 9 : difficulty === 'hard' ? 14 : 11;
+    this.trafficCars = [];
+    this.syncTrafficPool(targetTraffic);
+    this.recenterPedestriansAroundPlayer();
+
+    if (career === 'taxi') {
+      for (let i = 0; i < 16; i++) {
+        this.spawnWaitingPassenger(i === 0);
+      }
+      this.callbacks.onToast(
+        'Sarı Taksi Mesaisi başladı! Kaldırımdan yolcu al veya telsiz çağrılarını kabul et!',
+        'dark'
+      );
+    } else {
+      // TAG mode only displays the active accepted passenger at pickup — no stray street passengers!
+      this.populateTagOffers(4);
+      this.callbacks.onToast(
+        'TAG Mesaisi başladı! Sağdaki telefondan çağrıları karşılaştırıp seç; plaka kirası yok!',
+        'dark'
+      );
+    }
+
+    this.nextRivalCheckSec = this.elapsedSec + (career === 'tag' ? 28 : 42);
+    this.nextEventSec = this.elapsedSec + 42;
+    this.lastTagOfferTime = this.elapsedSec;
+    this.lastPassengerSpawn = this.elapsedSec;
+
+    if (!skipInitialSave) {
+      this.persistShiftSnapshot();
+      this.callbacks.onProfileChanged(this.profile);
+    }
+
+    if (!this.running) {
+      this.running = true;
+      this.lastFrameMs = performance.now();
+      this.rafId = requestAnimationFrame(this.loop);
+    }
+    this.pushHudSnapshot();
+  }
+
+  switchCareerMidRun(newCareer: CareerMode): void {
+    if (this.career === newCareer) return;
+    this.career = newCareer;
+    this.profile.preferredCareer = newCareer;
+
+    this.activeRide = null;
+    this.rival = null;
+    this.rivalProfile = null;
+    this.tagOffers = [];
+    this.callbacks.onTagOffersChanged([]);
+    this.waitingPassengers = [];
+
+    if (newCareer === 'taxi') {
+      for (let i = 0; i < 16; i++) this.spawnWaitingPassenger(i === 0);
+      this.callbacks.onToast('Sarı Ankara Taksisine geçtin! Sürekli yolcu talebi, taksimetre + plaka/durak gideri.', 'gold');
+    } else {
+      for (let i = 0; i < 5; i++) this.spawnWaitingPassenger(false);
+      this.populateTagOffers(4);
+      this.callbacks.onToast('TAG sivil aracına geçtin! Telefondaki çoklu çağrılardan dilediğini seç.', 'dark');
+    }
+    this.persistShiftSnapshot();
+    this.callbacks.onProfileChanged(this.profile);
+    this.pushHudSnapshot();
+  }
+
+  stop(): void {
+    this.running = false;
+    stopSpeaking();
+    document.removeEventListener('visibilitychange', this.handleVisibilityChange);
+    if (this.rafId) {
+      cancelAnimationFrame(this.rafId);
+      this.rafId = 0;
+    }
+  }
+
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (paused) {
+      this.keys.clear();
+      this.touchActive = false;
+      this.nitroPressed = false;
+    }
+  }
+
+  setKey(code: string, down: boolean): void {
+    if (down) this.keys.add(code);
+    else this.keys.delete(code);
+  }
+
+  setTouchInput(active: boolean, dx: number, dy: number): void {
+    this.touchActive = active;
+    this.touchDirX = Math.max(-1, Math.min(1, dx));
+    this.touchDirY = Math.max(-1, Math.min(1, dy));
+  }
+
+  setNitroPressed(pressed: boolean): void {
+    if (pressed && !this.nitroPressed && this.nitroCharge > 18) {
+      sound.playNitro();
+    }
+    this.nitroPressed = pressed;
+  }
+
+  private getHeadlightFlashIntensity(): number {
+    const dt = this.elapsedSec - this.headlightFlashStartSec;
+    if (dt < 0 || dt > 0.62) return 0;
+    // Authentic double-pulse "selektör" headlight flash visible in both day & night!
+    if (dt <= 0.18) return Math.sin((dt / 0.18) * Math.PI);
+    if (dt <= 0.28) return 0.14;
+    if (dt <= 0.54) return Math.sin(((dt - 0.28) / 0.26) * Math.PI);
+    return Math.max(0, (0.62 - dt) / 0.08) * 0.25;
+  }
+
+  private getHornFlashCooldownRatio(): number {
+    const rem = this.hornFlashCooldownEndSec - this.elapsedSec;
+    if (rem <= 0) return 0;
+    return Math.min(1, rem / 1.25);
+  }
+
+  private isTrafficPositionClear(x: number, z: number, ignoreCarId: number, minCarDist = 6.2): boolean {
+    // Check building footprints & solid landmark/monument/fountain colliders so NPCs never enter monuments or buildings!
+    if (isPointBlockedBySolid(x, z, 1.65)) return false;
+    // Check other NPC cars so yielding never causes overlap or artificial collisions
+    const minD2 = minCarDist * minCarDist;
+    for (let i = 0; i < this.trafficCars.length; i++) {
+      const other = this.trafficCars[i];
+      if (other.id === ignoreCarId) continue;
+      const dx = other.x - x;
+      const dz = other.z - z;
+      if (dx * dx + dz * dz < minD2) return false;
+    }
+    return true;
+  }
+
+  triggerHornAndFlash(): void {
+    // Nearby taxi passenger hailing always works cleanly right away
+    const near = this.findNearestWaitingPassenger(14.5);
+    if (near && !this.activeRide && this.career === 'taxi') {
+      sound.playHorn(false);
+      this.headlightFlashStartSec = this.elapsedSec;
+      this.hornFlashCooldownEndSec = this.elapsedSec + 1.25;
+      this.emitFloat('BİP BİP!', this.playerX, this.playerZ, '#ffe45e');
+      this.openPickupDialogue(near);
+      return;
+    }
+
+    // Short cooldown prevents continuous horn spam
+    if (this.elapsedSec < this.hornFlashCooldownEndSec) return;
+
+    this.hornFlashCooldownEndSec = this.elapsedSec + 1.25;
+    this.headlightFlashStartSec = this.elapsedSec;
+    sound.playHorn(false);
+
+    // Fictional NPC traffic courtesy yield response ahead of the player
+    const pFwdX = Math.sin(this.playerAngle);
+    const pFwdZ = Math.cos(this.playerAngle);
+    let yieldedCount = 0;
+    let nearestYielded: TrafficCarEntity | null = null;
+    let nearestYieldDist = 999;
+
+    for (let i = 0; i < this.trafficCars.length; i++) {
+      const car = this.trafficCars[i];
+      const dx = car.x - this.playerX;
+      const dz = car.z - this.playerZ;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 4.0 || dist > 48.0) continue;
+
+      const fwdDot = (dx * pFwdX + dz * pFwdZ) / dist;
+      if (fwdDot < 0.52) continue; // Only cars ahead in forward cone
+
+      const carFwdX = Math.sin(car.angle);
+      const carFwdZ = Math.cos(car.angle);
+      const alignDot = pFwdX * carFwdX + pFwdZ * carFwdZ;
+      // Respond if moving in similar direction or slow/blocking ahead
+      if (alignDot < 0.25 && car.speed > 7.5) continue;
+
+      const curEdge = OSM_EDGES[car.edgeId];
+      if (!curEdge) continue;
+      const curA = OSM_NODES[car.fromNode];
+      const curB = OSM_NODES[car.toNode];
+      if (!curA || !curB) continue;
+
+      const desiredAngle = Math.atan2(curB.x - curA.x, curB.z - curA.z);
+      const rightX = -Math.cos(desiredAngle);
+      const rightZ = Math.sin(desiredAngle);
+      const baseLaneOff = Math.min(3.55, Math.max(1.85, curEdge.width * 0.25));
+
+      // Test safe lateral curb offset (gradually yield right when space is safely available!)
+      let safeExtra = 0;
+      for (const candidateExtra of [Math.min(2.15, curEdge.width * 0.24), 1.35, 0.85]) {
+        const testOff = baseLaneOff + candidateExtra;
+        const tx = curA.x + (curB.x - curA.x) * car.t + rightX * testOff;
+        const tz = curA.z + (curB.z - curA.z) * car.t + rightZ * testOff;
+        if (this.isTrafficPositionClear(tx, tz, car.id, 5.2) && Math.hypot(tx - this.playerX, tz - this.playerZ) > 4.2) {
+          safeExtra = candidateExtra;
+          break;
+        }
+      }
+
+      if (safeExtra > 0) {
+        car.targetYieldOffset = safeExtra;
+        car.yieldBoost = 0.52; // Gently ease speed as it pulls right to let player pass
+        car.yieldTimer = 3.8;
+        yieldedCount++;
+        if (dist < nearestYieldDist) {
+          nearestYieldDist = dist;
+          nearestYielded = car;
+        }
+      } else if (alignDot > 0.55) {
+        // Narrow street with no safe side room: courteously clear ahead slightly faster if open
+        car.targetYieldOffset = 0;
+        car.yieldBoost = 1.24;
+        car.yieldTimer = 2.6;
+        yieldedCount++;
+        if (dist < nearestYieldDist) {
+          nearestYieldDist = dist;
+          nearestYielded = car;
+        }
+      }
+    }
+
+    const flashColor = this.career === 'taxi' ? '#ffe45e' : '#5ef59b';
+    this.emitFloat('SELEKTÖR!', this.playerX, this.playerZ, flashColor);
+    if (nearestYielded && yieldedCount > 0) {
+      this.emitFloat('YOL VERDİ', nearestYielded.x, nearestYielded.z, '#7ef7b2');
+    }
+    this.pushHudSnapshot();
+  }
+
+  honkHorn(): void {
+    this.triggerHornAndFlash();
+  }
+
+  requestTaxiStandDispatch(): void {
+    if (this.career !== 'taxi') return;
+    if (this.activeRide) {
+      this.callbacks.onToast('Önce araçtaki yolcuyu bırakmalısın!', 'dark');
+      return;
+    }
+    this.generateIncomingTaxiRadioCall(true);
+  }
+
+  private isAnchorClearNow(a: SidewalkAnchor): boolean {
+    const { cx, cz } = getChunkCoords(a.x, a.z);
+    getChunkData(cx, cz);
+    return isValidSidewalkSpawn(a.x, a.z);
+  }
+
+  private generateIncomingTaxiRadioCall(manual = false): void {
+    if (this.career !== 'taxi' || this.activeRide || this.dialogueActive) return;
+    if (!manual && this.incomingRadioCall) return;
+
+    const nearAnchors = this.anchors
+      .map((a) => ({ a, d: Math.hypot(a.x - this.playerX, a.z - this.playerZ) }))
+      .filter((x) => x.d > 48 && x.d < 360 && this.isAnchorClearNow(x.a))
+      .sort((a, b) => a.d - b.d);
+
+    const chosenAnchor =
+      nearAnchors[Math.floor(Math.random() * Math.min(10, nearAnchors.length))]?.a ??
+      this.anchors.find((a) => this.isAnchorClearNow(a)) ??
+      this.anchors[0];
+    if (!chosenAnchor) return;
+
+    const wp = this.createPassengerAtAnchor(chosenAnchor, true);
+    const pickupWorldDist = Math.hypot(chosenAnchor.x - this.playerX, chosenAnchor.z - this.playerZ);
+    const pickupDistanceKm = Math.max(0.3, worldDistToKm(pickupWorldDist));
+    const standName = getDistrictById(chosenAnchor.district).standName ?? 'Ankara Merkez Taksi Durağı';
+
+    this.incomingRadioCall = {
+      id: `radio_${this.nextEntityId++}`,
+      archetype: wp.archetype,
+      standName,
+      pickupDistrict: wp.pickupDistrict,
+      dropoffDistrict: wp.dropoffDistrict,
+      pickupStreet: chosenAnchor.streetName,
+      pickupX: chosenAnchor.x,
+      pickupZ: chosenAnchor.z,
+      dropoffX: wp.dropoffX,
+      dropoffZ: wp.dropoffZ,
+      pickupDistanceKm,
+      tripDistanceKm: wp.distanceKm,
+      estimatedFare: Math.round(wp.estimatedFare * 1.12),
+      expiresAt: performance.now() + 24000,
+    };
+    this.nextRadioCallSec = this.elapsedSec + 42 + Math.random() * 24;
+    sound.playRadioDispatch();
+    this.pushHudSnapshot();
+  }
+
+  acceptRadioCall(): void {
+    const call = this.incomingRadioCall;
+    if (!call || this.activeRide) return;
+    this.incomingRadioCall = null;
+
+    // Place a single clean waiting passenger at the pickup curb so the driver sees them waving upon arrival
+    const pickupUid = call.id;
+    this.waitingPassengers = this.waitingPassengers.filter(
+      (w) => w.uid !== pickupUid && Math.hypot(w.x - call.pickupX, w.z - call.pickupZ) > 12
+    );
+    this.waitingPassengers.push({
+      uid: pickupUid,
+      archetype: call.archetype,
+      x: call.pickupX,
+      z: call.pickupZ,
+      pickupDistrict: call.pickupDistrict,
+      dropoffDistrict: call.dropoffDistrict,
+      dropoffX: call.dropoffX,
+      dropoffZ: call.dropoffZ,
+      distanceKm: call.tripDistanceKm,
+      estimatedFare: call.estimatedFare,
+      spawnTime: this.elapsedSec,
+      wavePhase: 0,
+      fromStand: true,
+    });
+
+    this.activeRide = {
+      uid: pickupUid,
+      archetype: call.archetype,
+      career: 'taxi',
+      pickupDistrict: call.pickupDistrict,
+      dropoffDistrict: call.dropoffDistrict,
+      pickupX: call.pickupX,
+      pickupZ: call.pickupZ,
+      dropoffX: call.dropoffX,
+      dropoffZ: call.dropoffZ,
+      phase: 'going_to_pickup',
+      distanceKm: call.tripDistanceKm,
+      estimatedFare: call.estimatedFare,
+      meterFare: 38,
+      fixedFare: call.estimatedFare,
+      satisfaction: 80,
+      startTime: this.elapsedSec,
+      topicsAsked: 0,
+      chattedCount: 0,
+      sessionTopics: [],
+    };
+    sound.playCash();
+    this.updateNavigationRoute(true);
+    const pName = getDistrictById(call.pickupDistrict).name;
+    this.callbacks.onToast(
+      `Telsiz çağrısı kabul edildi! ${pName} alım noktasına GPS rotası açıldı.`,
+      'gold'
+    );
+    this.pushHudSnapshot();
+  }
+
+  rejectRadioCall(): void {
+    if (!this.incomingRadioCall) return;
+    this.incomingRadioCall = null;
+    sound.playClick();
+    this.pushHudSnapshot();
+  }
+
+  interactNearestPassenger(): void {
+    if (this.dialogueActive) return;
+    if (this.activeRide && this.activeRide.phase === 'carrying') {
+      this.openInRideDialogue();
+      return;
+    }
+    const near = this.findNearestWaitingPassenger(13.5);
+    if (near) {
+      if (this.career === 'tag') {
+        this.callbacks.onToast('TAG modundasın! Yolcuları sağdaki telefon uygulamasından seçebilirsin.', 'dark');
+        return;
+      }
+      this.openPickupDialogue(near);
+    } else {
+      this.callbacks.onToast(
+        this.career === 'taxi'
+          ? 'Yakında el sallayan yolcu yok. Kaldırımdaki pembe/altın halkalara yaklaş!'
+          : 'Sağdaki TAG telefonundan dilediğin çağrıyı karşılaştırıp seç!',
+        'dark'
+      );
+    }
+  }
+
+  openInRideDialogue(): void {
+    if (!this.activeRide || this.activeRide.phase !== 'carrying' || this.dialogueActive) return;
+    const ride = this.activeRide;
+    const arch = ride.archetype;
+    const topicIdx = ride.topicsAsked % arch.inRideTopics.length;
+    const topic = arch.inRideTopics[topicIdx];
+    const destName = getDistrictById(ride.dropoffDistrict).name;
+    const promptText = formatDistrictText(topic.prompt, ride.dropoffDistrict);
+
+    this.dialogueActive = true;
+    this.currentDialogueTurn = 0;
+    sound.playDialogPop();
+    speakTurkish(promptText, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
+
+    const choices: DialogueChoice[] = topic.choices.map((c, idx) => ({
+      id: `ir_${idx}`,
+      label: c.label,
+      tone: c.satisfactionDelta >= 12 ? 'friendly' : c.satisfactionDelta < 0 ? 'grumpy' : 'ankara',
+      reply: c.reply,
+      moodAfter: c.mood,
+      satisfactionDelta: c.satisfactionDelta,
+    }));
+
+    const session: DialogueSession = {
+      kind: 'in_ride',
+      locationCaption: `YOLCULUK: ${getDistrictById(ride.pickupDistrict).shortName.toLocaleUpperCase('tr-TR')} → ${destName.toLocaleUpperCase('tr-TR')}`,
+      speakerName: arch.name,
+      speakerPortrait: arch.portrait,
+      speakerMood: ride.satisfaction >= 70 ? 'happy' : ride.satisfaction < 45 ? 'annoyed' : 'neutral',
+      driverMood: 'neutral',
+      text: promptText,
+      subInfo: `Memnuniyet: %${Math.round(ride.satisfaction)} · Sohbet bahşişi doğrudan etkiler`,
+      choices,
+      allowFreeChat: this.profile.voice.freeChatEnabled,
+      awaitingContinue: false,
+      passengerArchetype: arch,
+      onSelectChoice: (choice) => {
+        ride.topicsAsked++;
+        ride.chattedCount++;
+        ride.satisfaction = Math.max(15, Math.min(100, ride.satisfaction + choice.satisfactionDelta));
+        session.text = choice.reply;
+        session.speakerMood = choice.moodAfter;
+        session.driverMood = choice.satisfactionDelta >= 0 ? 'happy' : 'annoyed';
+        session.subInfo = `Memnuniyet: %${Math.round(ride.satisfaction)} (${choice.satisfactionDelta >= 0 ? '+' : ''}${choice.satisfactionDelta})`;
+        session.awaitingContinue = true;
+        speakTurkish(choice.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
+        this.callbacks.onOpenDialogue({ ...session });
+      },
+      onFreeMessage: (msg) => {
+        this.currentDialogueTurn++;
+        const res = evaluateFreeConversation(msg, arch, {
+          phase: 'in_ride',
+          destinationId: ride.dropoffDistrict,
+          trafficLabel: this.getTrafficLabel(),
+          learnedResponses: this.profile.learnedResponses,
+          turnCount: this.currentDialogueTurn,
+          memory: this.profile.conversationMemory[arch.id],
+          sessionTopics: ride.sessionTopics,
+        });
+        if (res.topicTag && !ride.sessionTopics.includes(res.topicTag)) {
+          ride.sessionTopics.push(res.topicTag);
+        }
+        ride.chattedCount++;
+        ride.satisfaction = Math.max(15, Math.min(100, ride.satisfaction + res.satisfactionDelta));
+        session.text = res.reply;
+        session.speakerMood = res.mood;
+        session.driverMood = res.satisfactionDelta >= 0 ? 'happy' : 'annoyed';
+        session.subInfo = `${res.matchedLearned ? 'Öğretilen cevap · ' : ''}Memnuniyet: %${Math.round(ride.satisfaction)}`;
+        session.awaitingContinue = true;
+        speakTurkish(res.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
+        this.callbacks.onOpenDialogue({ ...session });
+      },
+      onContinue: () => {
+        this.closeDialogue();
+      },
+    };
+
+    this.callbacks.onOpenDialogue(session);
+  }
+
+  // Player freely picks ANY available request in TAG smartphone app (never auto-selected!)
+  acceptTagOffer(offerId: string): void {
+    if (this.activeRide) {
+      this.callbacks.onToast('Önce mevcut yolculuğu tamamla!', 'dark');
+      return;
+    }
+    const idx = this.tagOffers.findIndex((o) => o.id === offerId);
+    if (idx === -1) return;
+    const offer = this.tagOffers[idx];
+    this.tagOffers.splice(idx, 1);
+    this.callbacks.onTagOffersChanged([...this.tagOffers]);
+
+    sound.playCash();
+    // Place the single pickup passenger at the TAG pickup curb & clear any stray street sprites
+    this.waitingPassengers = [
+      {
+        uid: offer.id,
+        archetype: offer.archetype,
+        x: offer.pickupX,
+        z: offer.pickupZ,
+        pickupDistrict: offer.pickupDistrict,
+        dropoffDistrict: offer.dropoffDistrict,
+        dropoffX: offer.dropoffX,
+        dropoffZ: offer.dropoffZ,
+        distanceKm: offer.tripDistanceKm,
+        estimatedFare: offer.guaranteedFare,
+        spawnTime: this.elapsedSec,
+        wavePhase: 0,
+      },
+    ];
+    this.activeRide = {
+      uid: offer.id,
+      archetype: offer.archetype,
+      career: 'tag',
+      pickupDistrict: offer.pickupDistrict,
+      dropoffDistrict: offer.dropoffDistrict,
+      pickupX: offer.pickupX,
+      pickupZ: offer.pickupZ,
+      dropoffX: offer.dropoffX,
+      dropoffZ: offer.dropoffZ,
+      phase: 'going_to_pickup',
+      distanceKm: offer.tripDistanceKm,
+      estimatedFare: offer.guaranteedFare,
+      meterFare: offer.guaranteedFare,
+      fixedFare: offer.guaranteedFare,
+      satisfaction: 78,
+      startTime: this.elapsedSec,
+      topicsAsked: 0,
+      chattedCount: 0,
+      sessionTopics: [],
+    };
+
+    this.updateNavigationRoute(true);
+    const pickupName = getDistrictById(offer.pickupDistrict).name;
+    const dropName = getDistrictById(offer.dropoffDistrict).name;
+    this.callbacks.onToast(
+      `TAG seçildi! Yeşil alım noktasına (${pickupName}) rota çizildi · Hedef: ${dropName} (₺${offer.guaranteedFare}).`,
+      'gold'
+    );
+    this.pushHudSnapshot();
+  }
+
+  rejectTagOffer(offerId: string): void {
+    this.tagOffers = this.tagOffers.filter((o) => o.id !== offerId);
+    this.callbacks.onTagOffersChanged([...this.tagOffers]);
+    sound.playClick();
+  }
+
+  refreshTagOffers(): void {
+    if (this.career !== 'tag') return;
+    this.tagOffers = [];
+    this.populateTagOffers(this.getDesiredTagOfferCount());
+    sound.playPhonePing();
+  }
+
+  private closeDialogue(): void {
+    stopSpeaking();
+    this.dialogueActive = false;
+    this.pickupLockedUid = null;
+    this.autoOpenCooldown = 2.6;
+    this.callbacks.onCloseDialogue();
+  }
+
+  private removeStreetPassengerImmediately(uid: string, x: number, z: number): void {
+    this.pickedUpUids.add(uid);
+    this.waitingPassengers = this.waitingPassengers.filter(
+      (p) => p.uid !== uid && Math.hypot(p.x - x, p.z - z) > 8.5
+    );
+  }
+
+  private openPickupDialogue(wp: WaitingPassenger): void {
+    if (
+      this.dialogueActive ||
+      this.activeRide ||
+      this.pickupLockedUid === wp.uid ||
+      this.pickedUpUids.has(wp.uid)
+    ) {
+      return;
+    }
+    this.dialogueActive = true;
+    this.pickupLockedUid = wp.uid;
+    this.incomingRadioCall = null;
+    this.playerSpeed *= 0.2;
+    this.currentDialogueTurn = 0;
+
+    const arch = wp.archetype;
+    const pickupName = getDistrictById(wp.pickupDistrict).name;
+    const destName = getDistrictById(wp.dropoffDistrict).name;
+    const greetingTemplate = arch.greetings[Math.floor(Math.random() * arch.greetings.length)];
+    const rawGreeting = formatDistrictText(greetingTemplate, wp.dropoffDistrict);
+    const memory = this.profile.conversationMemory[arch.id];
+    const greeting = buildReturningGreeting(arch, memory, rawGreeting);
+
+    sound.playDialogPop();
+    speakTurkish(greeting, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
+
+    const choices: DialogueChoice[] = [
+      {
+        id: 'c1',
+        label: arch.pickupChoices.accept,
+        tone: 'accept',
+        reply: arch.pickupChoices.acceptReply,
+        moodAfter: 'happy',
+        satisfactionDelta: 10,
+        acceptsRide: true,
+      },
+      {
+        id: 'c2',
+        label: arch.pickupChoices.politeReject,
+        tone: 'polite_reject',
+        reply: arch.pickupChoices.politeRejectReply,
+        moodAfter: 'neutral',
+        satisfactionDelta: 0,
+        acceptsRide: false,
+      },
+      {
+        id: 'c3',
+        label: arch.pickupChoices.sassyReject,
+        tone: 'sassy_reject',
+        reply: arch.pickupChoices.sassyRejectReply,
+        moodAfter: 'shocked',
+        satisfactionDelta: -10,
+        acceptsRide: false,
+      },
+      {
+        id: 'c4',
+        label: arch.pickupChoices.shortReject,
+        tone: 'short_reject',
+        reply: arch.pickupChoices.shortRejectReply,
+        moodAfter: 'annoyed',
+        satisfactionDelta: -5,
+        acceptsRide: false,
+      },
+    ];
+
+    let accepted = false;
+    let initialSatisfaction = 75;
+    const pickedTopics: string[] = [];
+
+    const finalizeRideAccept = () => {
+      this.removeStreetPassengerImmediately(wp.uid, wp.x, wp.z);
+      this.activeRide = {
+        uid: wp.uid,
+        archetype: arch,
+        career: 'taxi',
+        pickupDistrict: wp.pickupDistrict,
+        dropoffDistrict: wp.dropoffDistrict,
+        pickupX: wp.x,
+        pickupZ: wp.z,
+        dropoffX: wp.dropoffX,
+        dropoffZ: wp.dropoffZ,
+        phase: 'carrying',
+        distanceKm: wp.distanceKm,
+        estimatedFare: wp.estimatedFare,
+        meterFare: 38, // Ankara taxi opening fare
+        fixedFare: wp.estimatedFare,
+        satisfaction: initialSatisfaction,
+        startTime: this.elapsedSec,
+        topicsAsked: 0,
+        chattedCount: 0,
+        sessionTopics: pickedTopics,
+      };
+      this.updateNavigationRoute(true);
+      const distInfo = this.gpsState ? ` (${this.gpsState.remainingDistanceText} · ${this.gpsState.etaText})` : '';
+      this.callbacks.onToast(`${arch.name} bindi! ${destName} rotası başlatıldı${distInfo}.`, 'dark');
+      if ((wp.pickupDistrict === 'ulus' || wp.pickupDistrict === 'tunali') && !this.rival && Math.random() < 0.22) {
+        this.nextRivalCheckSec = this.elapsedSec + 5;
+      }
+      this.pushHudSnapshot();
+    };
+
+    const memoryHint = memory && memory.ridesCount > 0 ? ` · Tanıdık yolcu (${memory.ridesCount}. sefer)` : '';
+    const session: DialogueSession = {
+      kind: 'pickup',
+      locationCaption: `${pickupName.toLocaleUpperCase('tr-TR')}, KALDIRIMDA EL SALLAYAN ${arch.roleTitle.toLocaleUpperCase('tr-TR')}.`,
+      speakerName: arch.name,
+      speakerPortrait: arch.portrait,
+      speakerMood: memory?.lastMood === 'happy' ? 'happy' : 'neutral',
+      driverMood: 'neutral',
+      text: greeting,
+      subInfo: `Mesafe: ${wp.distanceKm.toFixed(1).replace('.', ',')} km · Tahmini ₺${wp.estimatedFare} (${this.getTrafficLabel()})${memoryHint}`,
+      choices,
+      allowFreeChat: this.profile.voice.freeChatEnabled,
+      awaitingContinue: false,
+      passengerArchetype: arch,
+      waitingUid: wp.uid,
+      onSelectChoice: (choice) => {
+        accepted = Boolean(choice.acceptsRide);
+        if (accepted) {
+          // Immediately remove street passenger model, selection ring & marker on acceptance!
+          this.removeStreetPassengerImmediately(wp.uid, wp.x, wp.z);
+        }
+        initialSatisfaction = Math.max(40, Math.min(95, 75 + choice.satisfactionDelta));
+        session.text = choice.reply;
+        session.speakerMood = choice.moodAfter;
+        session.driverMood = accepted ? 'happy' : 'smug';
+        session.awaitingContinue = true;
+        speakTurkish(choice.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
+        this.callbacks.onOpenDialogue({ ...session });
+      },
+      onFreeMessage: (msg) => {
+        this.currentDialogueTurn++;
+        const res = evaluateFreeConversation(msg, arch, {
+          phase: 'pickup',
+          destinationId: wp.dropoffDistrict,
+          trafficLabel: this.getTrafficLabel(),
+          learnedResponses: this.profile.learnedResponses,
+          turnCount: this.currentDialogueTurn,
+          memory,
+          sessionTopics: pickedTopics,
+        });
+        if (res.topicTag && !pickedTopics.includes(res.topicTag)) pickedTopics.push(res.topicTag);
+        if (res.intent === 'accept') {
+          accepted = true;
+          this.removeStreetPassengerImmediately(wp.uid, wp.x, wp.z);
+          initialSatisfaction = Math.min(95, 78 + res.satisfactionDelta);
+          session.awaitingContinue = true;
+        } else if (res.intent === 'reject') {
+          accepted = false;
+          session.awaitingContinue = true;
+        }
+        session.text = res.reply;
+        session.speakerMood = res.mood;
+        session.driverMood = res.satisfactionDelta >= 0 ? 'happy' : 'annoyed';
+        if (res.matchedLearned) {
+          session.subInfo = `Öğretilen cevap kullanıldı · Mesafe: ${wp.distanceKm.toFixed(1).replace('.', ',')} km`;
+        }
+        speakTurkish(res.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
+        this.callbacks.onOpenDialogue({ ...session });
+      },
+      onContinue: () => {
+        this.closeDialogue();
+        if (accepted) {
+          finalizeRideAccept();
+        } else {
+          this.waitingPassengers = this.waitingPassengers.filter((p) => p.uid !== wp.uid);
+          this.spawnWaitingPassenger(false);
+        }
+      },
+    };
+
+    this.callbacks.onOpenDialogue(session);
+  }
+
+  private loop = (nowMs: number): void => {
+    if (!this.running) return;
+    this.rafId = requestAnimationFrame(this.loop);
+
+    // Battery saver: skip simulation & GPU draw when tab/app is backgrounded
+    if (this.tabHidden) return;
+
+    const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
+    this.lastFrameMs = nowMs;
+
+    if (!this.paused && !this.dialogueActive) {
+      this.stepSimulation(dt);
+    }
+
+    const dest = this.getCurrentDestinationVisual();
+    this.renderer.render({
+      dt,
+      elapsedSec: this.elapsedSec,
+      timeMinutes: this.timeMinutes,
+      weather: this.weather,
+      playerX: this.playerX,
+      playerZ: this.playerZ,
+      playerAngle: this.playerAngle,
+      playerSteer: this.playerSteer,
+      playerSpeed: this.playerSpeed,
+      nitroActive: this.nitroActive,
+      headlightFlash: this.getHeadlightFlashIntensity(),
+      career: this.career,
+      vehicle: this.getActiveVehicle(),
+      cameraSettings: this.profile.camera,
+      trafficCars: this.trafficCars,
+      pedestrians: this.pedestrians,
+      waitingPassengers: this.waitingPassengers,
+      destination: dest,
+      activeRoute: this.getActiveRoute(),
+      routeColor: this.getCurrentRouteColor(),
+      rivalCar: this.rival
+        ? { x: this.rival.carX, z: this.rival.carZ, angle: this.rival.carAngle, isTagRival: this.rival.isTagRival }
+        : null,
+      safeZone: this.rival ? { x: this.rival.safeZoneX, z: this.rival.safeZoneZ, radius: 14 } : null,
+    });
+
+    if (nowMs - this.lastMinimapPush > 33) {
+      this.lastMinimapPush = nowMs;
+      this.callbacks.onMinimapTick?.(this.elapsedSec);
+    }
+
+    if (nowMs - this.lastHudPush > 110) {
+      this.lastHudPush = nowMs;
+      this.pushHudSnapshot();
+    }
+  };
+
+  private stepSimulation(dt: number): void {
+    this.elapsedSec += dt;
+    if (this.bumpCooldown > 0) this.bumpCooldown -= dt;
+    if (this.radarCooldown > 0) this.radarCooldown -= dt;
+    if (this.autoOpenCooldown > 0) this.autoOpenCooldown -= dt;
+
+    // 1. Ankara Clock
+    const prevTime = this.timeMinutes;
+    this.timeMinutes += dt * 1.35;
+    if (this.sessionMode === 'quick' && this.timeMinutes >= 1380) {
+      this.finishQuickDay();
+      return;
+    }
+    if (this.timeMinutes >= 1440) {
+      this.timeMinutes -= 1440;
+      this.lastPlateRentalHour = 0;
+      this.lastStandFeeHour = 0;
+    }
+    this.checkTimeAndExpenseEvents(prevTime, this.timeMinutes);
+
+    // 2. Ankara Weather Moods (Clear / Ayaz / Rain!)
+    if (this.elapsedSec >= this.nextWeatherChangeSec) {
+      const moods: WeatherMood[] = ['clear', 'ayaz', 'rain'];
+      const others = moods.filter((m) => m !== this.weather);
+      this.weather = others[Math.floor(Math.random() * others.length)];
+      this.nextWeatherChangeSec = this.elapsedSec + 65 + Math.random() * 35;
+      const msg =
+        this.weather === 'rain'
+          ? 'Angara yağmuru başladı! Yolcu talebi ve ücretler arttı!'
+          : this.weather === 'ayaz'
+          ? 'Meşhur Angara ayazı çöktü! Hele bi kaloriferi aç gardaş, sıcak yolculuklar.'
+          : 'Hava açtı, Ankara güneşi bulvarları aydınlatıyor!';
+      this.callbacks.onToast(msg, 'dark');
+    }
+
+    // 3. Player arcade driving
+    this.updatePlayerMovement(dt);
+
+    // 4. District, Street Name & Iconic Landmark Discovery!
+    const curDistrict = getDistrictAtPosition(this.playerX, this.playerZ);
+    if (!this.profile.discoveredDistricts.includes(curDistrict.id)) {
+      this.profile.discoveredDistricts.push(curDistrict.id);
+      this.profile.xp += 25;
+      this.callbacks.onToast(`Yeni Ankara semti keşfedildi: ${curDistrict.name}! (+25 XP)`, 'gold');
+      saveProfile(this.profile);
+    }
+
+    if (this.elapsedSec - this.lastRoadLookupSec > 0.45) {
+      this.lastRoadLookupSec = this.elapsedSec;
+      this.currentRoadName = getRoadNameAt(this.playerX, this.playerZ);
+    }
+
+    this.checkLandmarkDiscovery();
+    this.updateNavigationRoute(false);
+
+    // 5. Speed radar traps
+    this.checkRadarTraps();
+
+    // 6. AI Traffic & Pedestrians
+    this.updateTraffic(dt);
+    this.updatePedestrians(dt);
+
+    // 7. Active Ride
+    this.updateActiveRide(dt);
+
+    // 8. Passenger & Multi-Offer TAG Spawns
+    this.updateSpawns();
+
+    // 9. Rival Taxi Encounters
+    this.updateRivalEncounter(dt);
+
+    // 10. Road Events
+    this.updateRoadEvents();
+  }
+
+  private updatePlayerMovement(dt: number): void {
+    const veh = this.getActiveVehicle();
+    const driving = this.profile.driving ?? { steeringSensitivity: 0.85, drivingAssist: true };
+    let throttle = 0;
+    let steerInput = 0;
+    let usingTouch = false;
+
+    const kbFwd = this.keys.has('KeyW') || this.keys.has('ArrowUp');
+    const kbBack = this.keys.has('KeyS') || this.keys.has('ArrowDown');
+    const kbLeft = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
+    const kbRight = this.keys.has('KeyD') || this.keys.has('ArrowRight');
+    const kbNitro = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('Space');
+
+    if (kbFwd) throttle += 1;
+    if (kbBack) throttle -= 1;
+    if (kbLeft) steerInput += 1;
+    if (kbRight) steerInput -= 1;
+
+    if (this.touchActive) {
+      const mag = Math.hypot(this.touchDirX, this.touchDirY);
+      const deadzone = 0.1;
+      if (mag > deadzone) {
+        usingTouch = true;
+        const effMag = Math.min(1, (mag - deadzone) / (1 - deadzone));
+        if (this.profile.camera.followHeading) {
+          // Account for user's custom camera rotation angle so screen drag always matches visual direction!
+          const rotRad = ((this.profile.camera.rotation ?? 0) * Math.PI) / 180;
+          const cosRot = Math.cos(rotRad);
+          const sinRot = Math.sin(rotRad);
+          const localX = this.touchDirX * cosRot + this.touchDirY * sinRot;
+          const localY = -this.touchDirX * sinRot + this.touchDirY * cosRot;
+          const upAmt = -localY;
+
+          if (upAmt >= -0.24) {
+            // Smooth forward drive with responsive tight-turn speed easing for easy U-turns & intersections
+            const clampedX = Math.max(-1, Math.min(1, localX));
+            const adjX = Math.abs(clampedX) < 0.06 ? 0 : (Math.abs(clampedX) - 0.06) / 0.94;
+            steerInput = -Math.sign(clampedX) * Math.pow(adjX, 1.2);
+            const hardTurnEase = adjX > 0.72 ? 0.68 : adjX > 0.45 ? 0.86 : 1.0;
+            throttle = Math.min(1, (0.28 + effMag * 0.76) * hardTurnEase);
+          } else {
+            // Clean braking & nimble reverse steering for quick 3-point turns
+            throttle = -Math.min(1, ((-upAmt - 0.24) / 0.76) * 0.85 + 0.2);
+            steerInput = -Math.max(-0.85, Math.min(0.85, localX * 0.85));
+          }
+        } else {
+          // Fixed-camera mode: exact camera-basis screen-to-world direction vector!
+          // Camera looks along (-sin(camYaw), -cos(camYaw)); screen right is (cos(camYaw), -sin(camYaw)).
+          const camYaw = this.renderer.getCameraYaw();
+          const worldDirX = this.touchDirX * Math.cos(camYaw) + this.touchDirY * Math.sin(camYaw);
+          const worldDirZ = -this.touchDirX * Math.sin(camYaw) + this.touchDirY * Math.cos(camYaw);
+          const desiredWorldAngle = Math.atan2(worldDirX, worldDirZ);
+
+          let diff = desiredWorldAngle - this.playerAngle;
+          while (diff > Math.PI) diff -= Math.PI * 2;
+          while (diff < -Math.PI) diff += Math.PI * 2;
+
+          const absDiff = Math.abs(diff);
+          if (absDiff < 0.04) {
+            steerInput = 0;
+          } else {
+            steerInput = Math.sign(diff) * Math.min(1, Math.pow(absDiff / 0.82, 0.85));
+          }
+          // Ease speed neatly on sharp 90°-180° turns so U-turns pivot inside a single street width!
+          const cornerSlow = absDiff > 1.45 ? 0.42 : absDiff > 0.8 ? 0.68 : 1.0;
+          throttle = Math.min(1, (0.26 + effMag * 0.78) * cornerSlow);
+        }
+      }
+    }
+
+    const wantsNitro = (this.nitroPressed || kbNitro) && throttle >= 0 && this.nitroCharge > 4;
+    if (wantsNitro) {
+      this.nitroActive = true;
+      this.nitroCharge = Math.max(0, this.nitroCharge - dt * 36);
+      if (throttle < 0.82) throttle = 1;
+    } else {
+      this.nitroActive = false;
+      this.nitroCharge = Math.min(100, this.nitroCharge + dt * 12);
+    }
+
+    // Smooth throttle response for comfortable acceleration and braking
+    const throttleRate = throttle < 0 ? 15 : 9.5;
+    this.smoothThrottle += (throttle - this.smoothThrottle) * (1 - Math.exp(-throttleRate * dt));
+
+    const maxSpd = veh.topSpeed * 1.16 * (this.nitroActive ? veh.nitroPower : 1);
+    const accelRate = veh.accel * 1.06 * (this.nitroActive ? 1.48 : 1);
+
+    if (throttle > 0.02) {
+      this.brakeHoldTimer = 0;
+      if (this.playerSpeed < -0.5) {
+        // Quick smooth recovery out of reverse
+        this.playerSpeed += accelRate * 2.1 * dt;
+      } else {
+        this.playerSpeed += Math.max(0.15, this.smoothThrottle) * accelRate * dt;
+      }
+    } else if (throttle < -0.02) {
+      if (this.playerSpeed > 0.6) {
+        // Strong, controlled braking without sudden spinout
+        this.playerSpeed = Math.max(0, this.playerSpeed - accelRate * 2.35 * dt);
+        this.brakeHoldTimer = 0.16;
+      } else if (this.brakeHoldTimer > 0) {
+        // Brief pause at 0 km/h so stopping at passengers doesn't accidentally slingshot into reverse
+        this.playerSpeed = 0;
+        this.brakeHoldTimer = Math.max(0, this.brakeHoldTimer - dt);
+      } else {
+        this.playerSpeed += throttle * accelRate * 0.55 * dt;
+      }
+    } else {
+      this.brakeHoldTimer = 0;
+      let drag = 12.2 * dt;
+      // Gentle precision stop assist near waiting passengers or pickup/dropoff zones!
+      if (driving.drivingAssist && Math.abs(this.playerSpeed) > 0.2 && Math.abs(this.playerSpeed) < 16) {
+        let nearStopZone = false;
+        if (this.activeRide) {
+          const tx = this.activeRide.phase === 'going_to_pickup' ? this.activeRide.pickupX : this.activeRide.dropoffX;
+          const tz = this.activeRide.phase === 'going_to_pickup' ? this.activeRide.pickupZ : this.activeRide.dropoffZ;
+          if (Math.hypot(tx - this.playerX, tz - this.playerZ) < 22) nearStopZone = true;
+        } else if (this.career === 'taxi' && this.findNearestWaitingPassenger(13.5)) {
+          nearStopZone = true;
+        }
+        if (nearStopZone) drag += 13.5 * dt;
+      }
+      if (Math.abs(this.playerSpeed) <= drag) this.playerSpeed = 0;
+      else this.playerSpeed -= Math.sign(this.playerSpeed) * drag;
+    }
+
+    this.playerSpeed = Math.max(-8.5, Math.min(maxSpd, this.playerSpeed));
+
+    // Tight arcade turning radius for effortless U-turns & intersections + easy smooth maneuvering!
+    const steerSmoothRate = Math.abs(steerInput) > 0.05 ? 13.5 : 16.0;
+    this.playerSteer += (steerInput - this.playerSteer) * (1 - Math.exp(-steerSmoothRate * dt));
+
+    const absSpeed = Math.abs(this.playerSpeed);
+    // Nimble low-speed maneuverability: kicks in immediately by 0.4 u/s, full lock by 2.0 u/s for tight U-turns!
+    const lowSpeedRamp = absSpeed < 0.2 ? 0 : Math.min(1, 0.44 + absSpeed / 2.4);
+    // Tighter turning radius at urban cornering/U-turn speeds (0..13 u/s) while keeping highway cruising calm!
+    const lowSpeedTurnBoost = 1 + (1 - Math.min(1, absSpeed / 13.5)) * 0.38;
+    const highSpeedStability = 1.06 - Math.min(0.42, Math.max(0, absSpeed - 12.5) * 0.017);
+    const reverseFlip = this.playerSpeed < -0.9 ? -1 : 1;
+
+    const sens = Math.max(0.45, Math.min(1.5, driving.steeringSensitivity));
+    // Crisp arcade turn rate (~2.25 - 3.2 rad/s at low/medium speed -> effortless U-turns!)
+    const baseTurnRate = Math.min(3.65, veh.handling * 0.8 * sens);
+    const angularDelta =
+      this.playerSteer * baseTurnRate * lowSpeedRamp * lowSpeedTurnBoost * highSpeedStability * reverseFlip * dt;
+    this.playerAngle += angularDelta;
+
+    // Optional Gentle Lane-Following Assistance (never resists intentional turns or U-turns!)
+    let lanePushX = 0;
+    let lanePushZ = 0;
+    if (driving.drivingAssist && this.playerSpeed > 2.8 && Math.abs(steerInput) < (usingTouch ? 0.16 : 0.14)) {
+      const seg = getNearestRoadSegment(this.playerX, this.playerZ);
+      const edge = seg.edge;
+      const distFromRoadCenter = Math.hypot(this.playerX - seg.projX, this.playerZ - seg.projZ);
+      if (distFromRoadCenter < edge.width * 0.68) {
+        // Choose road direction matching the vehicle's current heading
+        const dirA = edge.angle;
+        const dirB = edge.angle + Math.PI;
+        let diffA = dirA - this.playerAngle;
+        while (diffA > Math.PI) diffA -= Math.PI * 2;
+        while (diffA < -Math.PI) diffA += Math.PI * 2;
+        let diffB = dirB - this.playerAngle;
+        while (diffB > Math.PI) diffB -= Math.PI * 2;
+        while (diffB < -Math.PI) diffB += Math.PI * 2;
+        const roadDir = Math.abs(diffA) <= Math.abs(diffB) ? dirA : dirB;
+        const angErr = Math.abs(diffA) <= Math.abs(diffB) ? diffA : diffB;
+
+        // Only assist when already roughly aligned with the street (never fights sharp turns!)
+        if (Math.abs(angErr) < 0.56) {
+          const inputFade = 1 - Math.abs(steerInput) / (usingTouch ? 0.28 : 0.22);
+          const speedFade = Math.min(1, (this.playerSpeed - 2.2) / 9);
+          const w = inputFade * speedFade;
+          this.playerAngle += angErr * 1.9 * w * dt;
+
+          // Subtle centering into the widened right-hand lane
+          const laneOff = Math.min(3.4, edge.width * 0.25);
+          const rx = -Math.cos(roadDir);
+          const rz = Math.sin(roadDir);
+          const targetX = seg.projX + rx * laneOff;
+          const targetZ = seg.projZ + rz * laneOff;
+          const latErr = (targetX - this.playerX) * rx + (targetZ - this.playerZ) * rz;
+          const nudge = Math.max(-1.6, Math.min(1.6, latErr)) * 0.95 * w * dt;
+          lanePushX = rx * nudge;
+          lanePushZ = rz * nudge;
+        }
+      }
+    }
+
+    const dx = Math.sin(this.playerAngle) * this.playerSpeed * dt + lanePushX;
+    const dz = Math.cos(this.playerAngle) * this.playerSpeed * dt + lanePushZ;
+
+    const prevX = this.playerX;
+    const prevZ = this.playerZ;
+    // Sub-stepped Nitro-proof movement solver: prevents Nitro or fast driving from EVER crossing curbs, parks, grass, fountains or walls!
+    const totalStepDist = Math.hypot(dx, dz);
+    const subSteps = Math.max(1, Math.min(8, Math.ceil(totalStepDist / 0.85)));
+    const stepDx = dx / subSteps;
+    const stepDz = dz / subSteps;
+    const assistOn = this.profile.driving?.drivingAssist ?? true;
+    let hitCurbThisFrame = false;
+
+    for (let s = 0; s < subSteps; s++) {
+      this.playerX += stepDx;
+      this.playerZ += stepDz;
+      this.resolveBuildingCollisions();
+
+      const curb = constrainPointToDrivableRoad(this.playerX, this.playerZ, 0.9);
+      if (curb.clamped) {
+        this.playerX = curb.x;
+        this.playerZ = curb.z;
+        if (!hitCurbThisFrame) {
+          hitCurbThisFrame = true;
+          // Smooth curb guidance: deflects vehicle gently back parallel to the road without trapping or spinning!
+          const fwdX = Math.sin(this.playerAngle);
+          const fwdZ = Math.cos(this.playerAngle);
+          const intoCurb = -(fwdX * curb.nx + fwdZ * curb.nz) * Math.sign(this.playerSpeed || 1);
+          if (intoCurb > 0.08 && Math.abs(this.playerSpeed) > 1.0) {
+            const tangX = -curb.nz;
+            const tangZ = curb.nx;
+            const alignSign = fwdX * tangX + fwdZ * tangZ >= 0 ? 1 : -1;
+            const tangAngle = Math.atan2(tangX * alignSign, tangZ * alignSign);
+            let adiff = tangAngle - this.playerAngle;
+            while (adiff > Math.PI) adiff -= Math.PI * 2;
+            while (adiff < -Math.PI) adiff += Math.PI * 2;
+            this.playerAngle += adiff * (assistOn ? 0.3 : 0.18);
+          }
+          // Smooth curb glide damping (keeps car strictly on asphalt without snagging momentum!)
+          this.playerSpeed *= intoCurb > 0.55 ? 0.85 : 0.96;
+        }
+      }
+    }
+
+    const moved = Math.hypot(this.playerX - prevX, this.playerZ - prevZ);
+
+    // Fuel consumption (TAG civilian vehicles have slightly lower fuel cost than heavy yellow taxis!)
+    this.fuelDistanceAccum += moved;
+    const baseFuelDist = this.difficulty === 'easy' ? 145 : this.difficulty === 'hard' ? 100 : 120;
+    const fuelThreshold = this.career === 'tag' ? baseFuelDist * 1.15 : baseFuelDist;
+    if (this.fuelDistanceAccum >= fuelThreshold) {
+      this.fuelDistanceAccum = 0;
+      const fuelCost = this.career === 'taxi' ? 10 : 8;
+      this.recordExpense('fuel', fuelCost, 'Yakıt', '#ffffff');
+    }
+
+    // Periodic Vehicle Maintenance cost (higher on Taxi than TAG)
+    this.lastMaintenanceDist += moved;
+    const maintDist = this.career === 'taxi' ? 390 : 480;
+    if (this.lastMaintenanceDist >= maintDist) {
+      this.lastMaintenanceDist = 0;
+      const maintCost = this.career === 'taxi' ? 22 : 14;
+      this.recordExpense('maintenance', maintCost, 'Bakım', '#ffd070');
+      this.callbacks.onToast(`Araç periyodik bakımı yapıldı (-₺${maintCost}).`, 'dark');
+    }
+
+    sound.tickEngine(Math.abs(this.playerSpeed) / veh.topSpeed, this.nitroActive);
+  }
+
+  private checkLandmarkDiscovery(): void {
+    let nearId = '';
+    for (let i = 0; i < ANKARA_LANDMARKS.length; i++) {
+      const lm = ANKARA_LANDMARKS[i];
+      const dist = Math.hypot(this.playerX - lm.x, this.playerZ - lm.z);
+      if (dist <= lm.discoveryRadius) {
+        nearId = lm.id;
+        const already = this.profile.discoveredLandmarks.includes(lm.id);
+        if (!already) {
+          this.profile.discoveredLandmarks.push(lm.id);
+          this.profile.xp += 40;
+          saveProfile(this.profile);
+          this.callbacks.onProfileChanged(this.profile);
+          sound.playCash();
+          this.emitFloat(`${lm.name} +40 XP`, lm.x, lm.z, '#ffda47');
+          this.callbacks.onLandmarkDiscovered?.(lm, true);
+        } else if (this.lastNearbyLandmarkId !== lm.id) {
+          this.callbacks.onLandmarkDiscovered?.(lm, false);
+        }
+        break;
+      }
+    }
+    this.lastNearbyLandmarkId = nearId;
+  }
+
+  private applySlidingCollisionImpulse(nx: number, nz: number, assist: boolean): void {
+    const fwdX = Math.sin(this.playerAngle);
+    const fwdZ = Math.cos(this.playerAngle);
+    const intoWallDot = -(fwdX * nx + fwdZ * nz) * Math.sign(this.playerSpeed || 1);
+
+    if (assist && intoWallDot > 0.15 && Math.abs(this.playerSpeed) > 1.5) {
+      // Gently steer nose parallel to the obstacle boundary so player slides smoothly off minor rubs
+      const tang1X = -nz;
+      const tang1Z = nx;
+      const alignSign = fwdX * tang1X + fwdZ * tang1Z >= 0 ? 1 : -1;
+      const tangAngle = Math.atan2(tang1X * alignSign, tang1Z * alignSign);
+      let adiff = tangAngle - this.playerAngle;
+      while (adiff > Math.PI) adiff -= Math.PI * 2;
+      while (adiff < -Math.PI) adiff += Math.PI * 2;
+      this.playerAngle += adiff * 0.22;
+    }
+
+    if (Math.abs(this.playerSpeed) > 21 && intoWallDot > 0.45 && this.bumpCooldown <= 0) {
+      this.bumpCooldown = 1.35;
+      this.playerSpeed *= 0.6;
+      sound.playBump();
+      this.onMinorCrash();
+    } else {
+      // Gentle scrape damping — keeps vehicle controllable while solidly blocking entry!
+      this.playerSpeed *= intoWallDot > 0.5 ? 0.78 : 0.93;
+    }
+  }
+
+  private resolveBuildingCollisions(): void {
+    this.playerX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, this.playerX));
+    this.playerZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, this.playerZ));
+
+    const carRadius = 1.55;
+    const assist = this.profile.driving?.drivingAssist ?? true;
+
+    // 2-pass solid collision solver covering BOTH buildings AND all landmark monuments/fountains!
+    for (let pass = 0; pass < 2; pass++) {
+      let collided = false;
+
+      // 1. Solid Landmark Colliders (Hitit Güneş Kursu fountain, Ulus Zafer plinth, Atakule, Anıtkabir, ponds, etc.)
+      const nearLandmarks = getLandmarkCollidersNear(this.playerX, this.playerZ, 44);
+      for (let i = 0; i < nearLandmarks.length; i++) {
+        const c = nearLandmarks[i];
+        const dx = this.playerX - c.x;
+        const dz = this.playerZ - c.z;
+        if (c.shape === 'circle') {
+          const minR = c.radius + carRadius;
+          const d2 = dx * dx + dz * dz;
+          if (d2 < minR * minR) {
+            const dist = Math.sqrt(d2);
+            const nx = dist > 1e-4 ? dx / dist : 1;
+            const nz = dist > 1e-4 ? dz / dist : 0;
+            const pen = minR - dist;
+            this.playerX += nx * pen;
+            this.playerZ += nz * pen;
+            collided = true;
+            if (pass === 0) this.applySlidingCollisionImpulse(nx, nz, assist);
+          }
+        } else {
+          const hw = (c.hw ?? c.radius) + carRadius;
+          const hd = (c.hd ?? c.radius) + carRadius;
+          if (Math.abs(dx) < hw && Math.abs(dz) < hd) {
+            const penX = hw - Math.abs(dx);
+            const penZ = hd - Math.abs(dz);
+            let nx = 0;
+            let nz = 0;
+            if (penX < penZ) {
+              nx = Math.sign(dx || 1);
+              this.playerX += nx * penX;
+            } else {
+              nz = Math.sign(dz || 1);
+              this.playerZ += nz * penZ;
+            }
+            collided = true;
+            if (pass === 0) this.applySlidingCollisionImpulse(nx, nz, assist);
+          }
+        }
+      }
+
+      // 2. Building Footprints (real OSM buildings + comic road-aligned infill buildings)
+      const nearBldgs = getBuildingsNear(this.playerX, this.playerZ);
+      for (let i = 0; i < nearBldgs.length; i++) {
+        const b = nearBldgs[i];
+        const dx = this.playerX - b.x;
+        const dz = this.playerZ - b.z;
+        const maxR = Math.hypot(b.w, b.d) * 0.5 + carRadius;
+        if (dx * dx + dz * dz > maxR * maxR) continue;
+
+        // Transform player into building's local oriented frame
+        const cosR = Math.cos(b.rot);
+        const sinR = Math.sin(b.rot);
+        const lx = dx * cosR + dz * sinR;
+        const lz = -dx * sinR + dz * cosR;
+        const hw = b.w * 0.5 + carRadius;
+        const hd = b.d * 0.5 + carRadius;
+
+        if (Math.abs(lx) < hw && Math.abs(lz) < hd) {
+          const penX = hw - Math.abs(lx);
+          const penZ = hd - Math.abs(lz);
+          let pushLx = 0;
+          let pushLz = 0;
+          if (penX < penZ) pushLx = Math.sign(lx || 1) * penX;
+          else pushLz = Math.sign(lz || 1) * penZ;
+
+          const worldPushX = pushLx * cosR - pushLz * sinR;
+          const worldPushZ = pushLx * sinR + pushLz * cosR;
+          this.playerX += worldPushX;
+          this.playerZ += worldPushZ;
+
+          const pushLen = Math.hypot(worldPushX, worldPushZ) || 1;
+          collided = true;
+          if (pass === 0) this.applySlidingCollisionImpulse(worldPushX / pushLen, worldPushZ / pushLen, assist);
+        }
+      }
+
+      if (!collided) break;
+    }
+  }
+
+  private onMinorCrash(): void {
+    const repairCost = this.career === 'taxi' ? 12 : 8;
+    this.recordExpense('maintenance', repairCost, 'Hasar', '#ff8b7b');
+    if (this.activeRide && this.activeRide.phase === 'carrying') {
+      this.activeRide.satisfaction = Math.max(15, this.activeRide.satisfaction - 7);
+      const quips = [
+        'Yavaş kaptan, böbrek taşları düştü!',
+        'Aman abi, tampon gitti!',
+        'Kemer sıkı da yine de dikkat et kaptan!',
+      ];
+      this.callbacks.onToast(`${this.activeRide.archetype.name}: "${quips[Math.floor(Math.random() * quips.length)]}"`, 'red');
+    }
+  }
+
+  private checkRadarTraps(): void {
+    if (this.radarCooldown > 0) return;
+    const speedKmh = Math.abs(this.playerSpeed) * 2.55;
+    for (const r of RADAR_ZONES) {
+      if (Math.hypot(this.playerX - r.x, this.playerZ - r.z) < 8.5 && speedKmh > r.speedLimitKmh) {
+        this.radarCooldown = 6.5;
+        const fine = 55;
+        sound.playRadarBeep();
+        this.recordExpense('fines', fine, 'RADAR', '#ff5959');
+        this.callbacks.onToast(`RADAR! ${r.roadName} hız sınırı aşıldı (-₺${fine})`, 'red');
+        break;
+      }
+    }
+  }
+
+  private pickNearbyOsmEdge(minDist: number, maxDist: number): number {
+    // Sample nearby edges fast by probing random edges or stepping from player's road node
+    const startNode = getNearestRoadNode(this.playerX, this.playerZ);
+    const nearby: number[] = [];
+    for (let attempt = 0; attempt < 36; attempt++) {
+      // Short random walk of 3..14 hops from player's road node -> guaranteed connected & nearby!
+      let cur = startNode;
+      let lastEdge = -1;
+      const hops = 3 + Math.floor(Math.random() * 12);
+      for (let h = 0; h < hops; h++) {
+        const adj = OSM_ADJ[cur];
+        if (!adj || adj.length === 0) break;
+        const pick = adj[Math.floor(Math.random() * adj.length)];
+        lastEdge = pick.edgeId;
+        cur = pick.to;
+      }
+      if (lastEdge >= 0) {
+        const e = OSM_EDGES[lastEdge];
+        const d = Math.hypot(e.mx - this.playerX, e.mz - this.playerZ);
+        if (d >= minDist && d <= maxDist && e.length >= 10) {
+          nearby.push(lastEdge);
+          if (nearby.length >= 6) break;
+        }
+      }
+    }
+    if (nearby.length > 0) return nearby[Math.floor(Math.random() * nearby.length)];
+    return Math.floor(Math.random() * OSM_EDGES.length);
+  }
+
+  private initPedestrians(): void {
+    this.pedestrians = [];
+    this.recenterPedestriansAroundPlayer();
+  }
+
+  private recenterPedestriansAroundPlayer(): void {
+    const colors = ['#d94f3d', '#3e78b2', '#529457', '#d99e2b', '#87519c', '#384654', '#c96f4b'];
+    const targetCount = 34;
+    while (this.pedestrians.length < targetCount) {
+      const i = this.pedestrians.length;
+      const eid = this.pickNearbyOsmEdge(16, 175);
+      const e = OSM_EDGES[eid];
+      const side = i % 2 === 0 ? 1 : -1;
+      const nx = Math.cos(e.angle) * (e.width * 0.5 + 1.2) * side;
+      const nz = -Math.sin(e.angle) * (e.width * 0.5 + 1.2) * side;
+      const startX = e.ax + nx;
+      const startZ = e.az + nz;
+      const endX = e.bx + nx;
+      const endZ = e.bz + nz;
+      this.pedestrians.push({
+        id: this.nextEntityId++,
+        startX,
+        startZ,
+        endX,
+        endZ,
+        x: startX,
+        z: startZ,
+        t: Math.random(),
+        dir: Math.random() > 0.5 ? 1 : -1,
+        speed: (2.2 + Math.random() * 1.4) / Math.max(10, e.length),
+        color: colors[i % colors.length],
+        phase: Math.random() * 6,
+      });
+    }
+  }
+
+  private updatePedestrians(dt: number): void {
+    for (const p of this.pedestrians) {
+      p.t += p.dir * p.speed * dt;
+      if (p.t >= 1) {
+        p.t = 1;
+        p.dir = -1;
+      } else if (p.t <= 0) {
+        p.t = 0;
+        p.dir = 1;
+      }
+      p.x = p.startX + (p.endX - p.startX) * p.t;
+      p.z = p.startZ + (p.endZ - p.startZ) * p.t;
+      p.phase += dt * 7;
+
+      // Recycle pedestrians that drift far away into the player's current Ankara district
+      if (Math.hypot(p.x - this.playerX, p.z - this.playerZ) > 250) {
+        const eid = this.pickNearbyOsmEdge(45, 175);
+        const e = OSM_EDGES[eid];
+        const side = p.id % 2 === 0 ? 1 : -1;
+        const nx = Math.cos(e.angle) * (e.width * 0.5 + 1.2) * side;
+        const nz = -Math.sin(e.angle) * (e.width * 0.5 + 1.2) * side;
+        p.startX = e.ax + nx;
+        p.startZ = e.az + nz;
+        p.endX = e.bx + nx;
+        p.endZ = e.bz + nz;
+        p.t = 0.5;
+        p.speed = (2.2 + Math.random() * 1.4) / Math.max(10, e.length);
+      }
+    }
+  }
+
+  private placeTrafficCarOnEdge(car: TrafficCarEntity, edgeId: number, forward: boolean): void {
+    let chosenEdge = edgeId;
+    let chosenForward = forward;
+    let chosenT = 0.15 + Math.random() * 0.7;
+
+    // Try candidate spots so newly spawned/recycled NPC cars NEVER overlap each other or the player!
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const e = OSM_EDGES[chosenEdge];
+      if (e) {
+        const u = chosenForward ? e.u : e.v;
+        const v = chosenForward ? e.v : e.u;
+        const na = OSM_NODES[u];
+        const nb = OSM_NODES[v];
+        if (na && nb) {
+          const ang = Math.atan2(nb.x - na.x, nb.z - na.z);
+          const laneOff = Math.min(3.55, Math.max(1.85, e.width * 0.25));
+          const tx = na.x + (nb.x - na.x) * chosenT - Math.cos(ang) * laneOff;
+          const tz = na.z + (nb.z - na.z) * chosenT + Math.sin(ang) * laneOff;
+          const farFromPlayer = Math.hypot(tx - this.playerX, tz - this.playerZ) > 38;
+          if (farFromPlayer && this.isTrafficPositionClear(tx, tz, car.id, 26.0)) {
+            break;
+          }
+        }
+      }
+      chosenEdge = this.pickNearbyOsmEdge(55, 250);
+      chosenForward = Math.random() > 0.5;
+      chosenT = 0.12 + Math.random() * 0.76;
+    }
+
+    const e = OSM_EDGES[chosenEdge];
+    car.edgeId = chosenEdge;
+    car.fromNode = chosenForward ? e.u : e.v;
+    car.toNode = chosenForward ? e.v : e.u;
+    car.t = chosenT;
+    const na = OSM_NODES[car.fromNode];
+    const nb = OSM_NODES[car.toNode];
+    const ang = Math.atan2(nb.x - na.x, nb.z - na.z);
+    // Drive neatly in widened right-hand Turkish traffic lane (comfortable room for passing!)
+    const laneOff = Math.min(3.55, Math.max(1.85, e.width * 0.25));
+    const rx = -Math.cos(ang) * laneOff;
+    const rz = Math.sin(ang) * laneOff;
+    car.x = na.x + (nb.x - na.x) * car.t + rx;
+    car.z = na.z + (nb.z - na.z) * car.t + rz;
+    car.angle = ang;
+    car.maxSpeed = (e.clsCode >= 4 ? 21 : e.clsCode >= 2 ? 15.5 : 11.5) + Math.random() * 3.5;
+    car.speed = car.maxSpeed * 0.65;
+    car.yieldTimer = 0;
+    car.yieldOffset = 0;
+    car.targetYieldOffset = 0;
+    car.yieldBoost = 1;
+    car.stuckTimer = 0;
+  }
+
+  private syncTrafficPool(desiredCount: number): void {
+    let policeCount = this.trafficCars.filter((c) => c.isPolice).length;
+    const desiredPolice = 2;
+    while (this.trafficCars.length < desiredCount) {
+      const isPolice = policeCount < desiredPolice;
+      if (isPolice) policeCount++;
+      const isTaxi = !isPolice && Math.random() < 0.22;
+      const car: TrafficCarEntity = {
+        id: this.nextEntityId++,
+        edgeId: 0,
+        fromNode: 0,
+        toNode: 1,
+        t: 0.5,
+        x: this.playerX,
+        z: this.playerZ,
+        angle: 0,
+        speed: 10,
+        maxSpeed: 15,
+        color: isPolice ? '#f5f8fc' : isTaxi ? '#f4c01e' : TRAFFIC_COLORS[Math.floor(Math.random() * TRAFFIC_COLORS.length)],
+        isTaxi,
+        isPolice,
+        yieldTimer: 0,
+        yieldOffset: 0,
+        targetYieldOffset: 0,
+        yieldBoost: 1,
+        stuckTimer: 0,
+      };
+      const eid = this.pickNearbyOsmEdge(44, 250);
+      this.placeTrafficCarOnEdge(car, eid, Math.random() > 0.5);
+      this.trafficCars.push(car);
+    }
+    if (this.trafficCars.length > desiredCount) {
+      this.trafficCars.length = desiredCount;
+    }
+  }
+
+  private updateTraffic(dt: number): void {
+    for (const car of this.trafficCars) {
+      // Recycle distant cars smoothly outside visible range so Ankara stays lively without popping!
+      const pDist = Math.hypot(this.playerX - car.x, this.playerZ - car.z);
+      if (pDist > 335) {
+        const eid = this.pickNearbyOsmEdge(125, 255);
+        this.placeTrafficCarOnEdge(car, eid, Math.random() > 0.5);
+        continue;
+      }
+
+      // Smooth courtesy yield decay & gradual lateral curb transition
+      if (car.yieldTimer > 0) {
+        car.yieldTimer = Math.max(0, car.yieldTimer - dt);
+        if (car.yieldTimer <= 0) {
+          car.targetYieldOffset = 0;
+          car.yieldBoost = 1.0;
+        }
+      }
+      const nextYieldOffset =
+        car.yieldOffset + (car.targetYieldOffset - car.yieldOffset) * (1 - Math.exp(-3.4 * dt));
+
+      const fwdX = Math.sin(car.angle);
+      const fwdZ = Math.cos(car.angle);
+      let redLightStop = false;
+      let minAheadGap = 999;
+
+      // 1. Functional traffic lights: stop cleanly BEFORE enlarged intersection crosswalk, never freeze INSIDE it!
+      const targetNode = OSM_NODES[car.toNode];
+      const distToNode = targetNode ? Math.hypot(targetNode.x - car.x, targetNode.z - car.z) : 999;
+      const stopMin = getNodeHubRadius(car.toNode) + 1.4;
+      const stopMax = stopMin + 7.4;
+      if (targetNode && distToNode < stopMax && distToNode > stopMin) {
+        for (let i = 0; i < this.trafficLights.length; i++) {
+          const tl = this.trafficLights[i];
+          if (tl.nodeId === car.toNode) {
+            const st = getTrafficLightState(tl, this.elapsedSec);
+            const goingNS = Math.abs(fwdZ) >= Math.abs(fwdX);
+            if (goingNS ? !st.nsGreen : !st.ewGreen) {
+              redLightStop = true;
+            }
+            break;
+          }
+        }
+      }
+
+      // 2. Generous following spacing + anti-congestion intersection merge priority
+      if (!redLightStop) {
+        for (let i = 0; i < this.trafficCars.length; i++) {
+          const other = this.trafficCars[i];
+          if (other.id === car.id) continue;
+          const odx = other.x - car.x;
+          const odz = other.z - car.z;
+          const odist = Math.hypot(odx, odz);
+          if (odist > 26.0) continue;
+
+          const forwardDot = odx * fwdX + odz * fwdZ;
+          const sideDot = Math.abs(odx * fwdZ - odz * fwdX);
+          const headingAlign = fwdX * Math.sin(other.angle) + fwdZ * Math.cos(other.angle);
+
+          // Same-lane car ahead: wider, calmer following buffer so vehicles never bunch!
+          if (forwardDot > 0.4 && sideDot < 3.6 && headingAlign > -0.25) {
+            if (forwardDot < minAheadGap) minAheadGap = forwardDot;
+          } else if (
+            // Converging car at an intersection: let the car already inside the junction clear first!
+            forwardDot > 1.2 &&
+            sideDot < 5.0 &&
+            odist < 12.5 &&
+            distToNode > stopMin &&
+            car.stuckTimer < 2.4 &&
+            other.speed > 1.5
+          ) {
+            if (forwardDot < minAheadGap) minAheadGap = forwardDot;
+          }
+        }
+      }
+
+      // 3. Yield cleanly when player is directly ahead in the same lane
+      let blockedByPlayer = false;
+      if (pDist < 14.0) {
+        const pdx = this.playerX - car.x;
+        const pdz = this.playerZ - car.z;
+        const pFwd = pdx * fwdX + pdz * fwdZ;
+        const pSide = Math.abs(pdx * fwdZ - pdz * fwdX);
+        if (pFwd > 1.2 && pSide < 3.25) {
+          blockedByPlayer = true;
+          if (pFwd < minAheadGap) minAheadGap = pFwd;
+        }
+      }
+
+      // Soft, forgiving player-vs-NPC bump response (no violent spinouts on mild grazes!)
+      if (pDist < 3.25) {
+        const pushX = this.playerX - car.x || 0.1;
+        const pushZ = this.playerZ - car.z || 0.1;
+        const norm = Math.hypot(pushX, pushZ) || 1;
+        const overlap = 3.3 - pDist;
+        this.playerX += (pushX / norm) * overlap;
+        this.playerZ += (pushZ / norm) * overlap;
+        car.speed *= 0.6;
+        if (this.bumpCooldown <= 0 && Math.abs(this.playerSpeed) > 13.5) {
+          this.bumpCooldown = 1.25;
+          this.playerSpeed *= 0.65;
+          sound.playBump();
+          this.onMinorCrash();
+        } else {
+          this.playerSpeed *= 0.88;
+        }
+      }
+
+      // 4. Natural progressive target speed with generous spacing (prevents tailgating & intersection jams!)
+      let targetSpd = car.maxSpeed * car.yieldBoost;
+      if (redLightStop) {
+        targetSpd = 0;
+      } else if (minAheadGap < 24.5) {
+        const gapRatio = Math.max(0, Math.min(1, (minAheadGap - 11.2) / (24.5 - 11.2)));
+        targetSpd *= gapRatio;
+      }
+
+      // Fast deadlock guard: never allow cars to stagnate & congest intersections!
+      if (!redLightStop && !blockedByPlayer && car.speed < 1.1 && targetSpd < 1.4) {
+        car.stuckTimer += dt;
+        if (car.stuckTimer > 2.4) {
+          targetSpd = Math.max(targetSpd, 6.2);
+        }
+      } else {
+        car.stuckTimer = Math.max(0, car.stuckTimer - dt * 2);
+      }
+
+      const accelResponse = targetSpd < car.speed ? 6.2 : 2.7;
+      car.speed += (targetSpd - car.speed) * (1 - Math.exp(-accelResponse * dt));
+
+      const e = OSM_EDGES[car.edgeId];
+      const na = OSM_NODES[car.fromNode];
+      const nb = OSM_NODES[car.toNode];
+      const segLen = Math.max(1, e.length);
+      car.t += (car.speed * dt) / segLen;
+
+      if (car.t >= 1) {
+        // Choose next connected OSM road edge preferring clear, smooth forward continuation!
+        const adj = OSM_ADJ[car.toNode];
+        if (!adj || adj.length === 0) {
+          this.placeTrafficCarOnEdge(car, this.pickNearbyOsmEdge(110, 240), true);
+          continue;
+        }
+        let bestChoice = adj[0];
+        let bestScore = -999;
+        for (let k = 0; k < adj.length; k++) {
+          const cand = adj[k];
+          if (cand.to === car.fromNode && adj.length > 1) continue; // avoid U-turns
+          const cn = OSM_NODES[cand.to];
+          const cAng = Math.atan2(cn.x - nb.x, cn.z - nb.z);
+          const align = Math.cos(cAng - car.angle);
+          const clsBonus = OSM_EDGES[cand.edgeId].clsCode * 0.14;
+          // Strongly prefer open branches with fewer vehicles to prevent intersection congestion!
+          let branchCrowding = 0;
+          for (let j = 0; j < this.trafficCars.length; j++) {
+            const o = this.trafficCars[j];
+            if (o.id !== car.id && (o.edgeId === cand.edgeId || o.toNode === cand.to)) {
+              branchCrowding += 1.45;
+            }
+          }
+          const score = align + clsBonus - branchCrowding + (Math.random() - 0.5) * 0.55;
+          if (score > bestScore) {
+            bestScore = score;
+            bestChoice = cand;
+          }
+        }
+        car.fromNode = car.toNode;
+        car.toNode = bestChoice.to;
+        car.edgeId = bestChoice.edgeId;
+        car.t = 0.02;
+        car.stuckTimer = 0;
+        const nextEdge = OSM_EDGES[car.edgeId];
+        car.maxSpeed = (nextEdge.clsCode >= 4 ? 21 : nextEdge.clsCode >= 2 ? 15.5 : 11.5) + Math.random() * 3.5;
+      }
+
+      const curA = OSM_NODES[car.fromNode];
+      const curB = OSM_NODES[car.toNode];
+      const curEdge = OSM_EDGES[car.edgeId];
+      const desiredAngle = Math.atan2(curB.x - curA.x, curB.z - curA.z);
+      let adiff = desiredAngle - car.angle;
+      while (adiff > Math.PI) adiff -= Math.PI * 2;
+      while (adiff < -Math.PI) adiff += Math.PI * 2;
+      car.angle += adiff * (1 - Math.exp(-8.5 * dt));
+
+      const baseLaneOff = Math.min(3.55, Math.max(1.85, curEdge.width * 0.25));
+      const maxRoadOff = Math.max(2.1, curEdge.width * 0.5 - 1.45);
+      const totalLaneOff = Math.min(maxRoadOff, baseLaneOff + nextYieldOffset);
+      const rx = -Math.cos(desiredAngle) * totalLaneOff;
+      const rz = Math.sin(desiredAngle) * totalLaneOff;
+      const nextX = curA.x + (curB.x - curA.x) * car.t + rx;
+      const nextZ = curA.z + (curB.z - curA.z) * car.t + rz;
+
+      // Keep ALL NPC traffic & police cars strictly inside drivable asphalt boundaries!
+      const roadCheck = constrainPointToDrivableRoad(nextX, nextZ, 1.0);
+      if (nextYieldOffset > 0.05 && (roadCheck.clamped || !this.isTrafficPositionClear(nextX, nextZ, car.id, 4.4))) {
+        car.targetYieldOffset = 0;
+        car.yieldOffset *= 0.85;
+        const safeOff = Math.min(maxRoadOff, baseLaneOff + car.yieldOffset);
+        const safeRx = -Math.cos(desiredAngle) * safeOff;
+        const safeRz = Math.sin(desiredAngle) * safeOff;
+        car.x = curA.x + (curB.x - curA.x) * car.t + safeRx;
+        car.z = curA.z + (curB.z - curA.z) * car.t + safeRz;
+      } else {
+        car.yieldOffset = nextYieldOffset;
+        car.x = roadCheck.clamped ? roadCheck.x : nextX;
+        car.z = roadCheck.clamped ? roadCheck.z : nextZ;
+      }
+    }
+  }
+
+  private pickDistinctArchetype(): PassengerArchetype {
+    const candidates = PASSENGER_ARCHETYPES.filter((a) => !this.lastArchetypeIds.includes(a.id));
+    const pool = candidates.length > 0 ? candidates : PASSENGER_ARCHETYPES;
+    const chosen = pool[Math.floor(Math.random() * pool.length)];
+    this.lastArchetypeIds.push(chosen.id);
+    if (this.lastArchetypeIds.length > 14) this.lastArchetypeIds.shift();
+    return chosen;
+  }
+
+  private createPassengerAtAnchor(anchor: SidewalkAnchor, fromStand = false): WaitingPassenger {
+    const arch = this.pickDistinctArchetype();
+    // Mix preferred central districts, discovered/featured landmarks, and occasional outer Ankara districts!
+    let dropoffDistrict: DistrictId;
+    let dropAnchor: SidewalkAnchor;
+
+    const useLandmarkDest = Math.random() < 0.34;
+    const landmarkAnchors = this.anchors.filter(
+      (a) => a.landmarkId && a.district !== anchor.district && Math.hypot(a.x - anchor.x, a.z - anchor.z) > 120
+    );
+
+    if (useLandmarkDest && landmarkAnchors.length > 0) {
+      // Favor nearby-to-medium Ankara landmarks (Central + occasional Esenboğa/ODTÜ)
+      const nearLm = landmarkAnchors.filter((a) => Math.hypot(a.x - anchor.x, a.z - anchor.z) < 1650);
+      const pool = nearLm.length > 0 && Math.random() < 0.8 ? nearLm : landmarkAnchors;
+      dropAnchor = pool[Math.floor(Math.random() * pool.length)];
+      dropoffDistrict = dropAnchor.district;
+    } else {
+      const dropChoices = arch.preferredDropoffs.filter((d) => d !== anchor.district);
+      const allOther = ANKARA_DISTRICTS.filter((d) => d.id !== anchor.district);
+      dropoffDistrict =
+        dropChoices.length > 0 && Math.random() < 0.72
+          ? dropChoices[Math.floor(Math.random() * dropChoices.length)]
+          : allOther[Math.floor(Math.random() * allOther.length)].id;
+
+      const dropAnchors = this.anchors.filter((a) => a.district === dropoffDistrict);
+      dropAnchor = dropAnchors[Math.floor(Math.random() * dropAnchors.length)] ?? this.anchors[0];
+    }
+
+    const worldDist = Math.hypot(dropAnchor.x - anchor.x, dropAnchor.z - anchor.z);
+    const distanceKm = Math.max(0.8, worldDistToKm(worldDist));
+    const distDef = getDistrictById(dropoffDistrict);
+    const eventMult = this.activeEvent ? this.activeEvent.fareBoost : 1;
+    const rushMult = this.isRushHour() ? 1.18 : 1;
+    const weatherMult = this.weather === 'rain' ? 1.15 : 1;
+    const touristMult = arch.isTourist || arch.isVip ? 1.3 : 1;
+    // Taxi meter base earnings slightly higher gross to counterbalance higher plate/stand overhead!
+    const estimatedFare = Math.round((42 + distanceKm * 34 * distDef.fareMultiplier) * eventMult * rushMult * weatherMult * touristMult);
+
+    return {
+      uid: `wp_${this.nextEntityId++}`,
+      archetype: arch,
+      x: anchor.x,
+      z: anchor.z,
+      pickupDistrict: anchor.district,
+      dropoffDistrict,
+      dropoffX: dropAnchor.roadX,
+      dropoffZ: dropAnchor.roadZ,
+      distanceKm,
+      estimatedFare,
+      spawnTime: this.elapsedSec,
+      wavePhase: Math.random() * Math.PI * 2,
+      fromStand,
+    };
+  }
+
+  private spawnWaitingPassenger(nearPlayer: boolean): void {
+    const closePool = this.anchors.filter((a) => {
+      const d = Math.hypot(a.x - this.playerX, a.z - this.playerZ);
+      return nearPlayer ? d > 20 && d < 98 : d > 38 && d < 320;
+    });
+    const pool = closePool.length > 0 ? closePool : this.anchors;
+    for (let attempt = 0; attempt < 22; attempt++) {
+      const anchor = pool[Math.floor(Math.random() * pool.length)];
+      if (!anchor || !this.isAnchorClearNow(anchor)) continue;
+      const taken = this.waitingPassengers.some((w) => Math.hypot(w.x - anchor.x, w.z - anchor.z) < 22);
+      if (!taken) {
+        this.waitingPassengers.push(this.createPassengerAtAnchor(anchor, false));
+        return;
+      }
+    }
+  }
+
+  private getDesiredTagOfferCount(): number {
+    // Variable TAG demand based on Ankara rush hours, rain, and road events!
+    if (this.isRushHour() || this.weather === 'rain' || this.activeEvent) return 5;
+    const hr = (this.timeMinutes % 1440) / 60;
+    if (hr >= 11 && hr <= 15) return 3; // calmer midday lull
+    return 4;
+  }
+
+  private getTagDemandLabel(): string {
+    const count = this.getDesiredTagOfferCount();
+    if (count >= 5) return 'Yoğun Talep';
+    if (count <= 3) return 'Sakin Talep';
+    return 'Normal Talep';
+  }
+
+  private populateTagOffers(targetCount: number): void {
+    let added = 0;
+    while (this.tagOffers.length < targetCount && added < 5) {
+      // Mix nearby quick pickups and farther high-paying trips across real Ankara streets!
+      const wantNearby = this.tagOffers.length % 2 === 0;
+      const candidates = this.anchors.filter((a) => {
+        const d = Math.hypot(a.x - this.playerX, a.z - this.playerZ);
+        return (wantNearby ? d > 38 && d < 240 : d >= 220 && d < 620) && this.isAnchorClearNow(a);
+      });
+      const anchor =
+        candidates[Math.floor(Math.random() * candidates.length)] ??
+        this.anchors.find((a) => this.isAnchorClearNow(a)) ??
+        this.anchors[0];
+      if (!anchor) break;
+      const wp = this.createPassengerAtAnchor(anchor, false);
+
+      const pickupWorldDist = Math.hypot(wp.x - this.playerX, wp.z - this.playerZ);
+      const pickupDistanceKm = Math.max(0.3, worldDistToKm(pickupWorldDist));
+      const tripDistanceKm = wp.distanceKm;
+
+      const surge = this.isRushHour() ? 1.22 : this.weather === 'rain' ? 1.18 : this.activeEvent ? 1.2 : 1.0;
+      const isNegotiated = Math.random() < 0.38;
+      // TAG offers slightly lower gross per km than Taxi meter, balanced by much lower operating expenses!
+      const rawFare = (32 + tripDistanceKm * 28 * getDistrictById(wp.dropoffDistrict).fareMultiplier) * surge * (wp.archetype.isTourist || wp.archetype.isVip ? 1.25 : 1);
+      const guaranteedFare = Math.round(isNegotiated ? rawFare * 1.12 : rawFare);
+      const durationMs = 34000;
+
+      this.tagOffers.push({
+        id: `tag_${this.nextEntityId++}`,
+        archetype: wp.archetype,
+        pickupDistrict: wp.pickupDistrict,
+        dropoffDistrict: wp.dropoffDistrict,
+        pickupX: anchor.x,
+        pickupZ: anchor.z,
+        dropoffX: wp.dropoffX,
+        dropoffZ: wp.dropoffZ,
+        pickupDistanceKm,
+        tripDistanceKm,
+        guaranteedFare,
+        surgeMultiplier: surge,
+        pricingKind: isNegotiated ? 'pazarlık' : 'sabit',
+        rating: wp.archetype.rating,
+        expiresAt: performance.now() + durationMs,
+        durationMs,
+      });
+      added++;
+    }
+    if (added > 0) {
+      sound.playPhonePing();
+      this.callbacks.onTagOffersChanged([...this.tagOffers]);
+    }
+  }
+
+  private findNearestWaitingPassenger(maxDist: number): WaitingPassenger | null {
+    let best: WaitingPassenger | null = null;
+    let bestD = maxDist;
+    for (const wp of this.waitingPassengers) {
+      const d = Math.hypot(wp.x - this.playerX, wp.z - this.playerZ);
+      if (d < bestD) {
+        bestD = d;
+        best = wp;
+      }
+    }
+    return best;
+  }
+
+  private updateSpawns(): void {
+    const nowMs = performance.now();
+
+    // Expire unanswered Taxi Stand radio dispatch call cleanly
+    if (this.incomingRadioCall && nowMs >= this.incomingRadioCall.expiresAt) {
+      this.incomingRadioCall = null;
+      this.pushHudSnapshot();
+    }
+
+    // Periodically generate incoming Taxi Stand radio calls when free in Taxi mode!
+    if (
+      this.career === 'taxi' &&
+      !this.activeRide &&
+      !this.incomingRadioCall &&
+      !this.dialogueActive &&
+      this.elapsedSec >= this.nextRadioCallSec
+    ) {
+      this.generateIncomingTaxiRadioCall(false);
+    }
+
+    if (this.career === 'taxi' && !this.activeRide && this.autoOpenCooldown <= 0 && Math.abs(this.playerSpeed) < 15.5) {
+      const veryClose = this.findNearestWaitingPassenger(10.5);
+      if (veryClose) {
+        this.openPickupDialogue(veryClose);
+        return;
+      }
+    }
+
+    // In TAG mode, ONLY keep the active pickup passenger (if going_to_pickup); never leave stray street sprites!
+    if (this.career === 'tag') {
+      const keepUid = this.activeRide?.phase === 'going_to_pickup' ? this.activeRide.uid : null;
+      this.waitingPassengers = keepUid ? this.waitingPassengers.filter((w) => w.uid === keepUid) : [];
+    } else {
+      // Recycle far-away waiting passengers (while never deleting an active radio-dispatch pickup passenger!)
+      const activePickupUid = this.activeRide?.phase === 'going_to_pickup' ? this.activeRide.uid : null;
+      this.waitingPassengers = this.waitingPassengers.filter(
+        (w) => w.uid === activePickupUid || Math.hypot(w.x - this.playerX, w.z - this.playerZ) < 420
+      );
+
+      const targetWaiting = 16;
+      if (this.waitingPassengers.length < targetWaiting && this.elapsedSec - this.lastPassengerSpawn > 2.4) {
+        this.lastPassengerSpawn = this.elapsedSec;
+        this.spawnWaitingPassenger(this.waitingPassengers.length < 3);
+      }
+    }
+
+    // Expire stale TAG offers & replenish multiple simultaneous offers
+    const beforeLen = this.tagOffers.length;
+    this.tagOffers = this.tagOffers.filter((o) => o.expiresAt > nowMs);
+    // Keep live pickup distances up to date as player drives!
+    for (const o of this.tagOffers) {
+      o.pickupDistanceKm = Math.max(0.2, worldDistToKm(Math.hypot(o.pickupX - this.playerX, o.pickupZ - this.playerZ)));
+    }
+    if (this.tagOffers.length !== beforeLen) {
+      this.callbacks.onTagOffersChanged([...this.tagOffers]);
+    }
+
+    if (this.career === 'tag' && !this.activeRide && this.elapsedSec - this.lastTagOfferTime > 6.5) {
+      this.lastTagOfferTime = this.elapsedSec;
+      const desired = this.getDesiredTagOfferCount();
+      if (this.tagOffers.length < desired) {
+        this.populateTagOffers(desired);
+      }
+    }
+  }
+
+  private updateActiveRide(dt: number): void {
+    if (!this.activeRide) return;
+    const ride = this.activeRide;
+
+    if (ride.phase === 'going_to_pickup') {
+      const distToPickup = Math.hypot(ride.pickupX - this.playerX, ride.pickupZ - this.playerZ);
+      if (distToPickup < 18.0) {
+        ride.phase = 'carrying';
+        // Immediately remove street passenger model, selection ring & waiting marker upon pickup!
+        this.removeStreetPassengerImmediately(ride.uid, ride.pickupX, ride.pickupZ);
+        sound.playDialogPop();
+        this.updateNavigationRoute(true);
+        const destName = getDistrictById(ride.dropoffDistrict).name;
+        const baseGreet = formatDistrictText(ride.archetype.greetings[0], ride.dropoffDistrict);
+        const greet = buildReturningGreeting(ride.archetype, this.profile.conversationMemory[ride.archetype.id], baseGreet);
+        const etaStr = this.gpsState ? ` · ${this.gpsState.remainingDistanceText} (${this.gpsState.etaText})` : '';
+        this.callbacks.onToast(
+          `${ride.archetype.name} alındı! Kırmızı hedef (${destName}${etaStr}) rotası başlatıldı.`,
+          'gold'
+        );
+        speakTurkish(greet, this.profile.voice.ttsEnabled, ride.archetype.portrait.gender, ride.archetype.portrait.age === 'senior');
+        this.pushHudSnapshot();
+      }
+      return;
+    }
+
+    if (ride.career === 'taxi') {
+      const distTick = Math.abs(this.playerSpeed) * dt * 0.45;
+      const timeTick = dt * (this.isRushHour() ? 0.95 : 0.48);
+      ride.meterFare += distTick + timeTick;
+    }
+
+    if (Math.abs(this.playerSpeed) < 1.2 && ride.archetype.patience < 0.9) {
+      ride.satisfaction = Math.max(20, ride.satisfaction - dt * 1.4);
+    }
+
+    const distToDrop = Math.hypot(ride.dropoffX - this.playerX, ride.dropoffZ - this.playerZ);
+    if (distToDrop < 19.0) {
+      this.completeActiveRide();
+    }
+  }
+
+  private completeActiveRide(): void {
+    if (!this.activeRide) return;
+    const ride = this.activeRide;
+    const veh = this.getActiveVehicle();
+    const destName = getDistrictById(ride.dropoffDistrict).name;
+
+    const baseFare =
+      ride.career === 'taxi'
+        ? Math.max(ride.estimatedFare * 0.8, Math.round(ride.meterFare))
+        : ride.fixedFare;
+
+    const satFactor = Math.max(0, (ride.satisfaction - 48) / 52);
+    const rawTip = baseFare * 0.25 * satFactor * ride.archetype.tipGenerosity * (1 + veh.tipBonus);
+    const tip = Math.round(Math.max(0, rawTip));
+    const totalPay = Math.round(baseFare + tip);
+
+    this.profile.money += totalPay;
+    this.profile.totalEarned += totalPay;
+    this.sessionEarned += totalPay;
+    this.tripsCompleted++;
+
+    const xpGain = 35 + Math.round(ride.distanceKm * 12) + (ride.chattedCount > 0 ? 15 : 0);
+    const prevLevel = this.profile.tagLevel;
+    this.profile.xp += xpGain;
+    const newLevelInfo = computeTagLevel(this.profile.xp);
+    this.profile.tagLevel = newLevelInfo.level;
+
+    // Save Conversation Memory for this NPC!
+    const prevMem = this.profile.conversationMemory[ride.archetype.id];
+    const finalMood: PortraitMood = ride.satisfaction >= 74 ? 'happy' : ride.satisfaction < 48 ? 'annoyed' : 'neutral';
+    this.profile.conversationMemory[ride.archetype.id] = {
+      ridesCount: (prevMem?.ridesCount ?? 0) + 1,
+      lastTopics: Array.from(new Set([...(prevMem?.lastTopics ?? []), ...ride.sessionTopics])).slice(-5),
+      lastMood: finalMood,
+      lastTip: tip,
+    };
+
+    const repDelta = ride.satisfaction >= 78 ? 0.06 : ride.satisfaction < 45 ? -0.08 : 0.02;
+    if (ride.career === 'taxi') {
+      this.profile.taxiTrips++;
+      this.profile.taxiReputation = Number(Math.max(1, Math.min(5, this.profile.taxiReputation + repDelta)).toFixed(2));
+    } else {
+      this.profile.tagTrips++;
+      this.profile.tagReputation = Number(Math.max(1, Math.min(5, this.profile.tagReputation + repDelta)).toFixed(2));
+    }
+
+    this.persistShiftSnapshot();
+    this.callbacks.onProfileChanged(this.profile);
+
+    sound.playCash();
+    this.emitFloat(`+₺${totalPay}`, this.playerX, this.playerZ, '#3bf279');
+
+    const farewell =
+      ride.satisfaction >= 75
+        ? ride.archetype.dropoffHappy
+        : ride.satisfaction >= 48
+        ? ride.archetype.dropoffNeutral
+        : ride.archetype.dropoffGrumpy;
+
+    const tipStr = tip > 0 ? ` (Bahşiş +₺${tip})` : '';
+    this.callbacks.onToast(
+      `Hedefinize ulaştınız! ${destName} teslim +₺${totalPay}${tipStr} — ${ride.archetype.name}: "${farewell}"`,
+      'green'
+    );
+    speakTurkish(farewell, this.profile.voice.ttsEnabled, ride.archetype.portrait.gender, ride.archetype.portrait.age === 'senior');
+
+    if (newLevelInfo.level > prevLevel) {
+      setTimeout(() => {
+        this.callbacks.onToast(`SEVİYE ATLADIN! Seviye ${newLevelInfo.level}: ${newLevelInfo.title}!`, 'gold');
+      }, 1500);
+    }
+
+    this.activeRide = null;
+    this.activeRoute = [];
+    this.trimmedRoute = [];
+    this.activeRouteDistanceKm = 0;
+    this.gpsState = null;
+    this.lastRouteDestKey = '';
+    if (this.career === 'taxi') this.spawnWaitingPassenger(false);
+    else this.populateTagOffers(this.getDesiredTagOfferCount());
+    this.pushHudSnapshot();
+  }
+
+  private updateRivalEncounter(dt: number): void {
+    if (!this.rival) {
+      if (this.elapsedSec >= this.nextRivalCheckSec && !this.dialogueActive) {
+        const chance =
+          this.career === 'tag'
+            ? this.difficulty === 'hard'
+              ? 0.85
+              : this.difficulty === 'easy'
+              ? 0.48
+              : 0.7
+            : this.difficulty === 'easy'
+            ? 0.35
+            : 0.52;
+        this.nextRivalCheckSec = this.elapsedSec + (this.career === 'tag' ? 42 : 58);
+        if (Math.random() < chance) {
+          this.triggerRivalEncounter();
+        }
+      }
+      return;
+    }
+
+    const riv = this.rival;
+    riv.timeRemaining -= dt;
+
+    // Non-violent humorous Taxi-vs-TAG friendly checkpoint dash!
+    if (riv.kind === 'taxi_vs_tag_race') {
+      const rx = riv.safeZoneX - riv.carX;
+      const rz = riv.safeZoneZ - riv.carZ;
+      const rDist = Math.hypot(rx, rz) || 1;
+      const desiredR = Math.atan2(rx, rz);
+      let rdiff = desiredR - riv.carAngle;
+      while (rdiff > Math.PI) rdiff -= Math.PI * 2;
+      while (rdiff < -Math.PI) rdiff += Math.PI * 2;
+      riv.carAngle += rdiff * Math.min(1, dt * 4.5);
+      const pace = this.difficulty === 'hard' ? 19 : this.difficulty === 'easy' ? 13 : 16;
+      const nextRx = riv.carX + Math.sin(riv.carAngle) * pace * dt;
+      const nextRz = riv.carZ + Math.cos(riv.carAngle) * pace * dt;
+      const clampedR = constrainPointToDrivableRoad(nextRx, nextRz, 0.9);
+      riv.carX = clampedR.clamped ? clampedR.x : nextRx;
+      riv.carZ = clampedR.clamped ? clampedR.z : nextRz;
+      riv.tension = Math.min(100, Math.max(0, Math.round(((30 - riv.timeRemaining) / 30) * 100)));
+
+      const safeDist = Math.hypot(this.playerX - riv.safeZoneX, this.playerZ - riv.safeZoneZ);
+      if (safeDist < 17) {
+        const rp = this.rivalProfile ?? RIVAL_PROFILES[0];
+        const bonus = 110;
+        this.profile.money += bonus;
+        this.profile.totalEarned += bonus;
+        this.sessionEarned += bonus;
+        this.profile.xp += 45;
+        this.profile.rivalsEscaped++;
+        saveProfile(this.profile);
+        this.callbacks.onProfileChanged(this.profile);
+        sound.playCash();
+        this.emitFloat(`YARIŞ +₺${bonus}`, this.playerX, this.playerZ, '#28f085');
+        this.rival = null;
+        this.rivalProfile = null;
+        this.callbacks.onRivalOutcome({
+          won: true,
+          peaceful: true,
+          title: 'ANKARA DOSTLUK YARIŞI SENİN!',
+          message: `${riv.rivalName} güldü: "Helal olsun kaptan, Ankara yolları senden sorulur! Çaylar benden!"`,
+          bonusOrFine: bonus,
+          rival: rp,
+        });
+        this.pushHudSnapshot();
+        return;
+      }
+      if (riv.timeRemaining <= 0 || rDist < 12) {
+        const rp = this.rivalProfile ?? RIVAL_PROFILES[0];
+        this.rival = null;
+        this.rivalProfile = null;
+        this.callbacks.onRivalOutcome({
+          won: false,
+          peaceful: true,
+          title: 'BU SEFER TAG ÖNCE VARDI!',
+          message: `${riv.rivalName}: "Hafif farkla geçtim kaptan, rövanşı Kızılay'da yaparız!"`,
+          bonusOrFine: 0,
+          rival: rp,
+        });
+        this.pushHudSnapshot();
+      }
+      return;
+    }
+
+    const dx = this.playerX - riv.carX;
+    const dz = this.playerZ - riv.carZ;
+    const dist = Math.hypot(dx, dz) || 1;
+    const desiredAngle = Math.atan2(dx, dz);
+    let diff = desiredAngle - riv.carAngle;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    riv.carAngle += diff * Math.min(1, dt * 5.2);
+
+    const rivalBaseSpeed = this.difficulty === 'hard' ? 27.5 : this.difficulty === 'easy' ? 20.5 : 24;
+    const rubberSpeed = dist > 45 ? rivalBaseSpeed * 1.15 : rivalBaseSpeed;
+    riv.carX += Math.sin(riv.carAngle) * rubberSpeed * dt;
+    riv.carZ += Math.cos(riv.carAngle) * rubberSpeed * dt;
+
+    if (this.elapsedSec - riv.lastTauntTime > 6.5 && this.rivalProfile) {
+      riv.lastTauntTime = this.elapsedSec;
+      sound.playHorn(true);
+      const t = this.rivalProfile.taunts[Math.floor(Math.random() * this.rivalProfile.taunts.length)];
+      this.callbacks.onToast(`${riv.rivalName}: "${t}"`, 'red');
+    }
+
+    if (dist < 14) {
+      riv.tension += dt * (this.difficulty === 'hard' ? 28 : this.difficulty === 'easy' ? 17 : 22);
+    } else if (dist < 26) {
+      riv.tension += dt * 7;
+    } else {
+      riv.tension = Math.max(0, riv.tension - dt * 11);
+    }
+
+    // High tension can spook an impatient passenger into cancelling politely!
+    if (riv.tension > 78 && this.activeRide && this.activeRide.archetype.patience < 0.95 && Math.random() < dt * 0.35) {
+      const lostName = this.activeRide.archetype.name;
+      this.activeRide = null;
+      this.callbacks.onToast(`${lostName}: "Kusura bakma kaptan, gerilim yükseldi ben yürüyeyim!" (Yolculuk iptal)`, 'red');
+    }
+
+    // Reached Safe Zone -> Escaped!
+    const safeDist = Math.hypot(this.playerX - riv.safeZoneX, this.playerZ - riv.safeZoneZ);
+    if (safeDist < 15 || riv.timeRemaining <= 0) {
+      const rp = this.rivalProfile ?? RIVAL_PROFILES[0];
+      const bonus = 95;
+      this.profile.money += bonus;
+      this.profile.totalEarned += bonus;
+      this.sessionEarned += bonus;
+      this.profile.xp += 45;
+      this.profile.rivalsEscaped++;
+      saveProfile(this.profile);
+      this.callbacks.onProfileChanged(this.profile);
+      sound.playCash();
+      this.emitFloat(`KAÇIŞ +₺${bonus}`, this.playerX, this.playerZ, '#28f085');
+      this.rival = null;
+      this.rivalProfile = null;
+      this.callbacks.onRivalOutcome({
+        won: true,
+        title: 'GÜVENLİ BÖLGEYE ULAŞTIN!',
+        message: rp.escapedMessage,
+        bonusOrFine: bonus,
+        rival: rp,
+      });
+      this.pushHudSnapshot();
+      return;
+    }
+
+    // Tension reached 100% -> Humorous non-graphic mission failure!
+    if (riv.tension >= 100) {
+      const rp = this.rivalProfile ?? RIVAL_PROFILES[0];
+      const fine = 45;
+      sound.playHorn(true);
+      this.recordExpense('fines', fine, 'Durak Çayı', '#ff5959');
+      this.activeRide = null;
+      this.rival = null;
+      this.rivalProfile = null;
+      this.callbacks.onRivalOutcome({
+        won: false,
+        title: rp.caughtTitle,
+        message: rp.caughtMessage,
+        bonusOrFine: -fine,
+        rival: rp,
+      });
+      this.pushHudSnapshot();
+    }
+  }
+
+  private triggerRivalEncounter(): void {
+    const rp = RIVAL_PROFILES[Math.floor(Math.random() * RIVAL_PROFILES.length)];
+    this.rivalProfile = rp;
+
+    const sortedZones = [...SAFE_ZONES].sort(
+      (a, b) =>
+        Math.abs(Math.hypot(a.x - this.playerX, a.z - this.playerZ) - 165) -
+        Math.abs(Math.hypot(b.x - this.playerX, b.z - this.playerZ) - 165)
+    );
+    const sz = sortedZones[0];
+
+    const spawnAngle = this.playerAngle + Math.PI;
+    const rawRx = Math.max(WORLD_MIN_X + 20, Math.min(WORLD_MAX_X - 20, this.playerX + Math.sin(spawnAngle) * 24));
+    const rawRz = Math.max(WORLD_MIN_Z + 20, Math.min(WORLD_MAX_Z - 20, this.playerZ + Math.cos(spawnAngle) * 24));
+    const snappedR = getNearestRoadSegment(rawRx, rawRz);
+    const rx = snappedR.projX;
+    const rz = snappedR.projZ;
+
+    // In Taxi mode: optional, short, humorous non-violent Taxi-vs-TAG arcade checkpoint rivalry!
+    if (this.career === 'taxi') {
+      const tagRivalName = rp.name.includes('TAG') ? rp.name : `Turbo ${rp.name.split(' ')[0]} (TAG)`;
+      const challengeLine = `"Selam kaptan! Bakalım sarı taksi mi daha hızlı yoksa benim TAG mı? ${sz.name} meydanına çayına kısa bir dostluk yarışı var mısın?"`;
+      this.rival = {
+        active: true,
+        kind: 'taxi_vs_tag_race',
+        isTagRival: true,
+        rivalName: tagRivalName,
+        rivalTitle: 'İddialı Ankara TAG Sürücüsü',
+        rivalPortrait: rp.portrait,
+        carX: rx,
+        carZ: rz,
+        carAngle: this.playerAngle,
+        tension: 20,
+        safeZoneX: sz.x,
+        safeZoneZ: sz.z,
+        safeZoneName: sz.name,
+        timeRemaining: 30,
+        openingLine: challengeLine,
+        lastTauntTime: this.elapsedSec,
+      };
+      this.dialogueActive = true;
+      this.playerSpeed *= 0.25;
+      sound.playRivalAlert();
+      let acceptedChallenge = false;
+      const session: DialogueSession = {
+        kind: 'rival_intro',
+        locationCaption: `MİZAHİ TAKSİ · TAG REKABETİ (${getDistrictAtPosition(this.playerX, this.playerZ).name.toLocaleUpperCase('tr-TR')})`,
+        speakerName: `${tagRivalName} · TAG`,
+        speakerPortrait: rp.portrait,
+        speakerMood: 'smug',
+        driverMood: 'neutral',
+        text: challengeLine,
+        subInfo: `İsteğe bağlı kısa arcade meydan okuma · Hedef: ${sz.name} (+₺110 ödül)`,
+        choices: [
+          {
+            id: 'tx_race_go',
+            label: `Kabul! ${sz.name} meydanına çayına varım!`,
+            tone: 'accept',
+            reply: 'Harika! Kim yeşil meydana önce varırsa çayı kapar, iyi sürüşler kaptan!',
+            moodAfter: 'happy',
+            satisfactionDelta: 0,
+            resolvesRival: 'escape',
+          },
+          {
+            id: 'tx_race_pass',
+            label: 'Şimdi müşterim/mesaim var, başka sefere gardaş!',
+            tone: 'polite_reject',
+            reply: 'Eyvallah kaptan, hayırlı işler bol kazançlar! Kızılay’da yine denk geliriz.',
+            moodAfter: 'happy',
+            satisfactionDelta: 0,
+            resolvesRival: 'peaceful',
+          },
+        ],
+        allowFreeChat: false,
+        awaitingContinue: false,
+        onSelectChoice: (choice) => {
+          acceptedChallenge = choice.resolvesRival === 'escape';
+          session.text = choice.reply;
+          session.speakerMood = choice.moodAfter;
+          session.driverMood = 'happy';
+          session.awaitingContinue = true;
+          this.callbacks.onOpenDialogue({ ...session });
+        },
+        onContinue: () => {
+          this.closeDialogue();
+          if (acceptedChallenge) {
+            this.updateNavigationRoute(true);
+            this.callbacks.onToast(`Dostluk yarışı başladı! Yeşil hedefe (${sz.name}) ilk ulaş (+₺110)!`, 'gold');
+          } else {
+            this.rival = null;
+            this.rivalProfile = null;
+            this.callbacks.onToast('Rekabet nazikçe pas geçildi, mesaiye devam!', 'dark');
+          }
+          this.pushHudSnapshot();
+        },
+      };
+      this.callbacks.onOpenDialogue(session);
+      return;
+    }
+
+    const lines = rp.openingLinesTag;
+    const line = lines[Math.floor(Math.random() * lines.length)];
+
+    let initialTension = 42;
+
+    this.rival = {
+      active: true,
+      kind: 'tag_vs_taxi',
+      isTagRival: false,
+      rivalName: rp.name,
+      rivalTitle: rp.title,
+      rivalPortrait: rp.portrait,
+      carX: rx,
+      carZ: rz,
+      carAngle: this.playerAngle,
+      tension: initialTension,
+      safeZoneX: sz.x,
+      safeZoneZ: sz.z,
+      safeZoneName: sz.name,
+      timeRemaining: 28,
+      openingLine: line,
+      lastTauntTime: this.elapsedSec,
+    };
+
+    sound.playRivalAlert();
+    this.dialogueActive = true;
+    this.playerSpeed *= 0.35;
+    speakTurkish(line, this.profile.voice.ttsEnabled, 'm', false);
+
+    let outcomeMode: 'chase' | 'peaceful' | 'passenger_cancel' = 'chase';
+
+    const diplomaticSucceeds = Math.random() < (this.profile.tagReputation >= 4.7 ? 0.62 : 0.45);
+    const bluffSucceeds = Math.random() < 0.52;
+
+    const session: DialogueSession = {
+      kind: 'rival_intro',
+      locationCaption: `RAKİP TAKSİ KARŞILAŞMASI · ${rp.title.toLocaleUpperCase('tr-TR')}`,
+      speakerName: rp.name,
+      speakerPortrait: rp.portrait,
+      speakerMood: 'annoyed',
+      driverMood: 'shocked',
+      text: line,
+      subInfo: `Diyalogla tatlıya bağla veya yeşil ${sz.name} bölgesine uzaklaş!`,
+      tensionMeter: initialTension,
+      choices: [
+        {
+          id: 'rv_diplo',
+          label: 'Abi saygılar, çaylar benden olsun — herkes ekmeğinin peşinde!',
+          tone: 'friendly',
+          reply: diplomaticSucceeds
+            ? rp.diplomaticWinReply
+            : 'Çay kolay da bu mahallede sıra var genç! Şimdilik peşindeyim!',
+          moodAfter: diplomaticSucceeds ? 'happy' : 'smug',
+          satisfactionDelta: 0,
+          tensionDelta: diplomaticSucceeds ? -35 : -10,
+          resolvesRival: diplomaticSucceeds ? 'peaceful' : 'escape',
+        },
+        {
+          id: 'rv_bluff',
+          label: 'Yanlış anladın usta, yolcu benim dayımın oğlu — eve bırakıyorum!',
+          tone: 'funny',
+          reply: bluffSucceeds ? rp.bluffWinReply : rp.bluffFailReply,
+          moodAfter: bluffSucceeds ? 'happy' : 'annoyed',
+          satisfactionDelta: 0,
+          tensionDelta: bluffSucceeds ? -40 : 28,
+          resolvesRival: bluffSucceeds ? 'peaceful' : 'escape',
+        },
+        {
+          id: 'rv_disengage',
+          label: 'Uğraşmaya gerek yok, gaza basıp Güvenli Bölgeye uzaklaş!',
+          tone: 'accept',
+          reply: 'HEY KAÇMA BAKALIM! ANKARA KÜÇÜK, PEŞİNDEYİM!',
+          moodAfter: 'annoyed',
+          satisfactionDelta: 0,
+          tensionDelta: 10,
+          resolvesRival: 'escape',
+        },
+      ],
+      allowFreeChat: this.profile.voice.freeChatEnabled,
+      awaitingContinue: false,
+      onSelectChoice: (choice) => {
+        initialTension = Math.max(0, Math.min(95, initialTension + (choice.tensionDelta ?? 0)));
+        if (this.rival) this.rival.tension = initialTension;
+        session.tensionMeter = initialTension;
+        session.text = choice.reply;
+        session.speakerMood = choice.moodAfter;
+        session.driverMood = choice.resolvesRival === 'peaceful' ? 'happy' : 'shocked';
+        outcomeMode = choice.resolvesRival === 'peaceful' ? 'peaceful' : 'chase';
+
+        // If bluff failed and tension spiked high, nervous passenger may cancel!
+        if (outcomeMode === 'chase' && initialTension >= 68 && this.activeRide && Math.random() < 0.45) {
+          outcomeMode = 'passenger_cancel';
+        }
+        session.awaitingContinue = true;
+        speakTurkish(choice.reply, this.profile.voice.ttsEnabled, 'm', false);
+        this.callbacks.onOpenDialogue({ ...session });
+      },
+      onFreeMessage: (msg) => {
+        const res = evaluateFreeConversation(msg, PASSENGER_ARCHETYPES[0], {
+          phase: 'rival',
+          learnedResponses: this.profile.learnedResponses,
+          turnCount: 1,
+        });
+        if (res.intent === 'defuse_rival') {
+          outcomeMode = 'peaceful';
+          initialTension = 5;
+          session.driverMood = 'happy';
+        } else {
+          outcomeMode = 'chase';
+          initialTension = Math.min(85, initialTension + 15);
+          session.driverMood = 'shocked';
+        }
+        if (this.rival) this.rival.tension = initialTension;
+        session.tensionMeter = initialTension;
+        session.text = res.reply;
+        session.speakerMood = res.mood;
+        session.awaitingContinue = true;
+        speakTurkish(res.reply, this.profile.voice.ttsEnabled, 'm', false);
+        this.callbacks.onOpenDialogue({ ...session });
+      },
+      onContinue: () => {
+        this.closeDialogue();
+        if (outcomeMode === 'peaceful') {
+          const bonus = 45;
+          this.profile.money += bonus;
+          this.profile.totalEarned += bonus;
+          this.sessionEarned += bonus;
+          this.profile.xp += 35;
+          this.profile.rivalsResolvedPeacefully++;
+          saveProfile(this.profile);
+          this.callbacks.onProfileChanged(this.profile);
+          sound.playCash();
+          this.emitFloat(`TATLIYA BAĞLANDI +₺${bonus}`, this.playerX, this.playerZ, '#3bf279');
+          this.rival = null;
+          this.rivalProfile = null;
+          this.callbacks.onRivalOutcome({
+            won: true,
+            peaceful: true,
+            title: 'TATLI DİLLE ÇÖZÜLDÜ!',
+            message: `${rp.name} güldü ve yol verdi! Ankara usulü diplomasi kazandı.`,
+            bonusOrFine: bonus,
+            rival: rp,
+          });
+          this.pushHudSnapshot();
+          return;
+        }
+
+        if (outcomeMode === 'passenger_cancel' && this.activeRide) {
+          const pName = this.activeRide.archetype.name;
+          this.activeRide = null;
+          this.callbacks.onToast(`${pName} gerilip yolculuğu iptal etti! Şimdi yeşil ${sz.name} bölgesine uzaklaş!`, 'red');
+        } else if (this.activeRide) {
+          this.callbacks.onToast(`${this.activeRide.archetype.name}: "${this.activeRide.archetype.rivalReaction}"`, 'gold');
+        } else {
+          this.callbacks.onToast(`Yeşil ${sz.name} bölgesine ulaşarak ${rp.name}'yi atlat!`, 'red');
+        }
+      },
+    };
+
+    this.callbacks.onOpenDialogue(session);
+  }
+
+  private isRushHour(): boolean {
+    const hr = (this.timeMinutes % 1440) / 60;
+    return (hr >= 6.0 && hr <= 9.5) || (hr >= 17.0 && hr <= 20.5);
+  }
+
+  private getTrafficLabel(): string {
+    const hr = (this.timeMinutes % 1440) / 60;
+    if (hr < 6.0 || hr >= 22.0) return 'gece';
+    if (hr >= 6.0 && hr <= 9.5) return 'yoğun';
+    if (hr >= 17.0 && hr <= 20.5) return 'yoğun';
+    if (this.activeEvent && this.activeEvent.trafficBoost >= 0.3) return 'yoğun';
+    return 'akıcı';
+  }
+
+  private checkTimeAndExpenseEvents(prevMin: number, curMin: number): void {
+    const prevHr = Math.floor(prevMin / 60);
+    const curHr = Math.floor(curMin / 60);
+    if (prevHr === curHr) return;
+
+    // Traditional Taxi recurring daily operating expenses (Plate Rental + Stand Fee — TAG pays ₺0!)
+    if (this.career === 'taxi') {
+      if (curHr - this.lastPlateRentalHour >= 2) {
+        this.lastPlateRentalHour = curHr;
+        const plateFee = this.difficulty === 'easy' ? 50 : this.difficulty === 'hard' ? 80 : 65;
+        this.recordExpense('plateRental', plateFee, 'Plaka Kirası', '#ff926b');
+        this.callbacks.onToast(`Taksi Vardiya Plaka Kirası ödendi (-₺${plateFee}).`, 'gold');
+      }
+      if (curHr - this.lastStandFeeHour >= 3) {
+        this.lastStandFeeHour = curHr;
+        const standFee = 30;
+        this.recordExpense('standFee', standFee, 'Durak Aidatı', '#ffad6b');
+        this.callbacks.onToast(`Taksi Durak Aidatı tahsil edildi (-₺${standFee}).`, 'dark');
+      }
+    }
+
+    const baseTraffic = this.difficulty === 'easy' ? 18 : this.difficulty === 'hard' ? 28 : 22;
+    if (curHr === 6 && this.lastRushAnnounced !== 'morning') {
+      this.lastRushAnnounced = 'morning';
+      this.syncTrafficPool(baseTraffic + 6);
+      this.callbacks.onToast('Sabah trafiği başladı, herkes işe gidiyor!', 'dark');
+    } else if (curHr === 10 && this.lastRushAnnounced !== 'midday') {
+      this.lastRushAnnounced = 'midday';
+      this.syncTrafficPool(baseTraffic);
+      this.callbacks.onToast('Öğle saatleri: Ankara bulvarları rahatladı.', 'dark');
+    } else if (curHr === 17 && this.lastRushAnnounced !== 'evening') {
+      this.lastRushAnnounced = 'evening';
+      this.syncTrafficPool(baseTraffic + 7);
+      this.callbacks.onToast('Akşam iş çıkışı trafiği! Kızılay ve Sıhhiye yoğun, ücretler arttı!', 'gold');
+    } else if (curHr === 21 && this.lastRushAnnounced !== 'night') {
+      this.lastRushAnnounced = 'night';
+      this.syncTrafficPool(Math.max(12, baseTraffic - 4));
+      this.callbacks.onToast('Ankara gecesi başladı! Tunalı ve Bahçeli yolcuları hareketlendi.', 'dark');
+    }
+  }
+
+  private updateRoadEvents(): void {
+    if (this.activeEvent && this.elapsedSec >= this.activeEvent.endsAt) {
+      this.activeEvent = null;
+    }
+    if (!this.activeEvent && this.elapsedSec >= this.nextEventSec) {
+      const ev = ROAD_EVENTS[Math.floor(Math.random() * ROAD_EVENTS.length)];
+      this.activeEvent = { ...ev, endsAt: this.elapsedSec + 36 };
+      this.nextEventSec = this.elapsedSec + 75;
+      this.callbacks.onToast(`${ev.title} ${ev.description}`, 'gold');
+    }
+  }
+
+  private finishQuickDay(): void {
+    this.paused = true;
+    const totalExp = sumLedger(this.sessionExpenses);
+    const netProfit = Math.round(this.sessionEarned - totalExp);
+    const score = Math.max(0, netProfit);
+
+    const entry = {
+      username: this.profile.username,
+      score,
+      career: this.career,
+      trips: this.tripsCompleted,
+      date: new Date().toLocaleDateString('tr-TR'),
+    };
+    this.profile.highScores.push(entry);
+    this.profile.highScores.sort((a, b) => b.score - a.score);
+    this.profile.highScores = this.profile.highScores.slice(0, 8);
+    this.profile.savedShift = null;
+    saveProfile(this.profile);
+    this.callbacks.onProfileChanged(this.profile);
+
+    const rank =
+      netProfit >= 750
+        ? 'Angara Mesaisi Efsanesi'
+        : netProfit >= 450
+        ? 'Kızılay Ustası'
+        : netProfit >= 200
+        ? 'Sıkı Kaptan'
+        : 'Ankara Çaylağı';
+
+    this.callbacks.onDayEnd({
+      earned: Math.round(this.sessionEarned),
+      expenses: { ...this.sessionExpenses },
+      netProfit,
+      trips: this.tripsCompleted,
+      career: this.career,
+      rank,
+    });
+  }
+
+  private getCurrentDestinationVisual(): { x: number; z: number; color: string } | null {
+    if (this.activeRide) {
+      if (this.activeRide.phase === 'going_to_pickup') {
+        // TAG Pickup Location: GREEN marker!
+        return { x: this.activeRide.pickupX, z: this.activeRide.pickupZ, color: '#22d970' };
+      }
+      // Final Passenger Destination (both Taxi & TAG): RED marker!
+      return { x: this.activeRide.dropoffX, z: this.activeRide.dropoffZ, color: '#ff3b30' };
+    }
+    if (this.customNavTarget) {
+      return { x: this.customNavTarget.x, z: this.customNavTarget.z, color: '#2a8cff' };
+    }
+    return null;
+  }
+
+  private emitFloat(text: string, worldX: number, worldZ: number, color: string): void {
+    this.callbacks.onFloatingText({
+      id: this.nextFloatId++,
+      text,
+      worldX,
+      worldZ,
+      color,
+      createdAt: performance.now(),
+      duration: 1250,
+    });
+  }
+
+  pushHudSnapshot(): void {
+    const lvl = computeTagLevel(this.profile.xp);
+    const district = getDistrictAtPosition(this.playerX, this.playerZ);
+    const snap: GameHudSnapshot = {
+      money: Math.round(this.profile.money),
+      sessionEarned: Math.round(this.sessionEarned),
+      sessionExpenses: { ...this.sessionExpenses },
+      timeMinutes: this.timeMinutes,
+      trafficLabel: this.getTrafficLabel(),
+      weather: this.weather,
+      career: this.career,
+      sessionMode: this.sessionMode,
+      currentDistrictName: district.name,
+      currentRoadName: this.currentRoadName,
+      activeRide: this.activeRide ? { ...this.activeRide } : null,
+      customNavTarget: this.customNavTarget ? { ...this.customNavTarget } : null,
+      activeRouteDistanceKm: this.activeRouteDistanceKm,
+      gps: this.gpsState ? { ...this.gpsState } : null,
+      discoveredLandmarksCount: this.profile.discoveredLandmarks.length,
+      totalLandmarksCount: ANKARA_LANDMARKS.length,
+      nitroCharge: this.nitroCharge,
+      nitroActive: this.nitroActive,
+      hornFlashCooldownRatio: this.getHornFlashCooldownRatio(),
+      headlightFlashing: this.getHeadlightFlashIntensity() > 0.05,
+      speedKmh: Math.round(Math.abs(this.playerSpeed) * 2.55),
+      nearbyPassenger: this.career === 'taxi' && !this.activeRide ? this.findNearestWaitingPassenger(13.5) : null,
+      incomingRadioCall: this.incomingRadioCall ? { ...this.incomingRadioCall } : null,
+      pendingTagOffersCount: this.tagOffers.length,
+      tagDemandLabel: this.getTagDemandLabel(),
+      rival: this.rival ? { ...this.rival } : null,
+      activeEvent: this.activeEvent ? { ...this.activeEvent } : null,
+      tripsCompleted: this.tripsCompleted,
+      tagLevel: lvl.level,
+      xp: this.profile.xp,
+      nextLevelXp: lvl.nextLevelXp,
+    };
+    this.callbacks.onHudUpdate(snap);
+  }
+}

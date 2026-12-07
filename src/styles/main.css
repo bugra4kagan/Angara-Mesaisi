@@ -1,0 +1,3252 @@
+:root {
+  /* Original Angara Mesaisi Palette: Anatolian Twilight Navy, Travertine Stone, Ankara Amber, Hitit Copper & TAG Green */
+  --ink: #111622;
+  --navy: #1b253b;
+  --navy-mid: #273654;
+  --navy-light: #354a73;
+  --ankara-blue: #15519c;
+  --amber: #ffbf00;
+  --amber-bright: #ffd43b;
+  --amber-deep: #d99b00;
+  --copper: #d9532f;
+  --copper-bright: #f26c44;
+  --tag-teal: #16a34a;
+  --tag-teal-bright: #22c55e;
+  --tag-teal-deep: #15803d;
+  --cream: #faf3e0;
+  --cream-deep: #efe3c4;
+  --stone: #f5edda;
+  --stone-mid: #e8dcc0;
+  --paper: #fcf8ee;
+  --danger: #d93632;
+  --success: #16a34a;
+
+  /* Unified 100% Offline Bold Italic Comic Typography (Barlow Condensed Italic — 15/15 Turkish glyphs + ₺!) */
+  --font-display: 'Barlow Condensed', sans-serif;
+  --font-body: 'Barlow Condensed', sans-serif;
+  --target-size: 36px;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --target-size: 44px;
+  }
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: radial-gradient(circle at 50% 22%, #24314f 0%, #0d121f 100%);
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-style: italic;
+  font-weight: 700;
+  letter-spacing: 0.25px;
+  overflow-wrap: break-word;
+  overscroll-behavior: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: manipulation;
+}
+
+h1,
+h2,
+h3 {
+  text-wrap: balance;
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-style: italic;
+}
+
+/* Bold, condensed, italic comic-book typography (Barlow Condensed 800/900 Italic) + Baloo 2 UI body */
+.career-card-title,
+.dialog-title,
+.prof-card-title,
+.comic-btn,
+.floating-world-label {
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-style: italic;
+}
+
+.settings-box-title,
+.prof-code-tag,
+.seg-btn,
+.map-filter-tab,
+.tag-sort-btn,
+.comic-location-ribbon,
+.comic-location-06,
+.portrait-name-tag,
+.speech-speaker,
+.district-sign-title,
+.hud-stat-val,
+.hud-clock-time,
+.hud-career-chip,
+.hud-ticker-route,
+.hud-ticker-meter,
+.nitro-btn,
+.konus-btn,
+.minimap-header,
+.plate-tr-strip,
+.profile-pill-name,
+.free-chat-send,
+.rival-tension-head,
+.field-label {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-style: italic;
+}
+
+p,
+li {
+  text-wrap: pretty;
+}
+
+:where(button, select, input:not([type='checkbox']):not([type='range']), textarea) {
+  min-block-size: var(--target-size);
+  font-family: var(--font-body);
+  font-style: italic;
+  font-weight: 700;
+}
+
+.pixel-art-img,
+.pixel-art-icon,
+.comic-portrait-svg,
+.comic-ui-icon {
+  display: block;
+}
+
+.pixel-art-img,
+.comic-portrait-svg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+#app {
+  width: 100%;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Portrait-first 9:16 mobile stage */
+.game-shell {
+  position: relative;
+  width: 100%;
+  height: 100vh;
+  height: 100dvh;
+  max-width: 460px;
+  max-height: 920px;
+  background: #141c2e;
+  overflow: hidden;
+  container: game / inline-size;
+  box-shadow: 0 28px 70px rgba(0, 0, 0, 0.72), 0 0 0 4px #0c101b;
+}
+
+@media (min-width: 520px) and (min-height: 760px) {
+  .game-shell {
+    height: min(94dvh, 880px);
+    width: min(440px, calc(min(94dvh, 880px) * 9 / 16));
+    border-radius: 16px;
+    border: 4px solid var(--navy-light);
+    outline: 3px solid var(--ink);
+  }
+}
+
+/* Tablet responsive layout: wider comfortable play stage & touch targets without breaking phone layout */
+@media (min-width: 740px) and (min-height: 820px) and (pointer: coarse) {
+  .game-shell {
+    max-width: 580px;
+    max-height: 980px;
+    width: min(560px, 86vw);
+    height: min(95dvh, 960px);
+  }
+}
+
+/* ==================== ANGARA MESAİSİ LOADING SCREEN ==================== */
+.loading-screen {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  background: linear-gradient(180deg, #162038 0%, #243354 60%, #141a29 100%);
+  background-image:
+    radial-gradient(rgba(244, 180, 26, 0.16) 2px, transparent 2px),
+    linear-gradient(180deg, #162038 0%, #243354 60%, #141a29 100%);
+  background-size: 16px 16px, 100% 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 24px;
+  transition: opacity 0.25s ease;
+}
+
+.loading-screen.is-done {
+  opacity: 0;
+  pointer-events: none;
+}
+
+.loading-logo {
+  font-family: 'DynaPuff', 'Baloo 2', sans-serif;
+  font-weight: 700;
+  font-style: normal;
+  font-size: 42px;
+  line-height: 0.94;
+  text-align: center;
+  color: #ffbf00;
+  -webkit-text-stroke: 2.8px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 0 4px 0 #c97300, 4px 6px 0 var(--ink);
+}
+
+.loading-bar-track {
+  width: 220px;
+  height: 16px;
+  background: #0f1422;
+  border: 3px solid var(--amber);
+  box-shadow: 3px 3px 0 var(--ink);
+  padding: 2px;
+}
+
+.loading-bar-fill {
+  height: 100%;
+  width: 30%;
+  background: repeating-linear-gradient(90deg, var(--amber) 0 10px, var(--copper-bright) 10px 20px);
+  transition: width 0.2s ease;
+}
+
+.loading-caption {
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--stone);
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+
+/* Live 3D WebGL Canvas Host */
+.canvas-host {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.canvas-host canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+/* Crisp Pixel-Art Rain Weather Overlay */
+.weather-rain-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 6;
+  opacity: 0;
+  transition: opacity 0.45s ease;
+  background-image:
+    repeating-linear-gradient(106deg, transparent 0 18px, rgba(160, 215, 255, 0.36) 18px 20px, transparent 20px 38px),
+    repeating-linear-gradient(106deg, transparent 0 31px, rgba(215, 240, 255, 0.25) 31px 33px, transparent 33px 64px);
+  background-size: 120px 120px, 160px 160px;
+}
+
+.weather-rain-overlay.is-raining {
+  opacity: 1;
+  animation: pixelRainFall 0.32s linear infinite;
+}
+
+@keyframes pixelRainFall {
+  from {
+    background-position: 0 0, 0 0;
+  }
+  to {
+    background-position: -24px 120px, -40px 160px;
+  }
+}
+
+/* ==================== ORIGINAL ANKARA ARCADE BUTTONS ==================== */
+.comic-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: linear-gradient(180deg, var(--cream) 0%, var(--cream-deep) 100%);
+  color: var(--ink);
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-style: italic;
+  letter-spacing: 0.6px;
+  cursor: pointer;
+  box-shadow: 0 4px 0 var(--ink);
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.comic-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 var(--ink);
+}
+
+.comic-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.comic-btn--yellow {
+  background: linear-gradient(180deg, var(--amber-bright) 0%, var(--amber) 100%);
+  color: var(--ink);
+}
+
+.comic-btn--blue,
+.comic-btn--green {
+  background: linear-gradient(180deg, var(--tag-teal-bright) 0%, var(--tag-teal) 100%);
+  color: #ffffff;
+  text-shadow: 0 1px 0 rgba(17, 22, 34, 0.3);
+}
+
+.comic-btn--copper {
+  background: linear-gradient(180deg, var(--copper-bright) 0%, var(--copper) 100%);
+  color: #ffffff;
+}
+
+.comic-btn--dark {
+  background: var(--navy);
+  color: var(--amber-bright);
+  border-color: var(--ink);
+}
+
+.comic-btn--danger {
+  background: var(--danger);
+  color: #ffffff;
+}
+
+.comic-btn--success {
+  background: var(--success);
+  color: #ffffff;
+}
+
+/* ==================== SIMPLIFIED ANGARA MESAİSİ MAIN MENU ==================== */
+.main-menu {
+  position: absolute;
+  inset: 0;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: #141c2e;
+  overflow: hidden;
+}
+
+.main-menu.is-hidden {
+  display: none;
+}
+
+.menu-splash {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+}
+
+.menu-splash-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 44%;
+}
+
+.menu-bottom-scrim {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  background: linear-gradient(
+    180deg,
+    rgba(14, 21, 38, 0.24) 0%,
+    rgba(14, 21, 38, 0) 24%,
+    rgba(14, 21, 38, 0) 56%,
+    rgba(12, 16, 28, 0.72) 78%,
+    rgba(10, 14, 24, 0.92) 100%
+  );
+}
+
+.menu-top-bar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: max(12px, env(safe-area-inset-top, 12px)) 14px 4px;
+}
+
+/* Turkish "TR 06" License Plate Inspired Driver Badge! */
+.plate-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: var(--cream);
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  padding: 0 11px 0 0;
+  box-shadow: 0 4px 0 var(--ink);
+  cursor: pointer;
+  overflow: hidden;
+  max-width: calc(100% - 96px);
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.plate-badge:active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 var(--ink);
+}
+
+.plate-tr-strip {
+  align-self: stretch;
+  width: 26px;
+  background: var(--ankara-blue);
+  color: #ffffff;
+  border-right: 2.5px solid var(--ink);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 11px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.plate-tr-strip strong {
+  font-size: 13px;
+  color: var(--amber-bright);
+}
+
+.profile-pill-avatar {
+  width: 34px;
+  height: 34px;
+  border-radius: 4px;
+  overflow: hidden;
+  border: 2px solid var(--ink);
+  flex-shrink: 0;
+  margin: 4px 0;
+}
+
+.profile-pill-text {
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  min-width: 0;
+  padding: 3px 0;
+}
+
+.profile-pill-name {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1.05;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.profile-pill-sub {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #464e61;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.menu-util-icons {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.menu-mini-key {
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  background: var(--cream);
+  border: 3px solid var(--ink);
+  box-shadow: 0 4px 0 var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-style: italic;
+  font-size: 22px;
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.menu-mini-key--cream {
+  background: linear-gradient(180deg, var(--cream) 0%, var(--cream-deep) 100%);
+  color: var(--ink);
+}
+
+.menu-mini-key:active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 var(--ink);
+}
+
+/* Minimalist Main Menu Action Dock (Career Cards + Cream Difficulty + Cream Bottom Utility) */
+.menu-action-dock {
+  position: relative;
+  z-index: 2;
+  margin-top: auto;
+  padding: 10px 14px max(16px, env(safe-area-inset-bottom, 16px));
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.menu-continue-pill {
+  width: 100%;
+  min-block-size: 40px;
+  padding: 7px 14px;
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  box-shadow: 0 4px 0 var(--ink);
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-style: italic;
+  font-size: 18px;
+  letter-spacing: 0.6px;
+  cursor: pointer;
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.menu-continue-pill.is-hidden {
+  display: none;
+}
+
+.menu-continue-pill.is-taxi {
+  background: linear-gradient(180deg, #ffe066 0%, #ffbf00 100%);
+  color: var(--ink);
+}
+
+.menu-continue-pill.is-tag {
+  background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
+  color: #ffffff;
+  text-shadow: 0 1.5px 0 rgba(17, 22, 34, 0.45);
+}
+
+.menu-continue-pill:active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 var(--ink);
+}
+
+.career-cards-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.career-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-block-size: 92px;
+  padding: 12px 10px;
+  border: 3.5px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: 0 5px 0 var(--ink), 0 8px 18px rgba(0, 0, 0, 0.35);
+  cursor: pointer;
+  text-align: center;
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.career-card:active {
+  transform: translateY(3px);
+  box-shadow: 0 2px 0 var(--ink);
+}
+
+.career-card--taxi {
+  background: linear-gradient(180deg, #ffd43b 0%, #ffbf00 100%);
+  color: var(--ink);
+}
+
+.career-card--tag {
+  background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
+  color: #ffffff;
+}
+
+.career-card-icon {
+  width: 48px;
+  height: 40px;
+  border-radius: 10px;
+  background: rgba(17, 22, 34, 0.14);
+  border: 2.5px solid var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.career-card-title {
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-style: italic;
+  font-size: 26px;
+  line-height: 1;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+}
+
+.career-card--tag .career-card-title {
+  text-shadow: 0 2px 0 rgba(17, 22, 34, 0.45);
+}
+
+.cream-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: linear-gradient(180deg, var(--cream) 0%, var(--cream-deep) 100%);
+  color: var(--ink);
+  border: 3px solid var(--ink);
+  border-radius: 12px;
+  box-shadow: 0 4px 0 var(--ink);
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-style: italic;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background 0.12s ease;
+}
+
+.cream-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 2px 0 var(--ink);
+}
+
+.difficulty-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.diff-btn {
+  min-block-size: 40px;
+  padding: 6px 8px;
+  font-size: 18px;
+  background: linear-gradient(180deg, #dfd4ba 0%, #cfc1a3 100%);
+  color: #333a4a;
+  opacity: 0.92;
+}
+
+.diff-btn.is-active {
+  background: linear-gradient(180deg, #ffffff 0%, #f1f5f9 100%);
+  color: #111622;
+  opacity: 1;
+  border-color: #111622;
+  box-shadow: 0 4px 0 #111622, 0 0 0 2px rgba(255, 255, 255, 0.72), inset 0 -2px 0 rgba(17, 22, 34, 0.08);
+  transform: translateY(-1px);
+}
+
+.menu-utility-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.menu-util-btn {
+  min-block-size: 46px;
+  padding: 7px 6px;
+  font-size: 16.5px;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+/* Clean Original 3-Button Title Command Stack: OYUNA BAŞLA | DEVAM ET | AYARLAR */
+.menu-primary-stack {
+  position: relative;
+  z-index: 2;
+  margin-top: auto;
+  padding: 10px 14px max(14px, env(safe-area-inset-bottom, 14px));
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.title-cta {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 3px solid var(--ink);
+  border-radius: 9px;
+  box-shadow: 4px 5px 0 var(--ink);
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.title-cta:active {
+  transform: translate(2px, 3px);
+  box-shadow: 1px 2px 0 var(--ink);
+}
+
+.title-cta--start {
+  background: linear-gradient(180deg, var(--amber-bright) 0%, var(--amber) 100%);
+  color: var(--ink);
+}
+
+.title-cta--continue {
+  background: linear-gradient(180deg, #94a3b8 0%, #64748b 100%);
+  color: #f1f5f9;
+}
+
+.title-cta--continue.is-taxi {
+  background: linear-gradient(180deg, #fde047 0%, #facc15 100%);
+  color: #151722;
+}
+
+.title-cta--continue.is-tag {
+  background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
+  color: #ffffff;
+  text-shadow: 0 1px 0 rgba(17, 22, 34, 0.3);
+}
+
+.title-cta--continue.is-disabled,
+.title-cta--continue:disabled {
+  background: linear-gradient(180deg, #8b95a5 0%, #647080 100%);
+  color: #e2e8f0;
+  opacity: 0.72;
+  cursor: not-allowed;
+  box-shadow: 2px 3px 0 var(--ink);
+  filter: grayscale(0.45);
+}
+
+.title-cta--continue:disabled:active {
+  transform: none;
+  box-shadow: 2px 3px 0 var(--ink);
+}
+
+.title-cta--settings {
+  background: linear-gradient(180deg, var(--paper) 0%, var(--stone-mid) 100%);
+  color: var(--ink);
+}
+
+.title-cta-icon {
+  width: 42px;
+  height: 38px;
+  border-radius: 6px;
+  background: rgba(17, 22, 34, 0.14);
+  border: 2.5px solid var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.title-cta-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.title-cta-label {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 20.5px;
+  line-height: 1.08;
+  letter-spacing: 0.4px;
+}
+
+.title-cta-sub {
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 700;
+  opacity: 0.94;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.title-cta-arrow {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 24px;
+  line-height: 1;
+  opacity: 0.85;
+}
+
+/* Crisp live daily Gross/Expense/Net micro-bar in HUD */
+.hud-economy-strip {
+  background: #121a2b;
+  border-top: 2px solid var(--ink);
+  padding: 2.5px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 700;
+  color: #cbd5e8;
+}
+
+.hud-econ-gross {
+  color: #4be88d;
+}
+
+.hud-econ-exp {
+  color: #ff8078;
+}
+
+.hud-econ-net {
+  color: var(--amber-bright);
+}
+
+/* Profession Picker Modal cards */
+.picker-economy-note {
+  font-size: 11.5px;
+  font-weight: 700;
+  background: var(--stone);
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  padding: 7px 9px;
+  line-height: 1.3;
+}
+
+/* Stylized Game Display Typography on Modal Headers, Section Headers, Tabs & Ribbons */
+.dialog-title,
+.settings-box-title,
+.comic-location-ribbon,
+.tag-sort-btn {
+  font-family: var(--font-display);
+  font-weight: 400;
+  letter-spacing: 0.6px;
+}
+
+/* Original ANGARA MESAİSİ Rounded Comic Logo (DynaPuff shape & outline with golden-yellow #FFBF00 palette!) */
+.menu-title-block {
+  position: relative;
+  z-index: 2;
+  text-align: center;
+  padding: 6px 14px 0;
+  pointer-events: none;
+}
+
+.menu-logo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-family: 'DynaPuff', 'Baloo 2', sans-serif;
+  font-weight: 700;
+  font-style: normal;
+  font-size: clamp(2.45rem, 11.8cqi, 3.35rem);
+  line-height: 0.94;
+  color: #ffbf00;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  -webkit-text-stroke: 3.5px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 0 4px 0 #c97300, 4px 7px 0 var(--ink);
+  transform: none;
+}
+
+.menu-logo span:first-child {
+  color: #ffd43b;
+}
+
+.menu-logo span:last-child {
+  color: #ffbf00;
+}
+
+/* Redesigned Original Dark-Navy Ankara Command Dock at Bottom */
+.menu-command-dock {
+  position: relative;
+  z-index: 2;
+  margin: auto 10px 8px;
+  background: rgba(22, 31, 49, 0.92);
+  border: 3px solid var(--amber);
+  outline: 3px solid var(--ink);
+  border-radius: 10px;
+  padding: 10px;
+  box-shadow: 0 6px 0 var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.dock-controls-row {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  gap: 8px;
+}
+
+.segmented-group {
+  display: flex;
+  background: #101726;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  padding: 2px;
+  gap: 2px;
+}
+
+.seg-btn {
+  flex: 1;
+  min-block-size: 33px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #b7c2d6;
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 11.5px;
+  letter-spacing: 0.25px;
+  white-space: nowrap;
+  cursor: pointer;
+  padding: 2px 5px;
+}
+
+.seg-btn.is-active {
+  background: var(--amber);
+  color: var(--ink);
+  box-shadow: inset 0 -2px 0 rgba(0, 0, 0, 0.25);
+}
+
+/* Side-by-Side Original Dual Profession Cards (Distinct from reference's stacked bars!) */
+.profession-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 9px;
+}
+
+.prof-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 10px;
+  border: 3px solid var(--ink);
+  border-radius: 8px;
+  box-shadow: 3px 4px 0 var(--ink);
+  cursor: pointer;
+  text-align: left;
+  transition: transform 0.08s ease, box-shadow 0.08s ease;
+}
+
+.prof-card:active {
+  transform: translate(2px, 3px);
+  box-shadow: 1px 1px 0 var(--ink);
+}
+
+.prof-card--taxi {
+  background: linear-gradient(160deg, var(--amber-bright) 0%, var(--amber) 100%);
+  color: var(--ink);
+}
+
+.prof-card--tag {
+  background: linear-gradient(160deg, #2ac46a 0%, #148c44 100%);
+  color: #ffffff;
+  text-shadow: 0 1px 0 rgba(17, 22, 34, 0.35);
+}
+
+.prof-card-top {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.prof-card-icon {
+  width: 38px;
+  height: 34px;
+  border-radius: 6px;
+  background: rgba(17, 22, 34, 0.14);
+  border: 2px solid var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.prof-code-tag {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 11px;
+  background: var(--ink);
+  color: var(--amber-bright);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.prof-card--tag .prof-code-tag {
+  color: #88ffba;
+}
+
+.prof-card-title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 19px;
+  letter-spacing: 0.35px;
+  line-height: 1.08;
+}
+
+.prof-card-desc {
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.26;
+  opacity: 0.95;
+}
+
+/* Ankara Navy Street-Sign Bottom Navigation Strip */
+.menu-bottom-nav {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  background: var(--navy);
+  border-top: 3px solid var(--amber);
+  padding: 7px 10px max(9px, env(safe-area-inset-bottom, 9px));
+  gap: 8px;
+}
+
+.menu-nav-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--navy-mid);
+  border: 2.5px solid var(--ink);
+  border-radius: 6px;
+  padding: 7px 6px;
+  cursor: pointer;
+  box-shadow: 2px 3px 0 var(--ink);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--stone);
+}
+
+.menu-nav-btn:active {
+  transform: translate(1px, 2px);
+  box-shadow: 1px 1px 0 var(--ink);
+}
+
+/* ==================== ORIGINAL ANKARA TWO-TIER HUD ==================== */
+.hud-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+}
+
+.hud-layer.is-hidden {
+  display: none;
+}
+
+.hud-header-stack {
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  border-bottom: 3px solid var(--ink);
+  box-shadow: 0 4px 0 rgba(0, 0, 0, 0.35);
+}
+
+/* Tier 1: Dark Anatolian Navy Instrument Bar */
+.hud-top-bar {
+  background: linear-gradient(180deg, #243352 0%, var(--navy) 100%);
+  padding: max(7px, env(safe-area-inset-top, 7px)) 10px 7px;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.hud-kasa-plate {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--paper);
+  border: 2.5px solid var(--ink);
+  border-radius: 6px;
+  padding: 2px 8px 2px 0;
+  box-shadow: 2px 2px 0 var(--ink);
+  cursor: pointer;
+  overflow: hidden;
+}
+
+.hud-kasa-06 {
+  align-self: stretch;
+  background: var(--ankara-blue);
+  color: var(--amber-bright);
+  padding: 2px 5px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 12px;
+  display: flex;
+  align-items: center;
+  border-right: 2px solid var(--ink);
+}
+
+.hud-stat {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.hud-stat-label {
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  color: #464e61;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.hud-stat-val {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 19px;
+  line-height: 1.05;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+.hud-stat-val.is-negative {
+  color: var(--danger);
+}
+
+.hud-clock-pill {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  background: #101726;
+  border: 2px solid var(--navy-light);
+  border-radius: 6px;
+  padding: 4px 8px;
+  color: var(--stone);
+}
+
+.hud-clock-time {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 19px;
+  color: var(--amber-bright);
+  line-height: 1;
+}
+
+.hud-clock-meta {
+  display: flex;
+  flex-direction: column;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1.1;
+  color: #c2cde0;
+}
+
+.hud-menu-btn {
+  width: 42px;
+  height: 38px;
+  border-radius: 6px;
+  border: 2.5px solid var(--ink);
+  background: linear-gradient(180deg, var(--amber-bright) 0%, var(--amber) 100%);
+  color: var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, transform 0.08s ease;
+}
+
+.hud-menu-btn.is-taxi {
+  background: linear-gradient(180deg, #ffd43b 0%, #ffbf00 100%);
+  color: var(--ink);
+}
+
+.hud-menu-btn.is-tag {
+  background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
+  color: #ffffff;
+}
+
+/* Tier 2: Active Route / Taksimetre / Ankara District Ticker */
+.hud-ticker-bar {
+  background: var(--amber);
+  border-top: 2px solid var(--ink);
+  padding: 4px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: var(--ink);
+}
+
+.hud-ticker-bar.is-tag {
+  background: var(--tag-teal);
+  color: #ffffff;
+}
+
+.hud-ticker-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.hud-career-chip {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--amber-bright);
+  flex-shrink: 0;
+}
+
+.hud-career-chip.is-tag {
+  color: #78f0ff;
+}
+
+.hud-ticker-route {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 14.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-ticker-meter {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 15px;
+  background: rgba(17, 22, 34, 0.16);
+  padding: 1px 7px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.hud-body {
+  position: relative;
+  flex: 1;
+  padding: 10px 10px max(12px, env(safe-area-inset-bottom, 12px));
+}
+
+/* Ankara Blue Municipal Street-Sign District Entry Banner! */
+.district-sign-banner {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  max-width: calc(100% - 164px);
+  background: var(--ankara-blue);
+  color: #ffffff;
+  border: 2.5px solid var(--ink);
+  outline: 2px solid #ffffff;
+  outline-offset: -5px;
+  border-radius: 6px;
+  padding: 6px 10px;
+  box-shadow: 3px 3px 0 var(--ink);
+  opacity: 0;
+  transform: translateX(-14px);
+  transition: opacity 0.25s ease, transform 0.25s ease;
+  pointer-events: none;
+}
+
+.district-sign-banner.is-visible {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+.district-sign-title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.5px;
+}
+
+.district-sign-sub {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #dbeafe;
+}
+
+.hud-right-col {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+/* Modern Google Maps-Inspired Offline Ankara GPS Minimap Card */
+.minimap-wrap {
+  width: 142px;
+  border-radius: 13px;
+  border: 2.5px solid #e5a100;
+  background: #ffffff;
+  overflow: hidden;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.34), 0 2px 5px rgba(15, 23, 42, 0.22);
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  transition: border-color 0.2s ease, transform 0.1s ease;
+}
+
+.minimap-wrap.is-taxi {
+  border-color: #e5a100;
+}
+
+.minimap-wrap.is-tag {
+  border-color: #17994c;
+}
+
+.minimap-header {
+  width: 100%;
+  border: 0;
+  border-bottom: 1.5px solid rgba(15, 23, 42, 0.12);
+  background: linear-gradient(180deg, #ffd447 0%, #f4b41a 100%);
+  color: #181d26;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 10px;
+  letter-spacing: 0.5px;
+  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  cursor: pointer;
+}
+
+.minimap-wrap.is-tag .minimap-header {
+  background: linear-gradient(180deg, #22c55e 0%, #17994c 100%);
+  color: #ffffff;
+}
+
+.minimap-header-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.minimap-header-expand {
+  font-size: 12px;
+  line-height: 1;
+  opacity: 0.92;
+}
+
+.minimap-viewport {
+  position: relative;
+  width: 138px;
+  height: 140px;
+  background: #f1f3f4;
+  overflow: hidden;
+}
+
+.minimap-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: pointer;
+}
+
+.minimap-compass-pill {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.92);
+  color: #dc2626;
+  font-family: var(--font-body);
+  font-size: 9px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.22);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  pointer-events: none;
+}
+
+.minimap-osm-badge {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  padding: 1px 4.5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.88);
+  color: #475569;
+  font-family: var(--font-body);
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.2px;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14);
+  pointer-events: none;
+}
+
+.minimap-zoom-stack {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.22);
+  overflow: hidden;
+  z-index: 3;
+}
+
+.minimap-zoom-btn {
+  width: 22px;
+  height: 21px;
+  border: 0;
+  background: transparent;
+  color: #1f2937;
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+}
+
+.minimap-zoom-btn + .minimap-zoom-btn {
+  border-top: 1px solid #e2e8f0;
+}
+
+.minimap-zoom-btn:active:not(:disabled) {
+  background: #e5e7eb;
+}
+
+.minimap-zoom-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+/* Tactile Rounded-Square Arcade Action Keys (distinct from reference circles!) */
+.hud-action-key {
+  position: relative;
+  width: 48px;
+  height: 46px;
+  border-radius: 8px;
+  background: var(--stone);
+  border: 3px solid var(--ink);
+  box-shadow: 3px 4px 0 var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--ink);
+}
+
+.hud-action-key:active {
+  transform: translate(1px, 3px);
+  box-shadow: 1px 1px 0 var(--ink);
+}
+
+.hud-action-key.is-highlight {
+  background: var(--amber-bright);
+  animation: pulseBtn 0.9s infinite alternate;
+}
+
+.hud-action-key.is-tag-phone {
+  background: #dcfce7;
+  border-color: var(--ink);
+}
+
+.hud-badge-dot {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: var(--copper);
+  color: #ffffff;
+  border: 2.5px solid var(--ink);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.hud-badge-dot.is-hidden {
+  display: none;
+}
+
+@keyframes pulseBtn {
+  from {
+    transform: scale(1);
+  }
+  to {
+    transform: scale(1.07);
+  }
+}
+
+.hud-toast {
+  position: absolute;
+  bottom: max(54px, calc(env(safe-area-inset-bottom, 12px) + 42px));
+  left: 10px;
+  right: 108px;
+  z-index: 26;
+  background: rgba(20, 28, 46, 0.94);
+  color: #ffffff;
+  border: 2.5px solid var(--amber);
+  outline: 2px solid var(--ink);
+  border-radius: 7px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.26;
+  box-shadow: 3px 4px 0 rgba(0, 0, 0, 0.5);
+  opacity: 0;
+  transform: translateY(8px);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+  pointer-events: none;
+}
+
+.hud-toast.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.hud-toast.tone-gold {
+  background: #2b210b;
+  border-color: var(--amber-bright);
+  color: #ffec9e;
+}
+
+.hud-toast.tone-green {
+  background: #102a1d;
+  border-color: #36e07f;
+  color: #c8ffe0;
+}
+
+.hud-toast.tone-red {
+  background: #331317;
+  border-color: #ff5952;
+  color: #ffd4d2;
+}
+
+.rival-tension-card {
+  position: absolute;
+  top: 124px;
+  left: 10px;
+  right: 162px;
+  background: rgba(34, 14, 18, 0.95);
+  border: 3px solid var(--copper-bright);
+  border-radius: 7px;
+  padding: 7px 10px;
+  color: #ffffff;
+  box-shadow: 3px 4px 0 var(--ink);
+  display: none;
+}
+
+.rival-tension-card.is-visible {
+  display: block;
+}
+
+.rival-tension-head {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--amber-bright);
+}
+
+.rival-tension-track {
+  margin-top: 4px;
+  height: 10px;
+  border-radius: 3px;
+  background: #1b1d24;
+  border: 2px solid var(--ink);
+  overflow: hidden;
+}
+
+.rival-tension-fill {
+  height: 100%;
+  width: 20%;
+  background: repeating-linear-gradient(90deg, #ffbe26 0 10px, #e83b32 10px 20px);
+  transition: width 0.1s linear;
+}
+
+.rival-tension-sub {
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #9ff5c4;
+}
+
+/* Bottom Arcade Dock: KONUŞ & Copper-Amber NİTRO */
+.hud-bottom-left {
+  position: absolute;
+  left: 12px;
+  bottom: max(16px, env(safe-area-inset-bottom, 16px));
+  pointer-events: auto;
+}
+
+.konus-btn {
+  padding: 8px 13px;
+  border-radius: 8px;
+  background: linear-gradient(180deg, var(--paper) 0%, var(--stone-mid) 100%);
+  border: 3px solid var(--ink);
+  box-shadow: 3px 4px 0 var(--ink);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 16px;
+}
+
+.konus-btn.is-hidden {
+  display: none;
+}
+
+.konus-btn:active {
+  transform: translate(1px, 3px);
+  box-shadow: 1px 1px 0 var(--ink);
+}
+
+.hud-bottom-right {
+  position: absolute;
+  right: 12px;
+  bottom: max(16px, env(safe-area-inset-bottom, 16px));
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 9px;
+  pointer-events: auto;
+}
+
+/* Icon-Only Horn & Headlight Flash Button — Yellow in Taxi, Green in TAG */
+.horn-flash-btn {
+  position: relative;
+  width: 82px;
+  height: 54px;
+  border-radius: 10px;
+  border: 3px solid var(--ink);
+  box-shadow: 3px 5px 0 var(--ink);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px 6px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, filter 0.14s ease;
+}
+
+.horn-flash-btn.is-taxi {
+  background: linear-gradient(180deg, #ffd43b 0%, #ffbf00 100%);
+  color: var(--ink);
+}
+
+.horn-flash-btn.is-tag {
+  background: linear-gradient(180deg, #22c55e 0%, #16a34a 100%);
+  color: #ffffff;
+}
+
+.horn-flash-btn:active {
+  transform: translate(1px, 3px);
+  box-shadow: 1px 2px 0 var(--ink);
+}
+
+.horn-flash-btn.is-flashing {
+  filter: brightness(1.18);
+  box-shadow: 0 0 18px rgba(255, 240, 140, 0.92), 2px 3px 0 var(--ink);
+}
+
+.horn-flash-btn.is-cooling:not(.is-flashing) {
+  opacity: 0.84;
+}
+
+.horn-flash-btn.is-highlight {
+  animation: pulseBtn 0.85s infinite alternate;
+}
+
+.horn-flash-label {
+  line-height: 1;
+}
+
+.horn-flash-cd-track {
+  width: 60px;
+  height: 5px;
+  margin-top: 2px;
+  border-radius: 3px;
+  background: rgba(15, 23, 42, 0.28);
+  border: 1.5px solid var(--ink);
+  overflow: hidden;
+}
+
+.horn-flash-cd-fill {
+  height: 100%;
+  width: 100%;
+  background: #ffffff;
+  transition: width 0.09s linear;
+}
+
+.horn-flash-btn.is-taxi .horn-flash-cd-fill {
+  background: #181d26;
+}
+
+/* Career-Themed Dark-Contrast Nitro Key (#FACC15 Taxi / #2DD4BF TAG) */
+.nitro-btn {
+  --nitro-accent: #facc15;
+  --nitro-glow: rgba(250, 204, 21, 0.52);
+  --nitro-glow-strong: rgba(250, 204, 21, 0.88);
+  position: relative;
+  width: 82px;
+  height: 68px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, #1b2233 0%, #0f1420 100%);
+  border: 3px solid var(--nitro-accent);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45), 3px 5px 0 var(--ink);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  cursor: pointer;
+  color: var(--nitro-accent);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 14.5px;
+  letter-spacing: 0.4px;
+  touch-action: none;
+  transition: transform 0.08s ease, box-shadow 0.16s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.18s ease;
+}
+
+.nitro-btn.is-taxi {
+  --nitro-accent: #facc15;
+  --nitro-glow: rgba(250, 204, 21, 0.52);
+  --nitro-glow-strong: rgba(250, 204, 21, 0.88);
+  background: linear-gradient(180deg, #1d2230 0%, #10141f 100%);
+}
+
+.nitro-btn.is-tag {
+  --nitro-accent: #2dd4bf;
+  --nitro-glow: rgba(45, 212, 191, 0.52);
+  --nitro-glow-strong: rgba(45, 212, 191, 0.88);
+  background: linear-gradient(180deg, #13252a 0%, #0b161a 100%);
+}
+
+.nitro-bolt-icon {
+  display: block;
+  flex-shrink: 0;
+  filter: drop-shadow(0 0 4px var(--nitro-glow));
+  transition: transform 0.12s ease, filter 0.15s ease;
+}
+
+.nitro-label {
+  line-height: 1;
+}
+
+.nitro-btn:active:not(.is-unavailable) {
+  transform: translate(1px, 3px);
+  box-shadow: 1px 2px 0 var(--ink), 0 0 12px var(--nitro-glow);
+}
+
+.nitro-btn.is-active {
+  transform: translate(1px, 3px);
+  animation: nitroActiveGlow 0.72s ease-in-out infinite alternate;
+}
+
+.nitro-btn.is-active .nitro-bolt-icon {
+  transform: scale(1.12);
+  filter: drop-shadow(0 0 9px var(--nitro-glow-strong));
+}
+
+.nitro-btn.is-unavailable {
+  border-color: #475569;
+  color: #64748b;
+  background: linear-gradient(180deg, #161b26 0%, #0d111a 100%);
+  opacity: 0.66;
+  cursor: not-allowed;
+  box-shadow: 2px 3px 0 var(--ink);
+}
+
+.nitro-btn.is-unavailable .nitro-bolt-icon {
+  filter: none;
+}
+
+.nitro-btn.is-unavailable .nitro-bar-fill {
+  background: #475569;
+  box-shadow: none;
+}
+
+@keyframes nitroActiveGlow {
+  from {
+    box-shadow: 1px 2px 0 var(--ink), 0 0 10px var(--nitro-glow), inset 0 0 8px var(--nitro-glow);
+  }
+  to {
+    box-shadow: 1px 2px 0 var(--ink), 0 0 22px var(--nitro-glow-strong), inset 0 0 14px var(--nitro-glow);
+  }
+}
+
+.nitro-bar-track {
+  width: 62px;
+  height: 7px;
+  margin-top: 2px;
+  background: rgba(5, 9, 18, 0.85);
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.nitro-bar-fill {
+  height: 100%;
+  width: 100%;
+  background: var(--nitro-accent);
+  box-shadow: 0 0 6px var(--nitro-glow);
+  transition: width 0.08s linear, background-color 0.2s ease;
+}
+
+.speed-hint-pill {
+  position: absolute;
+  left: 50%;
+  bottom: max(14px, env(safe-area-inset-bottom, 14px));
+  transform: translateX(-50%);
+  background: rgba(20, 28, 46, 0.85);
+  color: var(--stone);
+  border: 2px solid var(--navy-light);
+  border-radius: 6px;
+  padding: 3px 10px;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+.floating-texts-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 9;
+}
+
+.floating-world-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 24px;
+  letter-spacing: 0.5px;
+  -webkit-text-stroke: 2px var(--ink);
+  paint-order: stroke fill;
+  text-shadow: 2px 3px 0 var(--ink);
+  white-space: nowrap;
+}
+
+/* Career-Colored Touch Steering Joystick (Taxi Yellow / TAG Green) */
+.touch-stick {
+  position: absolute;
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  border: 3.5px dashed rgba(244, 180, 26, 0.88);
+  background: rgba(20, 28, 46, 0.28);
+  box-shadow: 0 0 0 2px rgba(17, 22, 34, 0.32), inset 0 0 14px rgba(244, 180, 26, 0.2);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 8;
+  display: none;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.touch-stick.is-active {
+  display: block;
+}
+
+.touch-stick.is-taxi {
+  border-color: rgba(250, 204, 21, 0.92);
+  box-shadow: 0 0 0 2px rgba(17, 22, 34, 0.34), inset 0 0 16px rgba(250, 204, 21, 0.24);
+}
+
+.touch-stick.is-tag {
+  border-color: rgba(40, 199, 111, 0.95);
+  box-shadow: 0 0 0 2px rgba(12, 40, 24, 0.38), inset 0 0 16px rgba(40, 199, 111, 0.26);
+}
+
+.touch-stick-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  background: linear-gradient(180deg, #ffe05c 0%, #f4b41a 100%);
+  border: 3px solid var(--ink);
+  box-shadow: 0 3px 8px rgba(17, 22, 34, 0.45);
+  transform: translate(-50%, -50%);
+  transition: background 0.18s ease;
+}
+
+.touch-stick.is-tag .touch-stick-knob {
+  background: linear-gradient(180deg, #34d399 0%, #17994c 100%);
+  border-color: #0b2917;
+  box-shadow: 0 3px 9px rgba(11, 41, 23, 0.5), 0 0 10px rgba(40, 199, 111, 0.48);
+}
+
+/* Incoming Taxi Stand Radio Dispatch Card */
+.radio-dispatch-card {
+  position: absolute;
+  top: 12px;
+  left: 10px;
+  right: 162px;
+  z-index: 22;
+  background: linear-gradient(180deg, #fffdf4 0%, #f6ebd0 100%);
+  border: 3px solid var(--ink);
+  border-left: 7px solid var(--amber);
+  border-radius: 10px;
+  padding: 8px 10px;
+  box-shadow: 3px 5px 0 var(--ink);
+  display: none;
+  flex-direction: column;
+  gap: 5px;
+  pointer-events: auto;
+  animation: comicPop 0.16s ease-out;
+}
+
+.radio-dispatch-card.is-visible {
+  display: flex;
+}
+
+.radio-dispatch-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 11.5px;
+  color: var(--navy);
+  letter-spacing: 0.3px;
+}
+
+.radio-dispatch-fare {
+  background: var(--navy);
+  color: var(--amber-bright);
+  padding: 1px 6px;
+  border-radius: 5px;
+  border: 1.5px solid var(--ink);
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.radio-dispatch-route {
+  font-family: var(--font-body);
+  font-weight: 800;
+  font-size: 12.5px;
+  line-height: 1.2;
+  color: var(--ink);
+}
+
+.radio-dispatch-meta {
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 11px;
+  color: #465066;
+}
+
+.radio-dispatch-actions {
+  display: grid;
+  grid-template-columns: 0.9fr 1.3fr;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.radio-btn {
+  min-block-size: 34px;
+  border-radius: 6px;
+  border: 2.5px solid var(--ink);
+  box-shadow: 2px 2px 0 var(--ink);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 12px;
+  letter-spacing: 0.3px;
+  cursor: pointer;
+}
+
+.radio-btn:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 var(--ink);
+}
+
+.radio-btn--reject {
+  background: #e2e8f0;
+  color: var(--ink);
+}
+
+.radio-btn--accept {
+  background: linear-gradient(180deg, #ffe05c 0%, #f4b41a 100%);
+  color: var(--ink);
+}
+
+/* Editable Driver Profile Modal Portrait Grid */
+.driver-portrait-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.driver-portrait-choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border-radius: 8px;
+  border: 2.5px solid var(--ink);
+  background: var(--stone);
+  box-shadow: 2px 3px 0 var(--ink);
+  cursor: pointer;
+  transition: transform 0.08s ease, background 0.12s ease;
+}
+
+.driver-portrait-choice.is-selected {
+  background: linear-gradient(180deg, #fff4b8 0%, #f4b41a 100%);
+  box-shadow: 0 0 0 2px var(--ankara-blue), 2px 3px 0 var(--ink);
+  transform: translateY(-1px);
+}
+
+.driver-portrait-thumb {
+  width: 64px;
+  height: 64px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 2px solid var(--ink);
+  background: #f8f2e4;
+}
+
+.driver-portrait-label {
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--ink);
+  line-height: 1.1;
+  text-align: center;
+}
+
+/* ==================== ORIGINAL ANKARA DIALOGUE PANEL ==================== */
+.dialogue-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: none;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 12px 10px max(12px, env(safe-area-inset-bottom, 12px));
+  background: rgba(11, 16, 28, 0.42);
+}
+
+.dialogue-overlay.is-open {
+  display: flex;
+}
+
+.comic-panel {
+  position: relative;
+  background-color: var(--stone);
+  background-image: radial-gradient(rgba(27, 37, 59, 0.08) 1.5px, transparent 1.5px);
+  background-size: 10px 10px;
+  border: 3.5px solid var(--ink);
+  border-radius: 10px;
+  box-shadow: 4px 6px 0 var(--ink), 0 18px 34px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+  max-height: 82dvh;
+  display: flex;
+  flex-direction: column;
+  animation: comicPop 0.18s ease-out;
+}
+
+@keyframes comicPop {
+  from {
+    opacity: 0;
+    transform: translateY(24px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Ankara Municipal Blue Street-Sign Dialogue Header! */
+.comic-location-header {
+  background: var(--ankara-blue);
+  color: #ffffff;
+  border-bottom: 3px solid var(--ink);
+  padding: 7px 12px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.comic-location-06 {
+  background: var(--amber);
+  color: var(--ink);
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  padding: 1px 5px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 12px;
+  flex-shrink: 0;
+}
+
+.comic-location-ribbon {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 14px;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.comic-panel-inner {
+  padding: 10px 11px 12px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.dialogue-tension-box {
+  background: #2b1315;
+  color: var(--amber-bright);
+  border: 2.5px solid var(--ink);
+  border-radius: 6px;
+  padding: 6px 10px;
+}
+
+.dialogue-tension-box.is-hidden {
+  display: none;
+}
+
+.comic-portraits-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+.portrait-card {
+  position: relative;
+  background: #e6dac0;
+  border: 3px solid var(--ink);
+  border-radius: 6px;
+  overflow: hidden;
+  aspect-ratio: 1.08 / 1;
+  box-shadow: 3px 3px 0 var(--navy);
+}
+
+.portrait-name-tag {
+  position: absolute;
+  left: 5px;
+  bottom: 5px;
+  background: var(--navy);
+  color: var(--amber-bright);
+  border: 2px solid var(--ink);
+  border-radius: 4px;
+  padding: 1px 7px;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 12.5px;
+  text-transform: uppercase;
+}
+
+.speech-bubble {
+  position: relative;
+  background: #ffffff;
+  border: 3px solid var(--ink);
+  border-left: 7px solid var(--copper);
+  border-radius: 7px;
+  padding: 9px 11px;
+  box-shadow: 3px 3px 0 var(--ink);
+}
+
+.speech-speaker {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--copper);
+  margin-bottom: 2px;
+  text-transform: uppercase;
+}
+
+.speech-text {
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 15px;
+  line-height: 1.28;
+  color: var(--ink);
+}
+
+.speech-sub {
+  margin-top: 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #465066;
+}
+
+.choices-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.choice-btn {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 7px 10px;
+  background: var(--paper);
+  border: 2.5px solid var(--ink);
+  border-radius: 7px;
+  box-shadow: 2px 3px 0 var(--ink);
+  text-align: left;
+  cursor: pointer;
+  color: var(--ink);
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 13px;
+  line-height: 1.25;
+}
+
+.choice-btn:active {
+  transform: translate(1px, 2px);
+  box-shadow: 1px 1px 0 var(--ink);
+}
+
+.choice-num {
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  border: 2px solid var(--ink);
+  font-family: var(--font-body);
+  font-weight: 700;
+  font-size: 14.5px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #ffffff;
+}
+
+.choice-num.n1 {
+  background: var(--success);
+}
+.choice-num.n2 {
+  background: var(--ankara-blue);
+}
+.choice-num.n3 {
+  background: var(--copper);
+}
+.choice-num.n4 {
+  background: var(--navy);
+}
+
+.free-chat-bar {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.free-chat-input {
+  flex: 1;
+  min-width: 0;
+  background: #ffffff;
+  border: 2.5px solid var(--ink);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.free-chat-mic {
+  width: 42px;
+  height: 42px;
+  border-radius: 6px;
+  border: 2.5px solid var(--ink);
+  background: var(--paper);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.free-chat-mic.is-listening {
+  background: var(--danger);
+  animation: pulseBtn 0.6s infinite alternate;
+}
+
+.free-chat-send {
+  padding: 0 12px;
+  height: 42px;
+  border-radius: 6px;
+  border: 2.5px solid var(--ink);
+  background: var(--amber);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 15px;
+  cursor: pointer;
+  box-shadow: 2px 2px 0 var(--ink);
+  flex-shrink: 0;
+}
+
+.continue-big-btn {
+  width: 100%;
+  padding: 10px;
+  font-size: 21px;
+  letter-spacing: 0.8px;
+}
+
+/* ==================== NATIVE <dialog> MODALS ==================== */
+dialog.comic-dialog {
+  padding: 0;
+  border: none;
+  background: transparent;
+  width: min(94vw, 412px);
+  max-height: 88dvh;
+  overflow: visible;
+  color: var(--ink);
+}
+
+dialog.comic-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.comic-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.comic-dialog::backdrop {
+  background: rgba(11, 16, 28, 0.78);
+  backdrop-filter: blur(3px);
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
+.dialog-card {
+  background: var(--paper);
+  border: 3.5px solid var(--ink);
+  border-radius: 10px;
+  box-shadow: 5px 7px 0 var(--ink);
+  display: flex;
+  flex-direction: column;
+  max-height: 86dvh;
+  overflow: hidden;
+}
+
+.dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 14px;
+  border-bottom: 3px solid var(--ink);
+  background: var(--navy);
+  color: var(--amber-bright);
+}
+
+.dialog-title {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 18px;
+  letter-spacing: 0.45px;
+  text-transform: uppercase;
+}
+
+.dialog-close-btn {
+  width: 38px;
+  height: 38px;
+  border-radius: 6px;
+  border: 2.5px solid var(--ink);
+  background: var(--copper);
+  color: #ffffff;
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 20px;
+  cursor: pointer;
+  box-shadow: 2px 2px 0 var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dialog-body {
+  padding: 13px 14px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.dialog-footer {
+  padding: 10px 14px 13px;
+  border-top: 2.5px solid var(--ink);
+  background: var(--stone);
+}
+
+.field-label {
+  display: block;
+  font-family: var(--font-display);
+  font-size: 13.5px;
+  font-weight: 700;
+  margin-bottom: 4px;
+  color: var(--navy);
+}
+
+.dark-input {
+  width: 100%;
+  background: var(--navy);
+  color: #ffffff;
+  border: 3px solid var(--ink);
+  border-radius: 6px;
+  padding: 9px 11px;
+  font-size: 14.5px;
+  font-weight: 700;
+}
+
+.settings-box {
+  border: 2.5px solid var(--ink);
+  border-radius: 8px;
+  padding: 11px 12px;
+  background: #ffffff;
+  box-shadow: 2px 3px 0 rgba(17, 22, 34, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-box-title {
+  font-family: var(--font-display);
+  font-weight: 400;
+  font-size: 15.5px;
+  letter-spacing: 0.35px;
+  color: var(--navy);
+  text-transform: uppercase;
+}
+
+.comic-select {
+  width: 100%;
+  border: 2.5px solid var(--ink);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-weight: 700;
+  font-size: 13.5px;
+  background: var(--stone);
+  color: var(--ink);
+}
+
+.slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.slider-row-head {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.slider-row input[type='range'] {
+  width: 100%;
+  accent-color: var(--ankara-blue);
+  height: 24px;
+}
+
+.check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.check-row input[type='checkbox'] {
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
+  accent-color: var(--ankara-blue);
+  flex-shrink: 0;
+}
+
+/* Readability tuning for unified condensed italic UI body across dialogues, modals, HUD, GPS & map */
+.speech-text {
+  font-size: 17px;
+  line-height: 1.24;
+  font-weight: 700;
+}
+
+.choice-btn {
+  font-size: 15px;
+  line-height: 1.2;
+  font-weight: 700;
+}
+
+.speech-sub,
+.hud-gps-meta,
+.map-info-meta,
+.radio-dispatch-meta,
+.check-row,
+.slider-row-head,
+.ledger-row,
+.leaderboard-row {
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+.hud-gps-instruction,
+.map-info-title,
+.radio-dispatch-route,
+.hud-toast {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.hud-economy-strip,
+.hud-clock-meta,
+.profile-pill-sub,
+.driver-portrait-label,
+.map-quick-chip,
+.map-discovery-pill,
+.tag-offer-route {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.map-osm-attribution,
+.minimap-osm-badge,
+.hud-stat-label {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.learned-quick-add {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 6px;
+}
+
+.learned-quick-add input {
+  min-width: 0;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.btn-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.vehicle-card {
+  border: 2.5px solid var(--ink);
+  border-radius: 8px;
+  padding: 11px;
+  background: #ffffff;
+  box-shadow: 3px 3px 0 var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.vehicle-card.is-equipped {
+  background: #fff9e3;
+  border-left: 6px solid var(--amber);
+}
+
+.vehicle-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vehicle-swatch {
+  width: 44px;
+  height: 28px;
+  border-radius: 5px;
+  border: 2.5px solid var(--ink);
+  flex-shrink: 0;
+}
+
+.vehicle-plate {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 12.5px;
+  background: #ffffff;
+  border: 2px solid var(--ink);
+  border-left: 5px solid var(--ankara-blue);
+  border-radius: 4px;
+  padding: 1px 6px;
+}
+
+.stat-bars {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.stat-mini-bar {
+  height: 7px;
+  border-radius: 2px;
+  background: var(--stone-mid);
+  border: 1.5px solid var(--ink);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.stat-mini-bar span {
+  display: block;
+  height: 100%;
+  background: var(--copper);
+}
+
+/* TAG Smartphone App (Original Teal-Cyan Header!) */
+.tag-phone-header {
+  background: linear-gradient(135deg, var(--tag-teal-deep) 0%, var(--tag-teal) 100%);
+  color: #ffffff;
+}
+
+.tag-sort-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.tag-sort-btn {
+  min-block-size: 34px;
+  border-radius: 6px;
+  border: 2.5px solid var(--ink);
+  background: var(--stone);
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.tag-sort-btn.is-active {
+  background: var(--navy);
+  color: var(--amber-bright);
+}
+
+.tag-offer-card {
+  border: 2.5px solid var(--ink);
+  border-left: 6px solid var(--tag-teal);
+  border-radius: 8px;
+  padding: 10px;
+  background: #f1fbf4;
+  box-shadow: 3px 3px 0 var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.tag-offer-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tag-offer-avatar {
+  width: 54px;
+  height: 54px;
+  border-radius: 6px;
+  border: 2.5px solid var(--ink);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.tag-offer-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.tag-offer-fare {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-size: 26px;
+  color: #148045;
+  line-height: 1;
+}
+
+.tag-offer-route {
+  background: #ffffff;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  padding: 6px 9px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+
+.tag-dist-chips {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tag-dist-chip {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 2px solid var(--ink);
+  background: #dbf4f8;
+}
+
+.tag-offer-actions {
+  display: grid;
+  grid-template-columns: 0.9fr 1.6fr;
+  gap: 8px;
+}
+
+.ledger-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 13px;
+  font-weight: 700;
+  padding: 4px 0;
+  border-bottom: 1.5px dashed rgba(27, 37, 59, 0.22);
+}
+
+.ledger-row.is-total {
+  border-bottom: none;
+  padding-top: 7px;
+  font-family: var(--font-display);
+  font-size: 16.5px;
+  font-weight: 700;
+}
+
+.district-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.district-chip {
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 5px;
+  border: 2px solid var(--ink);
+  background: var(--stone-mid);
+  opacity: 0.45;
+}
+
+.district-chip.is-found {
+  background: var(--ankara-blue);
+  color: #ffffff;
+  opacity: 1;
+}
+
+.leaderboard-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border: 2.5px solid var(--ink);
+  border-radius: 6px;
+  background: #ffffff;
+  font-weight: 700;
+  font-size: 13px;
+}
+
+/* ==================== INTERACTIVE MINIMAP BUTTON & LANDMARK DISCOVERY BANNER ==================== */
+.minimap-btn {
+  padding: 0;
+  cursor: pointer;
+  pointer-events: auto;
+  display: block;
+  text-align: left;
+  transition: transform 0.08s ease;
+}
+
+.minimap-btn:active {
+  transform: scale(0.96);
+}
+
+.landmark-discovery-banner {
+  position: absolute;
+  top: 66px;
+  left: 10px;
+  right: 162px;
+  z-index: 25;
+  padding: 5px 10px;
+  border: 2.5px solid var(--ink);
+  border-radius: 7px;
+  background: linear-gradient(180deg, #1b2d4a 0%, #121d33 100%);
+  color: #fff8e1;
+  box-shadow: 3px 3px 0 var(--ink);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-8px);
+  transition: opacity 0.22s ease, transform 0.22s ease;
+}
+
+.landmark-discovery-banner.is-new {
+  background: linear-gradient(180deg, #2e2512 0%, #1a160c 100%);
+  border-color: var(--amber);
+}
+
+.landmark-discovery-banner.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.landmark-discovery-badge {
+  font-family: var(--font-body);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.7px;
+  color: var(--amber-bright);
+  text-transform: uppercase;
+}
+
+.landmark-discovery-title {
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.18;
+  margin-top: 1px;
+}
+
+.landmark-discovery-desc {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #cdd8e8;
+  margin-top: 1px;
+  line-height: 1.2;
+}
+
+/* ==================== FULL INTERACTIVE ANKARA CITY MAP MODAL (GOOGLE MAPS DAY THEME) ==================== */
+.city-map-dialog {
+  width: min(414px, calc(100vw - 14px));
+  max-height: min(92dvh, 780px);
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  border-radius: 14px;
+}
+
+.city-map-dialog:not([open]) {
+  display: none;
+}
+
+.city-map-dialog.is-taxi .dialog-header {
+  background: linear-gradient(180deg, #ffd447 0%, #f4b41a 100%);
+  color: #181d26;
+  border-bottom-color: #d99708;
+}
+
+.city-map-dialog.is-taxi .dialog-title {
+  color: #181d26;
+}
+
+.city-map-dialog.is-tag .dialog-header {
+  background: linear-gradient(180deg, #22c55e 0%, #17994c 100%);
+  color: #ffffff;
+  border-bottom-color: #127a3c;
+}
+
+.city-map-dialog.is-tag .dialog-title {
+  color: #ffffff;
+}
+
+.map-header-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.map-discovery-pill {
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(15, 23, 42, 0.25);
+  background: rgba(255, 255, 255, 0.92);
+  color: #1f2937;
+  white-space: nowrap;
+}
+
+.city-map-canvas-wrap {
+  position: relative;
+  width: 100%;
+  height: min(49dvh, 400px);
+  background: #f1f3f4;
+  border-bottom: 1.5px solid #dbe1e8;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.city-map-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+
+.city-map-canvas:active {
+  cursor: grabbing;
+}
+
+.city-map-controls {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  z-index: 4;
+}
+
+.map-ctrl-btn {
+  width: 36px;
+  height: 36px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, 0.96);
+  color: #1f2937;
+  font-family: var(--font-body);
+  font-size: 16px;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.2);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.map-ctrl-btn:active {
+  transform: scale(0.95);
+  background: #f1f5f9;
+}
+
+.city-map-legend {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  background: rgba(255, 255, 255, 0.94);
+  color: #1f2937;
+  font-size: 10.5px;
+  font-weight: 700;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16);
+  pointer-events: none;
+}
+
+.city-map-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.city-map-legend i {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.18);
+}
+
+.map-filter-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 7px 10px 4px;
+  background: #f8fafc;
+}
+
+.map-filter-tab {
+  padding: 6px 8px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #334155;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 400;
+  letter-spacing: 0.4px;
+  cursor: pointer;
+}
+
+.city-map-dialog.is-taxi .map-filter-tab.is-active,
+.map-filter-tab.is-active {
+  background: #f4b41a;
+  border-color: #c98a00;
+  color: #181d26;
+}
+
+.city-map-dialog.is-tag .map-filter-tab.is-active {
+  background: #17994c;
+  border-color: #117539;
+  color: #ffffff;
+}
+
+.map-quick-chips {
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 4px 10px 8px;
+  background: #f8fafc;
+  border-bottom: 1.5px solid #e2e8f0;
+  scrollbar-width: thin;
+}
+
+.map-quick-chip {
+  flex: 0 0 auto;
+  padding: 4px 10px;
+  border: 1.5px solid #cbd5e1;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #1f2937;
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.map-quick-chip.is-discovered {
+  background: #fef3c7;
+  border-color: #d97706;
+  color: #78350f;
+}
+
+.map-info-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  background: #ffffff;
+}
+
+.map-info-title {
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #111827;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-info-meta {
+  font-size: 11px;
+  font-weight: 600;
+  color: #475569;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-info-actions {
+  display: grid;
+  grid-template-columns: 0.85fr 1.65fr;
+  gap: 8px;
+}
+
+.map-action-btn {
+  padding: 7px 10px;
+  font-size: 14px;
+}
+
+.map-action-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.map-osm-attribution {
+  padding: 5px 10px;
+  background: #f1f5f9;
+  color: #475569;
+  font-size: 10px;
+  font-weight: 600;
+  text-align: center;
+  border-top: 1px solid #dbe1e8;
+}
+
+/* ==================== COMIC TURN-BY-TURN TURKISH GPS GUIDANCE BAR ==================== */
+.hud-gps-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 9px;
+  background: linear-gradient(180deg, #123c78 0%, #0d2b57 100%);
+  color: #ffffff;
+  border-top: 2.5px solid var(--ink);
+  border-bottom: 3px solid var(--ink);
+  box-shadow: 0 3px 0 rgba(16, 20, 32, 0.45);
+}
+
+.hud-gps-bar.is-hidden {
+  display: none;
+}
+
+.hud-gps-bar.is-recalc {
+  background: linear-gradient(180deg, #7d4a0c 0%, #573207 100%);
+}
+
+.hud-gps-turn-icon {
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: 7px;
+  border: 2.5px solid var(--ink);
+  background: #2a8cff;
+  color: #ffffff;
+  font-family: var(--font-body);
+  font-size: 20px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 2px 2px 0 var(--ink);
+}
+
+.hud-gps-bar.is-pickup .hud-gps-turn-icon {
+  background: #22d970;
+  color: var(--ink);
+}
+
+.hud-gps-bar.is-dropoff .hud-gps-turn-icon {
+  background: #ff3b30;
+  color: #ffffff;
+}
+
+.hud-gps-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.hud-gps-instruction {
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-gps-meta {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #bdd7f7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.hud-gps-right {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 2px solid var(--ink);
+  background: #0b1830;
+}
+
+.hud-gps-dist {
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 700;
+  color: #ffe266;
+  line-height: 1.1;
+}
+
+.hud-gps-eta {
+  font-size: 10px;
+  font-weight: 700;
+  color: #8fd4ff;
+  line-height: 1.1;
+}

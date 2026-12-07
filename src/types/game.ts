@@ -1,0 +1,513 @@
+export type CareerMode = 'taxi' | 'tag';
+export type SessionMode = 'quick' | 'career';
+export type Difficulty = 'easy' | 'medium' | 'hard';
+export type CameraViewMode = '2.5d' | '2d';
+export type WeatherMood = 'clear' | 'ayaz' | 'rain';
+
+export type DistrictId =
+  | 'kizilay'
+  | 'guvenpark'
+  | 'ulus'
+  | 'sihhiye'
+  | 'kolej'
+  | 'kurtulus'
+  | 'tunali'
+  | 'gaziosmanpasa'
+  | 'kocatepe'
+  | 'bahcelievler'
+  | 'besevler'
+  | 'emek'
+  | 'cankaya'
+  | 'kecioren'
+  | 'dikmen'
+  | 'anitkabir'
+  | 'asti'
+  | 'gar'
+  | 'atakule'
+  | 'etlik'
+  | 'mamak'
+  | 'batikent'
+  | 'cayyolu'
+  | 'eryaman'
+  | 'umitkoy'
+  | 'esenboga';
+
+export type LandmarkModelId =
+  | 'anitkabir'
+  | 'atakule'
+  | 'kocatepe'
+  | 'ankara_kalesi'
+  | 'guvenpark'
+  | 'guven_aniti'
+  | 'ulus_zafer'
+  | 'hitit_gunesi'
+  | 'ankara_gari'
+  | 'asti'
+  | 'genclik_parki'
+  | 'kugulu_park'
+  | 'segmenler_parki'
+  | 'tbmm'
+  | 'esenboga'
+  | 'hamamonu'
+  | 'odtu'
+  | 'armada'
+  | 'ankamall'
+  | 'ankara_sign';
+
+export interface LandmarkDef {
+  id: string;
+  name: string;
+  district: DistrictId;
+  model: LandmarkModelId;
+  category: 'monument' | 'park' | 'transport' | 'civic' | 'campus' | 'mall' | 'historic' | 'sign';
+  description: string;
+  lat: number;
+  lon: number;
+  x: number;
+  z: number;
+  pickupX: number;
+  pickupZ: number;
+  pickupNode: number;
+  discoveryRadius: number;
+  accentColor: string;
+  iconGlyph: string;
+}
+
+export interface NavRoutePoint {
+  x: number;
+  z: number;
+  nodeId: number;
+}
+
+export interface CustomNavTarget {
+  label: string;
+  x: number;
+  z: number;
+  districtId: DistrictId;
+  landmarkId?: string;
+}
+
+export type GpsTurnType =
+  | 'straight'
+  | 'slight_right'
+  | 'right'
+  | 'sharp_right'
+  | 'slight_left'
+  | 'left'
+  | 'sharp_left'
+  | 'u_turn'
+  | 'arrive';
+
+export interface GpsGuidanceState {
+  active: boolean;
+  turnType: GpsTurnType;
+  instruction: string;
+  destinationName: string;
+  currentStreet: string;
+  remainingMeters: number;
+  remainingDistanceText: string;
+  etaText: string;
+  markerKind: 'pickup_green' | 'dropoff_red' | 'custom_blue' | 'safe_green';
+  recalculating: boolean;
+}
+
+export type PersonalityType =
+  | 'student'
+  | 'civil_servant'
+  | 'retiree'
+  | 'worker'
+  | 'football_fan'
+  | 'tourist'
+  | 'talkative'
+  | 'impatient'
+  | 'business'
+  | 'traveler'
+  | 'artist'
+  | 'auntie'
+  | 'night_owl'
+  | 'vip';
+
+export type PortraitMood = 'neutral' | 'happy' | 'annoyed' | 'shocked' | 'smug';
+
+export interface CameraSettings {
+  mode: CameraViewMode;
+  tilt: number; // 0.18 (steep) to 1.0 (oblique)
+  rotation: number; // -180 to 180 degrees
+  zoom: number; // 0.55 (far) to 1.5 (close)
+  followHeading: boolean;
+}
+
+export interface VoiceSettings {
+  freeChatEnabled: boolean;
+  ttsEnabled: boolean;
+  sfxEnabled: boolean;
+  sfxVolume: number; // 0..1
+}
+
+export interface DrivingSettings {
+  steeringSensitivity: number; // 0.45 (very gentle) .. 1.50 (responsive), default 0.85
+  drivingAssist: boolean; // gentle lane-following + stop/collision assist, default true
+}
+
+export interface LearnedResponse {
+  trigger: string;
+  reply: string;
+}
+
+export interface ExpenseLedger {
+  fuel: number;
+  maintenance: number;
+  plateRental: number; // Taxi only
+  standFee: number; // Taxi only
+  fines: number;
+}
+
+export interface PassengerMemoryEntry {
+  ridesCount: number;
+  lastTopics: string[];
+  lastMood: PortraitMood;
+  lastTip: number;
+}
+
+export interface HighScoreEntry {
+  username: string;
+  score: number;
+  career: CareerMode;
+  trips: number;
+  date: string;
+}
+
+export interface SavedShiftSnapshot {
+  career: CareerMode;
+  sessionMode: SessionMode;
+  difficulty: Difficulty;
+  timeMinutes: number;
+  sessionEarned: number;
+  sessionExpenses: ExpenseLedger;
+  tripsCompleted: number;
+  playerX: number;
+  playerZ: number;
+  playerAngle: number;
+}
+
+export interface PlayerProfile {
+  username: string;
+  driverPortraitId?: string;
+  preferredCareer: CareerMode;
+  money: number;
+  totalEarned: number;
+  totalExpenses: ExpenseLedger;
+  taxiTrips: number;
+  tagTrips: number;
+  xp: number;
+  tagLevel: number;
+  taxiReputation: number; // 1.0 - 5.0
+  tagReputation: number; // 1.0 - 5.0
+  unlockedVehicles: string[];
+  activeTaxiVehicle: string;
+  activeTagVehicle: string;
+  discoveredDistricts: DistrictId[];
+  discoveredLandmarks: string[];
+  rivalsEscaped: number;
+  rivalsResolvedPeacefully: number;
+  conversationMemory: Record<string, PassengerMemoryEntry>;
+  savedShift?: SavedShiftSnapshot | null;
+  highScores: HighScoreEntry[];
+  camera: CameraSettings;
+  voice: VoiceSettings;
+  driving: DrivingSettings;
+  learnedResponses: LearnedResponse[];
+}
+
+export interface VehicleDef {
+  id: string;
+  name: string;
+  plate: string;
+  career: CareerMode;
+  price: number;
+  minTagLevel: number;
+  color: string;
+  accentColor: string;
+  style: 'sedan' | 'hatchback' | 'sport' | 'suv' | 'vip';
+  topSpeed: number;
+  accel: number;
+  handling: number;
+  nitroPower: number;
+  tipBonus: number;
+  description: string;
+}
+
+export interface DistrictDef {
+  id: DistrictId;
+  name: string;
+  shortName: string;
+  minCol: number;
+  maxCol: number;
+  minRow: number;
+  maxRow: number;
+  centerX: number;
+  centerZ: number;
+  landmarkName: string;
+  description: string;
+  fareMultiplier: number;
+  accentColor: string;
+  hasStand?: boolean;
+  standName?: string;
+}
+
+export interface PortraitSpec {
+  skin: string;
+  hairColor: string;
+  hairStyle:
+    | 'short'
+    | 'spiky'
+    | 'bald'
+    | 'curly'
+    | 'long'
+    | 'bob'
+    | 'bun'
+    | 'ponytail'
+    | 'wavy'
+    | 'receding';
+  shirtColor: string;
+  accentColor: string;
+  hat?:
+    | 'none'
+    | 'hardhat'
+    | 'flatcap'
+    | 'beanie'
+    | 'sunhat'
+    | 'headscarf'
+    | 'cap'
+    | 'beret'
+    | 'chef';
+  glasses?: 'none' | 'round' | 'square' | 'sunglasses';
+  facialHair?: 'none' | 'mustache' | 'handlebar' | 'beard' | 'stubble';
+  accessory?: 'none' | 'tie' | 'scarf_yellow' | 'scarf_red' | 'camera' | 'headphones' | 'necklace' | 'badge';
+  age?: 'young' | 'adult' | 'senior';
+  gender: 'm' | 'f';
+  bgColor: string;
+  // Caricature feature exaggeration (optional, deterministically derived if omitted)
+  noseStyle?: 'normal' | 'big' | 'button' | 'hook';
+  jawStyle?: 'normal' | 'square' | 'round' | 'thin';
+}
+
+export interface DialogueChoice {
+  id: string;
+  label: string;
+  tone: 'accept' | 'polite_reject' | 'sassy_reject' | 'short_reject' | 'friendly' | 'funny' | 'grumpy' | 'ankara';
+  reply: string;
+  moodAfter: PortraitMood;
+  satisfactionDelta: number;
+  acceptsRide?: boolean;
+  tensionDelta?: number;
+  resolvesRival?: 'peaceful' | 'escape' | 'cancel_passenger';
+}
+
+export interface PassengerArchetype {
+  id: string;
+  name: string;
+  roleTitle: string;
+  personality: PersonalityType;
+  isTourist?: boolean;
+  isVip?: boolean;
+  portrait: PortraitSpec;
+  spriteColor: string;
+  preferredPickups: DistrictId[];
+  preferredDropoffs: DistrictId[];
+  greetings: string[];
+  pickupChoices: {
+    accept: string;
+    acceptReply: string;
+    politeReject: string;
+    politeRejectReply: string;
+    sassyReject: string;
+    sassyRejectReply: string;
+    shortReject: string;
+    shortRejectReply: string;
+  };
+  inRideTopics: Array<{
+    prompt: string;
+    choices: Array<{
+      label: string;
+      reply: string;
+      satisfactionDelta: number;
+      mood: PortraitMood;
+    }>;
+  }>;
+  dropoffHappy: string;
+  dropoffNeutral: string;
+  dropoffGrumpy: string;
+  rivalReaction: string;
+  tipGenerosity: number;
+  patience: number;
+  rating: number;
+}
+
+export interface WaitingPassenger {
+  uid: string;
+  archetype: PassengerArchetype;
+  x: number;
+  z: number;
+  pickupDistrict: DistrictId;
+  dropoffDistrict: DistrictId;
+  dropoffX: number;
+  dropoffZ: number;
+  distanceKm: number;
+  estimatedFare: number;
+  spawnTime: number;
+  wavePhase: number;
+  fromStand?: boolean;
+}
+
+export interface ActiveRide {
+  uid: string;
+  archetype: PassengerArchetype;
+  career: CareerMode;
+  pickupDistrict: DistrictId;
+  dropoffDistrict: DistrictId;
+  pickupX: number;
+  pickupZ: number;
+  dropoffX: number;
+  dropoffZ: number;
+  phase: 'going_to_pickup' | 'carrying';
+  distanceKm: number;
+  estimatedFare: number;
+  meterFare: number;
+  fixedFare: number;
+  satisfaction: number; // 0..100
+  startTime: number;
+  topicsAsked: number;
+  chattedCount: number;
+  sessionTopics: string[];
+}
+
+export interface TagRideOffer {
+  id: string;
+  archetype: PassengerArchetype;
+  pickupDistrict: DistrictId;
+  dropoffDistrict: DistrictId;
+  pickupX: number;
+  pickupZ: number;
+  dropoffX: number;
+  dropoffZ: number;
+  pickupDistanceKm: number;
+  tripDistanceKm: number;
+  guaranteedFare: number;
+  surgeMultiplier: number;
+  pricingKind: 'sabit' | 'pazarlık';
+  rating: number;
+  expiresAt: number;
+  durationMs: number;
+}
+
+export interface TaxiRadioCall {
+  id: string;
+  archetype: PassengerArchetype;
+  standName: string;
+  pickupDistrict: DistrictId;
+  dropoffDistrict: DistrictId;
+  pickupStreet: string;
+  pickupX: number;
+  pickupZ: number;
+  dropoffX: number;
+  dropoffZ: number;
+  pickupDistanceKm: number;
+  tripDistanceKm: number;
+  estimatedFare: number;
+  expiresAt: number;
+}
+
+export interface RivalEncounter {
+  active: boolean;
+  kind?: 'tag_vs_taxi' | 'taxi_vs_tag_race';
+  rivalName: string;
+  rivalTitle: string;
+  rivalPortrait: PortraitSpec;
+  carX: number;
+  carZ: number;
+  carAngle: number;
+  isTagRival?: boolean;
+  tension: number; // 0..100
+  safeZoneX: number;
+  safeZoneZ: number;
+  safeZoneName: string;
+  timeRemaining: number;
+  openingLine: string;
+  lastTauntTime: number;
+}
+
+export interface DialogueSession {
+  kind: 'pickup' | 'in_ride' | 'rival_intro' | 'rival_result' | 'stand_dispatch';
+  locationCaption: string;
+  speakerName: string;
+  speakerPortrait: PortraitSpec;
+  speakerMood: PortraitMood;
+  driverMood: PortraitMood;
+  text: string;
+  subInfo?: string;
+  tensionMeter?: number; // 0..100 shown inside rival comic panel!
+  choices: DialogueChoice[];
+  allowFreeChat: boolean;
+  awaitingContinue: boolean;
+  passengerArchetype?: PassengerArchetype;
+  waitingUid?: string;
+  onSelectChoice?: (choice: DialogueChoice) => void;
+  onFreeMessage?: (message: string) => void;
+  onContinue?: () => void;
+}
+
+export interface FloatingTextEvent {
+  id: number;
+  text: string;
+  worldX: number;
+  worldZ: number;
+  color: string;
+  createdAt: number;
+  duration: number;
+}
+
+export interface RoadEventState {
+  id: string;
+  title: string;
+  description: string;
+  district?: DistrictId;
+  trafficBoost: number;
+  demandBoost: number;
+  fareBoost: number;
+  endsAt: number;
+}
+
+export interface GameHudSnapshot {
+  money: number;
+  sessionEarned: number;
+  sessionExpenses: ExpenseLedger;
+  timeMinutes: number; // 0..1440 (300 = 05:00)
+  trafficLabel: string;
+  weather: WeatherMood;
+  career: CareerMode;
+  sessionMode: SessionMode;
+  currentDistrictName: string;
+  currentRoadName: string;
+  activeRide: ActiveRide | null;
+  customNavTarget: CustomNavTarget | null;
+  activeRouteDistanceKm: number;
+  gps: GpsGuidanceState | null;
+  discoveredLandmarksCount: number;
+  totalLandmarksCount: number;
+  nitroCharge: number; // 0..100
+  nitroActive: boolean;
+  hornFlashCooldownRatio: number; // 0 (ready) .. 1 (cooling down)
+  headlightFlashing: boolean;
+  speedKmh: number;
+  nearbyPassenger: WaitingPassenger | null;
+  incomingRadioCall: TaxiRadioCall | null;
+  pendingTagOffersCount: number;
+  tagDemandLabel: string;
+  rival: RivalEncounter | null;
+  activeEvent: RoadEventState | null;
+  tripsCompleted: number;
+  tagLevel: number;
+  xp: number;
+  nextLevelXp: number;
+}

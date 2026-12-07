@@ -1,0 +1,233 @@
+import { CareerMode, Difficulty, PlayerProfile } from '../types/game';
+import { computeTagLevel } from '../data/vehicles';
+import angaraMenuBg from '../assets/angara-menu-bg.jpg';
+import { getDriverPortrait, renderComicPortraitHtml } from '../art/portraits';
+import { renderPixelIconHtml } from '../art/pixelIcons';
+import { sound } from '../systems/audio';
+
+export interface MainMenuCallbacks {
+  onStartCareer: (career: CareerMode, difficulty: Difficulty) => void;
+  onContinueGame: () => void;
+  onOpenDriverProfile: () => void;
+  onOpenSettings: () => void;
+  onOpenStore: () => void;
+  onOpenLeaderboard: () => void;
+  onOpenHelp: () => void;
+}
+
+export class MainMenu {
+  readonly root: HTMLElement;
+
+  private nameEl: HTMLElement;
+  private subEl: HTMLElement;
+  private avatarEl: HTMLElement;
+  private continueBtn: HTMLButtonElement;
+  private difficulty: Difficulty = 'medium';
+  private diffButtons: Array<{ id: Difficulty; el: HTMLButtonElement }> = [];
+
+  constructor(callbacks: MainMenuCallbacks, initialDifficulty: Difficulty = 'medium') {
+    this.difficulty = initialDifficulty;
+
+    this.root = document.createElement('section');
+    this.root.className = 'main-menu';
+    this.root.setAttribute('aria-label', 'Angara Mesaisi Ana Menü');
+
+    // Full-bleed Original Stylized Angara Action Background (Anıtkabir, Atakule, Taxi chasing TAG, distant Police)
+    const splash = document.createElement('div');
+    splash.className = 'menu-splash';
+    const splashImg = document.createElement('img');
+    splashImg.className = 'menu-splash-img';
+    splashImg.src = angaraMenuBg;
+    splashImg.alt = 'Anıtkabir ve Atakule manzaralı, sarı taksinin yeşil TAG aracını kovaladığı Angara gün batımı sahnesi';
+    splash.appendChild(splashImg);
+    this.root.appendChild(splash);
+
+    // Subtle bottom readability scrim so the action chase shines unobstructed in the middle
+    const scrim = document.createElement('div');
+    scrim.className = 'menu-bottom-scrim';
+    this.root.appendChild(scrim);
+
+    // Top Profile & Utility Bar
+    const topBar = document.createElement('div');
+    topBar.className = 'menu-top-bar';
+
+    const profilePill = document.createElement('button');
+    profilePill.type = 'button';
+    profilePill.className = 'plate-badge';
+    profilePill.setAttribute('aria-label', 'Sürücü profilini düzenle');
+    profilePill.addEventListener('click', () => {
+      sound.playClick();
+      callbacks.onOpenDriverProfile();
+    });
+
+    const trStrip = document.createElement('span');
+    trStrip.className = 'plate-tr-strip';
+    trStrip.innerHTML = '<span>TR</span><strong>06</strong>';
+
+    this.avatarEl = document.createElement('div');
+    this.avatarEl.className = 'profile-pill-avatar';
+
+    const pillText = document.createElement('div');
+    pillText.className = 'profile-pill-text';
+    this.nameEl = document.createElement('span');
+    this.nameEl.className = 'profile-pill-name';
+    this.subEl = document.createElement('span');
+    this.subEl.className = 'profile-pill-sub';
+    pillText.append(this.nameEl, this.subEl);
+    profilePill.append(trStrip, this.avatarEl, pillText);
+
+    const utilIcons = document.createElement('div');
+    utilIcons.className = 'menu-util-icons';
+
+    const settingsIconBtn = document.createElement('button');
+    settingsIconBtn.type = 'button';
+    settingsIconBtn.className = 'menu-mini-key menu-mini-key--cream';
+    settingsIconBtn.setAttribute('aria-label', 'Ayarları aç');
+    settingsIconBtn.innerHTML = renderPixelIconHtml('settings', 20);
+    settingsIconBtn.addEventListener('click', () => {
+      sound.playClick();
+      callbacks.onOpenSettings();
+    });
+
+    const helpBtn = document.createElement('button');
+    helpBtn.type = 'button';
+    helpBtn.className = 'menu-mini-key menu-mini-key--cream';
+    helpBtn.textContent = '?';
+    helpBtn.setAttribute('aria-label', 'Nasıl oynanır');
+    helpBtn.addEventListener('click', () => {
+      sound.playClick();
+      callbacks.onOpenHelp();
+    });
+
+    utilIcons.append(settingsIconBtn, helpBtn);
+    topBar.append(profilePill, utilIcons);
+    this.root.appendChild(topBar);
+
+    // Large Centered Bold Condensed Italic Comic Logo (zero clutter badges or subtitles)
+    const titleBlock = document.createElement('div');
+    titleBlock.className = 'menu-title-block';
+    const logo = document.createElement('h1');
+    logo.className = 'menu-logo';
+    logo.innerHTML = '<span>ANGARA</span><span>MESAİSİ</span>';
+    titleBlock.appendChild(logo);
+    this.root.appendChild(titleBlock);
+
+    // Minimalist Bottom Action Dock (Career progression by default — NO HIZLI GÜN / KARİYER tabs!)
+    const bottomDock = document.createElement('div');
+    bottomDock.className = 'menu-action-dock';
+
+    // Optional compact resume button — shown ONLY when a saved shift exists
+    this.continueBtn = document.createElement('button');
+    this.continueBtn.type = 'button';
+    this.continueBtn.className = 'menu-continue-pill is-hidden';
+    this.continueBtn.textContent = 'MESAİYE DEVAM ET ▸';
+    this.continueBtn.addEventListener('click', () => {
+      sound.playClick();
+      callbacks.onContinueGame();
+    });
+
+    // Two Large Career Selection Cards: TAKSİCİ OL (#FFBF00) & TAG'CI OL (#16A34A)
+    const careerRow = document.createElement('div');
+    careerRow.className = 'career-cards-row';
+
+    const taxiCard = document.createElement('button');
+    taxiCard.type = 'button';
+    taxiCard.className = 'career-card career-card--taxi';
+    taxiCard.innerHTML = `
+      <span class="career-card-icon">${renderPixelIconHtml('taxi_car', 34)}</span>
+      <span class="career-card-title">TAKSİCİ OL</span>
+    `;
+    taxiCard.addEventListener('click', () => {
+      sound.playClick();
+      callbacks.onStartCareer('taxi', this.difficulty);
+    });
+
+    const tagCard = document.createElement('button');
+    tagCard.type = 'button';
+    tagCard.className = 'career-card career-card--tag';
+    tagCard.innerHTML = `
+      <span class="career-card-icon">${renderPixelIconHtml('tag_car', 34)}</span>
+      <span class="career-card-title">TAG'CI OL</span>
+    `;
+    tagCard.addEventListener('click', () => {
+      sound.playClick();
+      callbacks.onStartCareer('tag', this.difficulty);
+    });
+
+    careerRow.append(taxiCard, tagCard);
+
+    // Three Cream Difficulty Buttons: KOLAY | ORTA | ZOR
+    const diffRow = document.createElement('div');
+    diffRow.className = 'difficulty-row';
+    const diffs: Array<{ id: Difficulty; label: string }> = [
+      { id: 'easy', label: 'KOLAY' },
+      { id: 'medium', label: 'ORTA' },
+      { id: 'hard', label: 'ZOR' },
+    ];
+    for (const d of diffs) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `cream-btn diff-btn ${d.id === this.difficulty ? 'is-active' : ''}`;
+      btn.textContent = d.label;
+      btn.addEventListener('click', () => {
+        sound.playClick();
+        this.difficulty = d.id;
+        this.diffButtons.forEach((item) => item.el.classList.toggle('is-active', item.id === this.difficulty));
+      });
+      this.diffButtons.push({ id: d.id, el: btn });
+      diffRow.appendChild(btn);
+    }
+
+    // Three Cream Bottom Utility Buttons: MAĞAZA | SIRALAMA | PROFİL
+    const utilRow = document.createElement('div');
+    utilRow.className = 'menu-utility-row';
+
+    const makeUtilityBtn = (icon: 'store' | 'trophy' | 'profile', label: string, onClick: () => void) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'cream-btn menu-util-btn';
+      btn.innerHTML = `${renderPixelIconHtml(icon, 24)}<span>${label}</span>`;
+      btn.addEventListener('click', () => {
+        sound.playClick();
+        onClick();
+      });
+      return btn;
+    };
+
+    utilRow.append(
+      makeUtilityBtn('store', 'MAĞAZA', callbacks.onOpenStore),
+      makeUtilityBtn('trophy', 'SIRALAMA', callbacks.onOpenLeaderboard),
+      makeUtilityBtn('profile', 'PROFİL', callbacks.onOpenDriverProfile)
+    );
+
+    bottomDock.append(this.continueBtn, careerRow, diffRow, utilRow);
+    this.root.appendChild(bottomDock);
+  }
+
+  updateProfile(profile: PlayerProfile): void {
+    const lvl = computeTagLevel(profile.xp);
+    this.nameEl.textContent = profile.username || 'MİSAFİR';
+    this.subEl.textContent = `Sv.${lvl.level} · ₺${Math.round(profile.money)}`;
+    const activeCareer = profile.savedShift?.career ?? profile.preferredCareer ?? 'taxi';
+    this.avatarEl.innerHTML = renderComicPortraitHtml(
+      getDriverPortrait(activeCareer, profile.driverPortraitId),
+      'happy',
+      'Sürücü portresi'
+    );
+
+    const sh = profile.savedShift;
+    if (sh) {
+      const isTaxi = sh.career === 'taxi';
+      this.continueBtn.classList.remove('is-hidden', 'is-taxi', 'is-tag');
+      this.continueBtn.classList.add(isTaxi ? 'is-taxi' : 'is-tag');
+      this.continueBtn.textContent = isTaxi ? 'TAKSİ MESAİSİNE DEVAM ET ▸' : 'TAG MESAİSİNE DEVAM ET ▸';
+    } else {
+      this.continueBtn.classList.add('is-hidden');
+      this.continueBtn.classList.remove('is-taxi', 'is-tag');
+    }
+  }
+
+  setVisible(visible: boolean): void {
+    this.root.classList.toggle('is-hidden', !visible);
+  }
+}

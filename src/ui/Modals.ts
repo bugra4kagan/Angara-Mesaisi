@@ -1,0 +1,1226 @@
+import { ANKARA_DISTRICTS, getDistrictById } from '../data/ankaraMapData';
+import { RivalProfile } from '../data/rivals';
+import { VEHICLES, computeTagLevel } from '../data/vehicles';
+import { DaySummaryReport } from '../engine/GameSimulation';
+import {
+  CareerMode,
+  Difficulty,
+  ExpenseLedger,
+  PlayerProfile,
+  SessionMode,
+  TagRideOffer,
+} from '../types/game';
+import { DRIVER_PORTRAIT_PRESETS, renderComicPortraitHtml } from '../art/portraits';
+import { renderPixelIconHtml } from '../art/pixelIcons';
+import { sumLedger } from '../systems/storage';
+import { sound } from '../systems/audio';
+
+function attachLightDismissFallback(dialog: HTMLDialogElement): void {
+  if ('closedBy' in HTMLDialogElement.prototype) return;
+  const isOutside = (e: PointerEvent) => {
+    const r = dialog.getBoundingClientRect();
+    return e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
+  };
+  let pressedOutside = false;
+  dialog.addEventListener('pointerdown', (e) => {
+    pressedOutside = isOutside(e);
+  });
+  dialog.addEventListener('pointerup', (e) => {
+    if (pressedOutside && isOutside(e)) dialog.close();
+  });
+}
+
+function createDialogShell(titleText: string, headerExtraClass = ''): {
+  dialog: HTMLDialogElement;
+  body: HTMLElement;
+  footer: HTMLElement;
+  titleEl: HTMLElement;
+} {
+  const dialog = document.createElement('dialog');
+  dialog.className = 'comic-dialog';
+  dialog.setAttribute('closedby', 'any');
+  attachLightDismissFallback(dialog);
+
+  const card = document.createElement('div');
+  card.className = 'dialog-card';
+
+  const header = document.createElement('div');
+  header.className = `dialog-header ${headerExtraClass}`;
+
+  const titleEl = document.createElement('h1');
+  titleEl.className = 'dialog-title';
+  titleEl.textContent = titleText;
+  const titleId = `dlg-title-${Math.random().toString(36).slice(2, 8)}`;
+  titleEl.id = titleId;
+  dialog.setAttribute('aria-labelledby', titleId);
+
+  const closeBtn = document.createElement('button');
+  closeBtn.type = 'button';
+  closeBtn.className = 'dialog-close-btn';
+  closeBtn.textContent = '✕';
+  closeBtn.setAttribute('aria-label', 'Pencereyi kapat');
+  closeBtn.addEventListener('click', () => {
+    sound.playClick();
+    dialog.close();
+  });
+
+  header.append(titleEl, closeBtn);
+
+  const body = document.createElement('div');
+  body.className = 'dialog-body';
+
+  const footer = document.createElement('div');
+  footer.className = 'dialog-footer';
+
+  card.append(header, body, footer);
+  dialog.appendChild(card);
+  document.body.appendChild(dialog);
+
+  return { dialog, body, footer, titleEl };
+}
+
+export class ModalManager {
+  private startGameDlg = createDialogShell('MESLEK VE MESAİ SEÇİMİ');
+  private driverProfileDlg = createDialogShell('SÜRÜCÜ PROFİLİ');
+  private profileDlg = createDialogShell('ANGARA MESAİSİ · AYARLAR');
+  private storeDlg = createDialogShell('MAĞAZA');
+  private leaderboardDlg = createDialogShell('SIRALAMA');
+  private tagPhoneDlg = createDialogShell('TAG · ÇAĞRILAR', 'tag-phone-header');
+  private financeDlg = createDialogShell('GÜNLÜK GELİR VE GİDER');
+  private pauseDlg = createDialogShell('MENÜ');
+  private helpDlg = createDialogShell('NASIL OYNANIR?');
+  private outcomeDlg = createDialogShell('SONUÇ');
+
+  private onDialogStateChange?: (openCount: number) => void;
+
+  constructor(onDialogStateChange?: (openCount: number) => void) {
+    this.onDialogStateChange = onDialogStateChange;
+    const all = [
+      this.startGameDlg.dialog,
+      this.driverProfileDlg.dialog,
+      this.profileDlg.dialog,
+      this.storeDlg.dialog,
+      this.leaderboardDlg.dialog,
+      this.tagPhoneDlg.dialog,
+      this.financeDlg.dialog,
+      this.pauseDlg.dialog,
+      this.helpDlg.dialog,
+      this.outcomeDlg.dialog,
+    ];
+    for (const d of all) {
+      d.addEventListener('close', () => {
+        d.returnValue = '';
+        this.notifyCount();
+      });
+    }
+  }
+
+  private notifyCount(): void {
+    const count = document.querySelectorAll('dialog.comic-dialog[open]').length;
+    this.onDialogStateChange?.(count);
+  }
+
+  private show(dialog: HTMLDialogElement): void {
+    if (!dialog.open) {
+      dialog.showModal();
+      this.notifyCount();
+    }
+  }
+
+  // ==================== 0. OYUNA BAŞLA — MESLEK VE MESAİ SEÇİMİ ====================
+  openNewGamePicker(
+    initialSession: SessionMode,
+    initialDifficulty: Difficulty,
+    onLaunch: (career: CareerMode, sessionMode: SessionMode, difficulty: Difficulty) => void
+  ): void {
+    const { dialog, body, footer } = this.startGameDlg;
+    body.replaceChildren();
+    footer.replaceChildren();
+
+    let sessionMode: SessionMode = initialSession;
+    let difficulty: Difficulty = initialDifficulty;
+
+    // Mode & Difficulty selector strip
+    const controlsRow = document.createElement('div');
+    controlsRow.className = 'dock-controls-row';
+
+    const sessionGroup = document.createElement('div');
+    sessionGroup.className = 'segmented-group';
+    const quickBtn = document.createElement('button');
+    quickBtn.type = 'button';
+    quickBtn.className = `seg-btn ${sessionMode === 'quick' ? 'is-active' : ''}`;
+    quickBtn.textContent = 'HIZLI GÜN';
+    const careerBtn = document.createElement('button');
+    careerBtn.type = 'button';
+    careerBtn.className = `seg-btn ${sessionMode === 'career' ? 'is-active' : ''}`;
+    careerBtn.textContent = 'KARİYER';
+    const syncSess = () => {
+      quickBtn.classList.toggle('is-active', sessionMode === 'quick');
+      careerBtn.classList.toggle('is-active', sessionMode === 'career');
+    };
+    quickBtn.addEventListener('click', () => {
+      sound.playClick();
+      sessionMode = 'quick';
+      syncSess();
+    });
+    careerBtn.addEventListener('click', () => {
+      sound.playClick();
+      sessionMode = 'career';
+      syncSess();
+    });
+    sessionGroup.append(quickBtn, careerBtn);
+
+    const diffGroup = document.createElement('div');
+    diffGroup.className = 'segmented-group';
+    const diffs: Array<{ id: Difficulty; label: string }> = [
+      { id: 'easy', label: 'KOLAY' },
+      { id: 'medium', label: 'ORTA' },
+      { id: 'hard', label: 'ZOR' },
+    ];
+    const diffBtns: HTMLButtonElement[] = [];
+    for (const d of diffs) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `seg-btn ${d.id === difficulty ? 'is-active' : ''}`;
+      b.textContent = d.label;
+      b.addEventListener('click', () => {
+        sound.playClick();
+        difficulty = d.id;
+        diffBtns.forEach((btn, i) => btn.classList.toggle('is-active', diffs[i].id === difficulty));
+      });
+      diffBtns.push(b);
+      diffGroup.appendChild(b);
+    }
+    controlsRow.append(sessionGroup, diffGroup);
+
+    // Dual Profession Cards
+    const profGrid = document.createElement('div');
+    profGrid.className = 'profession-grid';
+
+    const taxiCard = document.createElement('button');
+    taxiCard.type = 'button';
+    taxiCard.className = 'prof-card prof-card--taxi';
+    taxiCard.innerHTML = `
+      <div class="prof-card-top">
+        <span class="prof-card-icon">${renderPixelIconHtml('taxi_car', 28)}</span>
+        <span class="prof-code-tag">06 T</span>
+      </div>
+      <div class="prof-card-title">TAKSİCİ OL</div>
+      <div class="prof-card-desc">Kaldırımdan sürekli yolcu, taksimetre geliri. Plaka kirası, durak aidatı, yakıt &amp; bakım gideri.</div>
+    `;
+    taxiCard.addEventListener('click', () => {
+      sound.playClick();
+      dialog.close();
+      onLaunch('taxi', sessionMode, difficulty);
+    });
+
+    const tagCard = document.createElement('button');
+    tagCard.type = 'button';
+    tagCard.className = 'prof-card prof-card--tag';
+    tagCard.innerHTML = `
+      <div class="prof-card-top">
+        <span class="prof-card-icon">${renderPixelIconHtml('tag_car', 28)}</span>
+        <span class="prof-code-tag">TAG</span>
+      </div>
+      <div class="prof-card-title">TAG'CI OL</div>
+      <div class="prof-card-desc">Çoklu çağrıları karşılaştırıp özgürce seç! Plaka/durak gideri yok, düşük gider, rakip taksi riski.</div>
+    `;
+    tagCard.addEventListener('click', () => {
+      sound.playClick();
+      dialog.close();
+      onLaunch('tag', sessionMode, difficulty);
+    });
+
+    profGrid.append(taxiCard, tagCard);
+
+    const note = document.createElement('div');
+    note.className = 'picker-economy-note';
+    note.textContent =
+      'Her iki meslek de aynı Ankara haritasını ve 2.5D sürüş mekaniklerini paylaşır; mesleğini ana menüden seçerek yeni mesaiye başlayabilirsin.';
+
+    body.append(controlsRow, profGrid, note);
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'comic-btn continue-big-btn';
+    cancelBtn.textContent = 'GERİ DÖN';
+    cancelBtn.addEventListener('click', () => {
+      sound.playClick();
+      dialog.close();
+    });
+    footer.appendChild(cancelBtn);
+
+    this.show(dialog);
+  }
+
+  // ==================== 0B. SÜRÜCÜ PROFİLİ (Ad & Portre Seçimi) ====================
+  openDriverProfile(profile: PlayerProfile, onSave: (updated: PlayerProfile) => void): void {
+    const { dialog, body, footer } = this.driverProfileDlg;
+    body.replaceChildren();
+    footer.replaceChildren();
+
+    const activeCareer = profile.savedShift?.career ?? profile.preferredCareer ?? 'taxi';
+    let selectedPortraitId = profile.driverPortraitId ?? (activeCareer === 'taxi' ? 'driver_usta' : 'driver_genc');
+
+    const nameBox = document.createElement('div');
+    nameBox.className = 'settings-box';
+    const nameLbl = document.createElement('label');
+    nameLbl.className = 'field-label';
+    nameLbl.textContent = 'SÜRÜCÜ ADI';
+    const nameInput = document.createElement('input');
+    nameInput.className = 'dark-input';
+    nameInput.type = 'text';
+    nameInput.maxLength = 24;
+    nameInput.placeholder = 'ör. Kızılaylı Reis';
+    nameInput.value = profile.username === 'MİSAFİR' ? '' : profile.username;
+    nameBox.append(nameLbl, nameInput);
+
+    const portBox = document.createElement('div');
+    portBox.className = 'settings-box';
+    const portTitle = document.createElement('div');
+    portTitle.className = 'settings-box-title';
+    portTitle.textContent = 'KARİKATÜR SÜRÜCÜ PORTRENİ SEÇ';
+
+    const grid = document.createElement('div');
+    grid.className = 'driver-portrait-grid';
+    const cards: Array<{ id: string; el: HTMLButtonElement }> = [];
+
+    for (const preset of DRIVER_PORTRAIT_PRESETS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `driver-portrait-choice ${preset.id === selectedPortraitId ? 'is-selected' : ''}`;
+      const avatar = document.createElement('div');
+      avatar.className = 'driver-portrait-thumb';
+      avatar.innerHTML = renderComicPortraitHtml(
+        { ...preset.spec, shirtColor: activeCareer === 'taxi' ? '#f4b41a' : '#17994c' },
+        'happy',
+        preset.label
+      );
+      const lbl = document.createElement('span');
+      lbl.className = 'driver-portrait-label';
+      lbl.textContent = preset.label;
+      btn.append(avatar, lbl);
+      btn.addEventListener('click', () => {
+        sound.playClick();
+        selectedPortraitId = preset.id;
+        cards.forEach((c) => c.el.classList.toggle('is-selected', c.id === selectedPortraitId));
+      });
+      cards.push({ id: preset.id, el: btn });
+      grid.appendChild(btn);
+    }
+
+    portBox.append(portTitle, grid);
+
+    const lvl = computeTagLevel(profile.xp);
+    const statsBox = document.createElement('div');
+    statsBox.className = 'settings-box';
+    statsBox.innerHTML = `
+      <div class="settings-box-title">KARİYER ÖZETİ · SEVİYE ${lvl.level}</div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;font-weight:700;">
+        <div>Kasa: ₺${Math.round(profile.money)}</div>
+        <div>Toplam Sefer: ${profile.taxiTrips + profile.tagTrips}</div>
+        <div>Taksi Puanı: ★ ${profile.taxiReputation.toFixed(1)}</div>
+        <div>TAG Puanı: ★ ${profile.tagReputation.toFixed(1)}</div>
+      </div>
+    `;
+
+    body.append(nameBox, portBox, statsBox);
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'comic-btn comic-btn--yellow continue-big-btn';
+    saveBtn.textContent = 'PROFİLİ KAYDET';
+    saveBtn.addEventListener('click', () => {
+      sound.playCash();
+      onSave({
+        ...profile,
+        username: nameInput.value.trim() || 'MİSAFİR',
+        driverPortraitId: selectedPortraitId,
+      });
+      dialog.close();
+    });
+    footer.appendChild(saveBtn);
+
+    this.show(dialog);
+  }
+
+  // ==================== 1. AYARLAR (2.5D Kamera, Sürüş & Ses — ÖĞRETTİKLERİM ve 2D kaldırıldı) ====================
+  openProfile(profile: PlayerProfile, onSave: (updated: PlayerProfile) => void): void {
+    const { dialog, body, footer } = this.profileDlg;
+    body.replaceChildren();
+    footer.replaceChildren();
+
+    const draft: PlayerProfile = {
+      ...profile,
+      camera: { ...profile.camera, mode: '2.5d' },
+      voice: { ...profile.voice },
+      driving: { ...(profile.driving ?? { steeringSensitivity: 0.85, drivingAssist: true }) },
+      learnedResponses: profile.learnedResponses.map((x) => ({ ...x })),
+    };
+
+    const offlineNotice = document.createElement('div');
+    offlineNotice.className = 'settings-box';
+    offlineNotice.style.background = '#fff9df';
+    offlineNotice.innerHTML = `
+      <div style="font-size:12px;font-weight:800;">
+        Angara Mesaisi · %100 Çevrimdışı Tek Oyunculu · Gerçek Ankara Haritası: © OpenStreetMap contributors (ODbL). Tüm ilerleme cihazına otomatik kaydedilir.
+      </div>
+    `;
+
+    const nameWrap = document.createElement('div');
+    const nameLbl = document.createElement('label');
+    nameLbl.className = 'field-label';
+    nameLbl.textContent = 'Sürücü adın';
+    const nameInput = document.createElement('input');
+    nameInput.className = 'dark-input';
+    nameInput.type = 'text';
+    nameInput.maxLength = 24;
+    nameInput.placeholder = 'ör. Kızılaylı Reis';
+    nameInput.value = draft.username === 'MİSAFİR' ? '' : draft.username;
+    nameWrap.append(nameLbl, nameInput);
+
+    // GÖRÜNÜM — Yalnızca 2.5D eğik kamera (açı, eğim ve yakınlık ayarları korunur!)
+    const viewBox = document.createElement('div');
+    viewBox.className = 'settings-box';
+    const viewTitle = document.createElement('div');
+    viewTitle.className = 'settings-box-title';
+    viewTitle.textContent = '2.5D KAMERA GÖRÜNÜMÜ';
+
+    const makeSlider = (
+      label: string,
+      min: number,
+      max: number,
+      step: number,
+      val: number,
+      fmt: (n: number) => string,
+      onChange: (n: number) => void
+    ) => {
+      const row = document.createElement('div');
+      row.className = 'slider-row';
+      const head = document.createElement('div');
+      head.className = 'slider-row-head';
+      const l = document.createElement('span');
+      l.textContent = label;
+      const v = document.createElement('span');
+      v.textContent = fmt(val);
+      head.append(l, v);
+      const inp = document.createElement('input');
+      inp.type = 'range';
+      inp.min = String(min);
+      inp.max = String(max);
+      inp.step = String(step);
+      inp.value = String(val);
+      inp.addEventListener('input', () => {
+        const num = Number(inp.value);
+        v.textContent = fmt(num);
+        onChange(num);
+      });
+      row.append(head, inp);
+      return row;
+    };
+
+    const tiltSlider = makeSlider('Eğim', 0.24, 1.0, 0.02, Math.max(0.24, draft.camera.tilt), (n) => `${Math.round(n * 100)}%`, (n) => (draft.camera.tilt = n));
+    const rotSlider = makeSlider('Açı', -180, 180, 5, draft.camera.rotation, (n) => `${Math.round(n)}°`, (n) => (draft.camera.rotation = n));
+    const zoomSlider = makeSlider('Yakınlık', 0.6, 1.45, 0.05, draft.camera.zoom, (n) => `${Math.round(n * 100)}%`, (n) => (draft.camera.zoom = n));
+
+    const followLabel = document.createElement('label');
+    followLabel.className = 'check-row';
+    const followCb = document.createElement('input');
+    followCb.type = 'checkbox';
+    followCb.checked = draft.camera.followHeading;
+    followCb.addEventListener('change', () => (draft.camera.followHeading = followCb.checked));
+    const followSpan = document.createElement('span');
+    followSpan.textContent = 'Kamera aracın yönünü izlesin (dokunmatik direksiyon araca göre hizalanır)';
+    followLabel.append(followCb, followSpan);
+
+    viewBox.append(viewTitle, tiltSlider, rotSlider, zoomSlider, followLabel);
+
+    // SÜRÜŞ AYARLARI
+    const drivingBox = document.createElement('div');
+    drivingBox.className = 'settings-box';
+    const drivingTitle = document.createElement('div');
+    drivingTitle.className = 'settings-box-title';
+    drivingTitle.textContent = 'SÜRÜŞ AYARLARI';
+
+    const sensLabelFmt = (n: number) => {
+      const pct = Math.round(n * 100);
+      const tag = n <= 0.7 ? 'Yumuşak' : n >= 1.15 ? 'Seri' : 'Dengeli';
+      return `%${pct} (${tag})`;
+    };
+    const sensSlider = makeSlider(
+      'Direksiyon hassasiyeti',
+      0.45,
+      1.5,
+      0.05,
+      draft.driving.steeringSensitivity,
+      sensLabelFmt,
+      (n) => (draft.driving.steeringSensitivity = n)
+    );
+
+    const assistLabel = document.createElement('label');
+    assistLabel.className = 'check-row';
+    const assistCb = document.createElement('input');
+    assistCb.type = 'checkbox';
+    assistCb.checked = draft.driving.drivingAssist;
+    assistCb.addEventListener('change', () => (draft.driving.drivingAssist = assistCb.checked));
+    const assistSpan = document.createElement('span');
+    assistSpan.textContent = 'Sürüş yardımı (yumuşak şerit takibi, kolay durma ve kaldırım dengesi)';
+    assistLabel.append(assistCb, assistSpan);
+
+    drivingBox.append(drivingTitle, sensSlider, assistLabel);
+
+    // KONUŞMA VE SES
+    const voiceBox = document.createElement('div');
+    voiceBox.className = 'settings-box';
+    const voiceTitle = document.createElement('div');
+    voiceTitle.className = 'settings-box-title';
+    voiceTitle.textContent = 'KONUŞMA VE SES';
+
+    const freeLabel = document.createElement('label');
+    freeLabel.className = 'check-row';
+    const freeCb = document.createElement('input');
+    freeCb.type = 'checkbox';
+    freeCb.checked = draft.voice.freeChatEnabled;
+    freeCb.addEventListener('change', () => (draft.voice.freeChatEnabled = freeCb.checked));
+    const freeSpan = document.createElement('span');
+    freeSpan.textContent = 'Yolcu sohbeti: yolcularla çevrimdışı konuşma ve mizahi yanıtlar';
+    freeLabel.append(freeCb, freeSpan);
+
+    const ttsLabel = document.createElement('label');
+    ttsLabel.className = 'check-row';
+    const ttsCb = document.createElement('input');
+    ttsCb.type = 'checkbox';
+    ttsCb.checked = draft.voice.ttsEnabled;
+    ttsCb.addEventListener('change', () => (draft.voice.ttsEnabled = ttsCb.checked));
+    const ttsSpan = document.createElement('span');
+    ttsSpan.textContent = 'Karakterler Türkçe sesli konuşsun (Cihaz TTS)';
+    ttsLabel.append(ttsCb, ttsSpan);
+
+    const sfxLabel = document.createElement('label');
+    sfxLabel.className = 'check-row';
+    const sfxCb = document.createElement('input');
+    sfxCb.type = 'checkbox';
+    sfxCb.checked = draft.voice.sfxEnabled;
+    sfxCb.addEventListener('change', () => (draft.voice.sfxEnabled = sfxCb.checked));
+    const sfxSpan = document.createElement('span');
+    sfxSpan.textContent = 'Oyun ses efektleri (korna, telsiz, kasa, motor, nitro)';
+    sfxLabel.append(sfxCb, sfxSpan);
+
+    const volSlider = makeSlider('Ses seviyesi', 0, 1, 0.05, draft.voice.sfxVolume, (n) => `${Math.round(n * 100)}%`, (n) => (draft.voice.sfxVolume = n));
+
+    voiceBox.append(voiceTitle, freeLabel, ttsLabel, sfxLabel, volSlider);
+
+    body.append(offlineNotice, nameWrap, viewBox, drivingBox, voiceBox);
+
+    const saveBtn = document.createElement('button');
+    saveBtn.type = 'button';
+    saveBtn.className = 'comic-btn comic-btn--yellow continue-big-btn';
+    saveBtn.textContent = 'KAYDET';
+    saveBtn.addEventListener('click', () => {
+      sound.playCash();
+      draft.username = nameInput.value.trim() || 'MİSAFİR';
+      draft.camera.mode = '2.5d';
+      onSave(draft);
+      dialog.close();
+    });
+    footer.appendChild(saveBtn);
+
+    this.show(dialog);
+  }
+
+  // ==================== 2. MAĞAZA (Sarı Taksi & TAG Araçları) ====================
+  openStore(profile: PlayerProfile, onUpdateProfile: (p: PlayerProfile) => void): void {
+    const { dialog, body, footer } = this.storeDlg;
+    const render = () => {
+      body.replaceChildren();
+      footer.replaceChildren();
+
+      const wallet = document.createElement('div');
+      wallet.className = 'settings-box';
+      wallet.style.flexDirection = 'row';
+      wallet.style.justifyContent = 'space-between';
+      wallet.style.alignItems = 'center';
+      const wLeft = document.createElement('span');
+      wLeft.style.fontWeight = '800';
+      wLeft.textContent = `Kasa: ₺${Math.round(profile.money)}`;
+      const wRight = document.createElement('span');
+      wRight.style.fontWeight = '800';
+      wRight.textContent = `Seviye ${computeTagLevel(profile.xp).level}`;
+      wallet.append(wLeft, wRight);
+      body.appendChild(wallet);
+
+      const sections: Array<{ title: string; career: CareerMode }> = [
+        { title: 'SARI ANKARA TAKSİLERİ', career: 'taxi' },
+        { title: 'TAG SİVİL ARAÇLARI', career: 'tag' },
+      ];
+
+      for (const sec of sections) {
+        const heading = document.createElement('h2');
+        heading.className = 'settings-box-title';
+        heading.style.marginTop = '4px';
+        heading.textContent = sec.title;
+        body.appendChild(heading);
+
+        for (const v of VEHICLES.filter((x) => x.career === sec.career)) {
+          const owned = profile.unlockedVehicles.includes(v.id);
+          const equipped =
+            (sec.career === 'taxi' && profile.activeTaxiVehicle === v.id) ||
+            (sec.career === 'tag' && profile.activeTagVehicle === v.id);
+
+          const card = document.createElement('div');
+          card.className = `vehicle-card ${equipped ? 'is-equipped' : ''}`;
+
+          const head = document.createElement('div');
+          head.className = 'vehicle-head';
+          const left = document.createElement('div');
+          left.style.display = 'flex';
+          left.style.alignItems = 'center';
+          left.style.gap = '9px';
+
+          const swatch = document.createElement('div');
+          swatch.className = 'vehicle-swatch';
+          swatch.style.background = v.color;
+
+          const nameCol = document.createElement('div');
+          const vName = document.createElement('div');
+          vName.style.fontWeight = '900';
+          vName.style.fontSize = '15px';
+          vName.textContent = v.name;
+          const vPlate = document.createElement('span');
+          vPlate.className = 'vehicle-plate';
+          vPlate.textContent = v.plate;
+          nameCol.append(vName, vPlate);
+          left.append(swatch, nameCol);
+
+          const actBtn = document.createElement('button');
+          actBtn.type = 'button';
+          if (equipped) {
+            actBtn.className = 'comic-btn comic-btn--dark';
+            actBtn.style.padding = '6px 12px';
+            actBtn.textContent = 'SEÇİLİ';
+            actBtn.disabled = true;
+          } else if (owned) {
+            actBtn.className = 'comic-btn comic-btn--yellow';
+            actBtn.style.padding = '6px 12px';
+            actBtn.textContent = 'KULLAN';
+            actBtn.addEventListener('click', () => {
+              sound.playClick();
+              if (sec.career === 'taxi') profile.activeTaxiVehicle = v.id;
+              else profile.activeTagVehicle = v.id;
+              onUpdateProfile({ ...profile });
+              render();
+            });
+          } else {
+            const lvlOk = computeTagLevel(profile.xp).level >= v.minTagLevel;
+            const canBuy = lvlOk && profile.money >= v.price;
+            actBtn.className = `comic-btn ${canBuy ? 'comic-btn--success' : ''}`;
+            actBtn.style.padding = '6px 12px';
+            actBtn.textContent = lvlOk ? `₺${v.price}` : `Sv.${v.minTagLevel}`;
+            actBtn.disabled = !canBuy;
+            actBtn.addEventListener('click', () => {
+              if (!canBuy) return;
+              sound.playCash();
+              profile.money -= v.price;
+              profile.unlockedVehicles.push(v.id);
+              if (sec.career === 'taxi') profile.activeTaxiVehicle = v.id;
+              else profile.activeTagVehicle = v.id;
+              onUpdateProfile({ ...profile });
+              render();
+            });
+          }
+
+          head.append(left, actBtn);
+
+          const desc = document.createElement('p');
+          desc.style.margin = '0';
+          desc.style.fontSize = '12px';
+          desc.style.fontWeight = '600';
+          desc.textContent = v.description;
+
+          const stats = document.createElement('div');
+          stats.className = 'stat-bars';
+          const speedPct = Math.round((v.topSpeed / 40) * 100);
+          const nitroPct = Math.round(((v.nitroPower - 1.3) / 0.5) * 100);
+          const tipPct = Math.round(((v.tipBonus + 0.1) / 0.45) * 100);
+          stats.innerHTML = `
+            <div>Hız<div class="stat-mini-bar"><span style="width:${speedPct}%"></span></div></div>
+            <div>Nitro<div class="stat-mini-bar"><span style="width:${nitroPct}%"></span></div></div>
+            <div>Bahşiş<div class="stat-mini-bar"><span style="width:${tipPct}%"></span></div></div>
+          `;
+
+          card.append(head, desc, stats);
+          body.appendChild(card);
+        }
+      }
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'comic-btn comic-btn--yellow continue-big-btn';
+      closeBtn.textContent = 'TAMAM';
+      closeBtn.addEventListener('click', () => {
+        sound.playClick();
+        dialog.close();
+      });
+      footer.appendChild(closeBtn);
+    };
+
+    render();
+    this.show(dialog);
+  }
+
+  // ==================== 3. SIRALAMA & KARİYER ====================
+  openLeaderboard(profile: PlayerProfile): void {
+    const { dialog, body, footer } = this.leaderboardDlg;
+    body.replaceChildren();
+    footer.replaceChildren();
+
+    const lvl = computeTagLevel(profile.xp);
+    const pct = Math.min(100, Math.round(((profile.xp - lvl.prevLevelXp) / Math.max(1, lvl.nextLevelXp - lvl.prevLevelXp)) * 100));
+    const totalExp = sumLedger(profile.totalExpenses);
+    const knownCount = Object.keys(profile.conversationMemory).length;
+
+    const careerBox = document.createElement('div');
+    careerBox.className = 'settings-box';
+    careerBox.innerHTML = `
+      <div class="settings-box-title">SEVİYE ${lvl.level} · ${lvl.title.toLocaleUpperCase('tr-TR')}</div>
+      <div style="font-size:12.5px;font-weight:700;">Deneyim (XP): ${profile.xp} / ${lvl.nextLevelXp}</div>
+      <div class="stat-mini-bar" style="height:12px;"><span style="width:${pct}%;background:#f7c925;"></span></div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:4px;font-size:12px;font-weight:800;">
+        <div>Sarı Taksi Seferi: ${profile.taxiTrips}</div>
+        <div>Taksi Puanı: ★ ${profile.taxiReputation.toFixed(1)}</div>
+        <div>TAG Seferi: ${profile.tagTrips}</div>
+        <div>TAG Puanı: ★ ${profile.tagReputation.toFixed(1)}</div>
+        <div>Brüt Kazanç: ₺${Math.round(profile.totalEarned)}</div>
+        <div>Toplam Gider: -₺${Math.round(totalExp)}</div>
+        <div>Rakip Atlatma: ${profile.rivalsEscaped}</div>
+        <div>Tatlıya Bağlanan: ${profile.rivalsResolvedPeacefully}</div>
+        <div style="grid-column:1 / -1;">Tanıdık Yolcu Hafızası: ${knownCount} / 34 karakter</div>
+      </div>
+    `;
+
+    const distBox = document.createElement('div');
+    distBox.className = 'settings-box';
+    const dTitle = document.createElement('div');
+    dTitle.className = 'settings-box-title';
+    dTitle.textContent = `ANKARA SEMTLERİ (${profile.discoveredDistricts.length}/${ANKARA_DISTRICTS.length})`;
+    const chips = document.createElement('div');
+    chips.className = 'district-chips';
+    for (const d of ANKARA_DISTRICTS) {
+      const chip = document.createElement('span');
+      chip.className = `district-chip ${profile.discoveredDistricts.includes(d.id) ? 'is-found' : ''}`;
+      chip.textContent = d.name;
+      chips.appendChild(chip);
+    }
+    distBox.append(dTitle, chips);
+
+    const boardBox = document.createElement('div');
+    boardBox.className = 'settings-box';
+    const bTitle = document.createElement('div');
+    bTitle.className = 'settings-box-title';
+    bTitle.textContent = 'YEREL EN İYİ MESAİLER';
+    boardBox.appendChild(bTitle);
+
+    profile.highScores.forEach((entry, idx) => {
+      const row = document.createElement('div');
+      row.className = 'leaderboard-row';
+      const left = document.createElement('span');
+      left.textContent = `#${idx + 1} ${entry.username} (${entry.career === 'taxi' ? 'Taksi' : 'TAG'})`;
+      const right = document.createElement('span');
+      right.style.color = '#178243';
+      right.textContent = `₺${entry.score} net · ${entry.trips} sefer`;
+      row.append(left, right);
+      boardBox.appendChild(row);
+    });
+
+    body.append(careerBox, distBox, boardBox);
+
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'comic-btn comic-btn--yellow continue-big-btn';
+    okBtn.textContent = 'KAPAT';
+    okBtn.addEventListener('click', () => {
+      sound.playClick();
+      dialog.close();
+    });
+    footer.appendChild(okBtn);
+
+    this.show(dialog);
+  }
+
+  // ==================== 4. TAG SMARTPHONE APP (Multi-Offer Compare & Free Choice!) ====================
+  openTagPhone(
+    offers: TagRideOffer[],
+    demandLabel: string,
+    onAccept: (id: string) => void,
+    onReject: (id: string) => void,
+    onRefresh: () => void
+  ): void {
+    const { dialog, body, footer } = this.tagPhoneDlg;
+    let sortMode: 'all' | 'nearest' | 'highest' = 'all';
+
+    const render = () => {
+      body.replaceChildren();
+      footer.replaceChildren();
+
+      // Demand banner + compare/sort tabs
+      const topStrip = document.createElement('div');
+      topStrip.style.display = 'flex';
+      topStrip.style.justifyContent = 'space-between';
+      topStrip.style.alignItems = 'center';
+      topStrip.style.gap = '8px';
+
+      const info = document.createElement('div');
+      info.style.fontSize = '12px';
+      info.style.fontWeight = '800';
+      info.textContent = `${demandLabel} · ${offers.length} açık talep (dilediğini seç)`;
+
+      const refBtn = document.createElement('button');
+      refBtn.type = 'button';
+      refBtn.className = 'comic-btn comic-btn--yellow';
+      refBtn.style.padding = '3px 9px';
+      refBtn.style.fontSize = '13px';
+      refBtn.textContent = 'YENİLE';
+      refBtn.addEventListener('click', () => {
+        onRefresh();
+        dialog.close();
+      });
+
+      topStrip.append(info, refBtn);
+      body.appendChild(topStrip);
+
+      const sortBar = document.createElement('div');
+      sortBar.className = 'tag-sort-bar';
+      const modes: Array<{ id: 'all' | 'nearest' | 'highest'; label: string }> = [
+        { id: 'all', label: 'TÜMÜ' },
+        { id: 'nearest', label: 'EN YAKIN' },
+        { id: 'highest', label: 'EN KÂRLI' },
+      ];
+      for (const m of modes) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `tag-sort-btn ${sortMode === m.id ? 'is-active' : ''}`;
+        b.textContent = m.label;
+        b.addEventListener('click', () => {
+          sound.playClick();
+          sortMode = m.id;
+          render();
+        });
+        sortBar.appendChild(b);
+      }
+      body.appendChild(sortBar);
+
+      const sorted = [...offers];
+      if (sortMode === 'nearest') sorted.sort((a, b) => a.pickupDistanceKm - b.pickupDistanceKm);
+      else if (sortMode === 'highest') sorted.sort((a, b) => b.guaranteedFare - a.guaranteedFare);
+
+      if (sorted.length === 0) {
+        const empty = document.createElement('div');
+        empty.className = 'settings-box';
+        empty.style.textAlign = 'center';
+        empty.innerHTML = `
+          <div class="settings-box-title">ÇAĞRI ARANIYOR...</div>
+          <p style="margin:0;font-size:13px;font-weight:600;">TAG talebi değişkenlik gösterir. Biraz dolaş veya YENİLE butonuna bas!</p>
+        `;
+        body.appendChild(empty);
+      } else {
+        for (const offer of sorted) {
+          const card = document.createElement('div');
+          card.className = 'tag-offer-card';
+
+          const top = document.createElement('div');
+          top.className = 'tag-offer-top';
+
+          const av = document.createElement('div');
+          av.className = 'tag-offer-avatar';
+          av.innerHTML = renderComicPortraitHtml(offer.archetype.portrait, 'happy', offer.archetype.name);
+
+          const meta = document.createElement('div');
+          meta.className = 'tag-offer-meta';
+          const nm = document.createElement('div');
+          nm.style.fontWeight = '900';
+          nm.style.fontSize = '15.5px';
+          nm.textContent = `${offer.archetype.name} · ★ ${offer.rating.toFixed(1)}`;
+          const rl = document.createElement('div');
+          rl.style.fontSize = '11.5px';
+          rl.style.fontWeight = '700';
+          rl.style.color = '#4a5568';
+          rl.textContent = offer.archetype.roleTitle;
+          meta.append(nm, rl);
+
+          const fareCol = document.createElement('div');
+          fareCol.style.textAlign = 'right';
+          const fareEl = document.createElement('div');
+          fareEl.className = 'tag-offer-fare';
+          fareEl.textContent = `₺${offer.guaranteedFare}`;
+          const surgeEl = document.createElement('div');
+          surgeEl.style.fontSize = '11px';
+          surgeEl.style.fontWeight = '800';
+          surgeEl.style.color = offer.surgeMultiplier > 1 ? '#d9531e' : '#4a5568';
+          surgeEl.textContent =
+            offer.surgeMultiplier > 1
+              ? `x${offer.surgeMultiplier.toFixed(2)} Yoğun · ${offer.pricingKind === 'pazarlık' ? 'Pazarlık' : 'Sabit'}`
+              : offer.pricingKind === 'pazarlık'
+              ? 'Pazarlık Ücreti'
+              : 'Sabit Ücret';
+          fareCol.append(fareEl, surgeEl);
+
+          top.append(av, meta, fareCol);
+
+          const route = document.createElement('div');
+          route.className = 'tag-offer-route';
+          route.textContent = `Alım: ${getDistrictById(offer.pickupDistrict).name}  →  Hedef: ${getDistrictById(offer.dropoffDistrict).name}`;
+
+          // Explicit Pickup Distance & Trip Distance comparison chips!
+          const distChips = document.createElement('div');
+          distChips.className = 'tag-dist-chips';
+          const c1 = document.createElement('span');
+          c1.className = 'tag-dist-chip';
+          c1.textContent = `Alım Mesafesi: ${offer.pickupDistanceKm.toFixed(1).replace('.', ',')} km`;
+          const c2 = document.createElement('span');
+          c2.className = 'tag-dist-chip';
+          c2.style.background = '#e4f7eb';
+          c2.textContent = `Yolculuk: ${offer.tripDistanceKm.toFixed(1).replace('.', ',')} km`;
+          distChips.append(c1, c2);
+
+          const actions = document.createElement('div');
+          actions.className = 'tag-offer-actions';
+
+          const rejBtn = document.createElement('button');
+          rejBtn.type = 'button';
+          rejBtn.className = 'comic-btn';
+          rejBtn.textContent = 'GEÇ';
+          rejBtn.addEventListener('click', () => {
+            onReject(offer.id);
+            const idx = offers.findIndex((o) => o.id === offer.id);
+            if (idx !== -1) offers.splice(idx, 1);
+            render();
+          });
+
+          const accBtn = document.createElement('button');
+          accBtn.type = 'button';
+          accBtn.className = 'comic-btn comic-btn--success';
+          accBtn.textContent = 'SEÇ VE KABUL ET';
+          accBtn.addEventListener('click', () => {
+            onAccept(offer.id);
+            dialog.close();
+          });
+
+          actions.append(rejBtn, accBtn);
+          card.append(top, route, distChips, actions);
+          body.appendChild(card);
+        }
+      }
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'comic-btn comic-btn--blue continue-big-btn';
+      closeBtn.textContent = 'EKRANA DÖN';
+      closeBtn.addEventListener('click', () => {
+        sound.playClick();
+        dialog.close();
+      });
+      footer.appendChild(closeBtn);
+    };
+
+    render();
+    this.show(dialog);
+  }
+
+  // ==================== 5. LIVE ECONOMY / GİDER RAPORU ====================
+  openFinanceReport(params: {
+    career: CareerMode;
+    sessionEarned: number;
+    sessionExpenses: ExpenseLedger;
+    money: number;
+  }): void {
+    const { dialog, body, footer } = this.financeDlg;
+    body.replaceChildren();
+    footer.replaceChildren();
+
+    const exp = params.sessionExpenses;
+    const totalOut = sumLedger(exp);
+    const net = params.sessionEarned - totalOut;
+
+    const plateText =
+      params.career === 'tag'
+        ? '₺0 (TAG Muaf)'
+        : exp.plateRental > 0
+        ? `-₺${exp.plateRental}`
+        : '₺0 (Vardiya başı ₺65)';
+    const standText =
+      params.career === 'tag'
+        ? '₺0 (TAG Muaf)'
+        : exp.standFee > 0
+        ? `-₺${exp.standFee}`
+        : '₺0 (Durak payı ₺30)';
+
+    const card = document.createElement('div');
+    card.className = 'settings-box';
+    card.innerHTML = `
+      <div class="settings-box-title">${params.career === 'taxi' ? 'SARI TAKSİ GÜNLÜK BÜTÇESİ' : 'TAG GÜNLÜK BÜTÇESİ'}</div>
+      <div class="ledger-row"><span>Günlük Brüt Gelir</span><span style="color:#168545;">+₺${params.sessionEarned}</span></div>
+      <div class="ledger-row"><span>Yakıt Gideri</span><span style="color:#c92a2a;">-₺${exp.fuel}</span></div>
+      <div class="ledger-row"><span>Araç Bakım &amp; Hasar</span><span style="color:#c92a2a;">-₺${exp.maintenance}</span></div>
+      <div class="ledger-row"><span>Plaka Kirası (Sadece Taksi)</span><span style="color:${params.career === 'tag' ? '#168545' : '#c92a2a'};">${plateText}</span></div>
+      <div class="ledger-row"><span>Durak Aidatı (Sadece Taksi)</span><span style="color:${params.career === 'tag' ? '#168545' : '#c92a2a'};">${standText}</span></div>
+      <div class="ledger-row"><span>Radar / Durak Cezaları</span><span style="color:#c92a2a;">-₺${exp.fines}</span></div>
+      <div class="ledger-row"><span><strong>Toplam Günlük Gider</strong></span><span style="color:#c92a2a;"><strong>-₺${totalOut}</strong></span></div>
+      <div class="ledger-row is-total"><span>Günlük Net Kâr</span><span style="color:${net >= 0 ? '#168545' : '#c92a2a'};">${net >= 0 ? '+' : '-'}₺${Math.abs(net)}</span></div>
+      <div class="ledger-row"><span>Güncel Kasa</span><span>₺${params.money}</span></div>
+    `;
+
+    const tipBox = document.createElement('div');
+    tipBox.className = 'settings-box';
+    tipBox.style.background = '#fff9df';
+    tipBox.innerHTML = `
+      <p style="margin:0;font-size:12px;font-weight:700;">
+        <strong>Ekonomi Dengesi:</strong> Sarı Taksi sürekli yolcu bulur ve taksimetreyle yüksek brüt kazanır ama plaka kirası + durak aidatı öder. TAG plaka/durak gideri ödemez ve yüksek ücretli çağrı seçebilir, ancak talep değişkendir ve rakip taksi riski taşır.
+      </p>
+    `;
+
+    body.append(card, tipBox);
+
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'comic-btn comic-btn--yellow continue-big-btn';
+    okBtn.textContent = 'TAMAM';
+    okBtn.addEventListener('click', () => {
+      sound.playClick();
+      dialog.close();
+    });
+    footer.appendChild(okBtn);
+
+    this.show(dialog);
+  }
+
+  // ==================== 6. IN-GAME PAUSE MENU (No career switch, no map button, career-colored Resume, chart icon on Finance!) ====================
+  openPauseMenu(params: {
+    currentCareer: CareerMode;
+    onResume: () => void;
+    onOpenFinance: () => void;
+    onOpenProfile: () => void;
+    onOpenStore: () => void;
+    onOpenHelp: () => void;
+    onQuitToMenu: () => void;
+  }): void {
+    const { dialog, body, footer } = this.pauseDlg;
+    body.replaceChildren();
+    footer.replaceChildren();
+
+    const makeBtn = (label: string, variant: string, cb: () => void, iconHtml = '') => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = `comic-btn ${variant}`;
+      b.style.width = '100%';
+      b.style.padding = '10px 14px';
+      b.style.fontSize = '18px';
+      b.style.display = 'flex';
+      b.style.alignItems = 'center';
+      b.style.justifyContent = 'center';
+      b.style.gap = '9px';
+      if (iconHtml) {
+        b.innerHTML = `${iconHtml}<span>${label}</span>`;
+      } else {
+        b.textContent = label;
+      }
+      b.addEventListener('click', () => {
+        sound.playClick();
+        dialog.close();
+        cb();
+      });
+      return b;
+    };
+
+    const resumeVariant = params.currentCareer === 'tag' ? 'comic-btn--green' : 'comic-btn--yellow';
+
+    body.append(
+      makeBtn('MESAİYE DEVAM ET', resumeVariant, params.onResume),
+      makeBtn('GELİR / GİDER RAPORU', '', params.onOpenFinance, renderPixelIconHtml('chart_up', 22)),
+      makeBtn('SÜRÜŞ AYARLARI & SES', '', params.onOpenProfile),
+      makeBtn('MAĞAZA VE ARAÇLAR', '', params.onOpenStore),
+      makeBtn('NASIL OYNANIR?', '', params.onOpenHelp),
+      makeBtn('ANA MENÜYE DÖN', 'comic-btn--danger', params.onQuitToMenu)
+    );
+
+    this.show(dialog);
+  }
+
+  // ==================== 7. HELP & MOBILE TOUCHSCREEN TUTORIAL ====================
+  openHelp(): void {
+    const { dialog, body, footer } = this.helpDlg;
+    body.replaceChildren();
+    footer.replaceChildren();
+
+    body.innerHTML = `
+      <div class="settings-box">
+        <div class="settings-box-title">DOKUNMATİK SÜRÜŞ KONTROLLERİ</div>
+        <p style="margin:0;font-size:12.5px;font-weight:600;">
+          <strong>Dokunmatik Direksiyon:</strong> Ekranda parmağını basılı tutup istediğin yöne sürükleyerek aracını yumuşakça yönlendir! Küçük dokunuşlarla şeridinde kalabilir, bıraktığında rahatça yavaşlayabilirsin.
+        </p>
+        <p style="margin:4px 0 0;font-size:12.5px;font-weight:600;">
+          <strong>Far &amp; Korna / NİTRO:</strong> Sağ alttaki <strong>far düğmesine</strong> dokunarak selektör ve korna ile öndeki araçlardan yol isteyebilir ya da yakındaki müşteriye selam verebilirsin. <strong>NİTRO</strong> düğmesine basılı tutarak hızlanabilirsin.
+        </p>
+      </div>
+      <div class="settings-box">
+        <div class="settings-box-title">ANKARA GPS HARİTASI &amp; SİMGE KEŞFİ</div>
+        <p style="margin:0;font-size:12.5px;font-weight:600;">
+          Sağ üstteki mini haritaya dokunarak tam ekran <strong>06 Angara Haritasını</strong> açabilir, parmaklarınla veya <strong>+ / −</strong> düğmeleriyle yakınlaştırıp istediğin Ankara semtine veya simgesine çevrimdışı GPS rotası çizebilirsin.
+        </p>
+        <p style="margin:4px 0 0;font-size:11px;font-weight:700;opacity:0.8;">
+          Harita verisi: © OpenStreetMap contributors (ODbL). Oyun tamamen çevrimdışı çalışır.
+        </p>
+      </div>
+      <div class="settings-box">
+        <div class="settings-box-title">TAKSİCİ OL &amp; TAG'CI OL</div>
+        <p style="margin:0;font-size:12.5px;font-weight:600;">
+          <strong>Taksici Ol:</strong> Kaldırımdaki müşterilere yaklaş veya gelen <strong>Durak Telsizi</strong> çağrılarını kabul et, taksimetre aç ve sohbet ederek bol bahşiş topla!
+        </p>
+        <p style="margin:4px 0 0;font-size:12.5px;font-weight:600;">
+          <strong>TAG'cı Ol:</strong> Sağdaki telefon simgesine dokunup gelen çağrıları mesafe ve ücrete göre karşılaştır, dilediğini seçip yeşil alım noktasına sür!
+        </p>
+      </div>
+      <div class="settings-box">
+        <div class="settings-box-title">SOHBET VE MİZAHİ REKABET</div>
+        <p style="margin:0;font-size:12.5px;font-weight:600;">
+          Yolculuk sırasında sol alttaki <strong>KONUŞ</strong> düğmesine dokunarak yolcularla sohbet edebilirsin. Şehirde devriye gezen polis araçlarına ve mizahi Taksi–TAG meydan okumalarına hazırlıklı ol!
+        </p>
+      </div>
+    `;
+
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'comic-btn comic-btn--yellow continue-big-btn';
+    okBtn.textContent = 'ANLADIM, MESAİYE BAŞLA!';
+    okBtn.addEventListener('click', () => {
+      sound.playClick();
+      dialog.close();
+    });
+    footer.appendChild(okBtn);
+
+    this.show(dialog);
+  }
+
+  // ==================== 8. RIVAL OUTCOME & DAY END ====================
+  openRivalOutcome(
+    outcome: { won: boolean; peaceful?: boolean; title: string; message: string; bonusOrFine: number; rival: RivalProfile },
+    onContinue: () => void
+  ): void {
+    const { dialog, body, footer, titleEl } = this.outcomeDlg;
+    titleEl.textContent = outcome.peaceful ? 'ANLAŞMA SAĞLANDI!' : outcome.won ? 'KAÇIŞ BAŞARILI!' : 'MESAİ MOLASI!';
+    body.replaceChildren();
+    footer.replaceChildren();
+
+    const portraitBox = document.createElement('div');
+    portraitBox.style.width = '120px';
+    portraitBox.style.height = '120px';
+    portraitBox.style.margin = '0 auto';
+    portraitBox.style.border = '3.5px solid #141218';
+    portraitBox.style.borderRadius = '10px';
+    portraitBox.style.overflow = 'hidden';
+    portraitBox.innerHTML = renderComicPortraitHtml(
+      outcome.rival.portrait,
+      outcome.peaceful ? 'happy' : outcome.won ? 'shocked' : 'smug',
+      outcome.rival.name
+    );
+
+    const head = document.createElement('h2');
+    head.style.fontFamily = 'var(--font-display)';
+    head.style.fontSize = '24px';
+    head.style.textAlign = 'center';
+    head.textContent = outcome.title;
+
+    const msg = document.createElement('p');
+    msg.style.margin = '0';
+    msg.style.fontSize = '13.5px';
+    msg.style.fontWeight = '700';
+    msg.style.textAlign = 'center';
+    msg.textContent = outcome.message;
+
+    const badge = document.createElement('div');
+    badge.style.textAlign = 'center';
+    badge.style.fontFamily = 'var(--font-display)';
+    badge.style.fontSize = '26px';
+    badge.style.fontWeight = '900';
+    badge.style.color = outcome.won ? '#168a46' : '#c92a2a';
+    badge.textContent = outcome.won
+      ? `+₺${outcome.bonusOrFine} ${outcome.peaceful ? 'Diplomasi Primi · +35 XP' : 'Kaçış Primi · +45 XP'}`
+      : `-₺${Math.abs(outcome.bonusOrFine)} Çay & Durak Cezası`;
+
+    body.append(portraitBox, head, msg, badge);
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'comic-btn comic-btn--yellow continue-big-btn';
+    btn.textContent = 'DEVAM ET';
+    btn.addEventListener('click', () => {
+      sound.playClick();
+      dialog.close();
+      onContinue();
+    });
+    footer.appendChild(btn);
+
+    this.show(dialog);
+  }
+
+  openDayEnd(summary: DaySummaryReport, onRestart: () => void, onMenu: () => void): void {
+    const { dialog, body, footer, titleEl } = this.outcomeDlg;
+    titleEl.textContent = 'MESAİ SONU RAPORU';
+    body.replaceChildren();
+    footer.replaceChildren();
+
+    const exp = summary.expenses;
+    body.innerHTML = `
+      <div class="settings-box" style="text-align:center;">
+        <div class="settings-box-title">${summary.rank}</div>
+        <div style="font-family:var(--font-display);font-size:40px;font-weight:900;color:${summary.netProfit >= 0 ? '#178a47' : '#c92a2a'};line-height:1;">
+          ${summary.netProfit >= 0 ? '+' : '-'}₺${Math.abs(summary.netProfit)} NET
+        </div>
+        <div style="font-size:13px;font-weight:800;">
+          Yolculuk: ${summary.trips} · Meslek: ${summary.career === 'taxi' ? 'Sarı Taksi' : 'TAG'}
+        </div>
+      </div>
+      <div class="settings-box">
+        <div class="ledger-row"><span>Brüt Gelir</span><span style="color:#168545;">+₺${summary.earned}</span></div>
+        <div class="ledger-row"><span>Yakıt</span><span style="color:#c92a2a;">-₺${exp.fuel}</span></div>
+        <div class="ledger-row"><span>Bakım / Hasar</span><span style="color:#c92a2a;">-₺${exp.maintenance}</span></div>
+        <div class="ledger-row"><span>Plaka Kirası</span><span style="color:#c92a2a;">-₺${exp.plateRental}</span></div>
+        <div class="ledger-row"><span>Durak Aidatı</span><span style="color:#c92a2a;">-₺${exp.standFee}</span></div>
+        <div class="ledger-row"><span>Cezalar</span><span style="color:#c92a2a;">-₺${exp.fines}</span></div>
+      </div>
+    `;
+
+    const row = document.createElement('div');
+    row.style.display = 'grid';
+    row.style.gridTemplateColumns = '1fr 1fr';
+    row.style.gap = '8px';
+
+    const menuBtn = document.createElement('button');
+    menuBtn.type = 'button';
+    menuBtn.className = 'comic-btn';
+    menuBtn.style.padding = '10px';
+    menuBtn.style.fontSize = '19px';
+    menuBtn.textContent = 'ANA MENÜ';
+    menuBtn.addEventListener('click', () => {
+      sound.playClick();
+      dialog.close();
+      onMenu();
+    });
+
+    const againBtn = document.createElement('button');
+    againBtn.type = 'button';
+    againBtn.className = 'comic-btn comic-btn--yellow';
+    againBtn.style.padding = '10px';
+    againBtn.style.fontSize = '19px';
+    againBtn.textContent = 'YENİ MESAİ';
+    againBtn.addEventListener('click', () => {
+      sound.playClick();
+      dialog.close();
+      onRestart();
+    });
+
+    row.append(menuBtn, againBtn);
+    footer.appendChild(row);
+
+    this.show(dialog);
+  }
+}

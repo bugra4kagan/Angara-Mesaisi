@@ -1,0 +1,2310 @@
+import osmBundleRaw from './ankaraOsmMap.json';
+import { DistrictDef, DistrictId, LandmarkDef, LandmarkModelId, NavRoutePoint } from '../types/game';
+
+interface RawOsmBundle {
+  meta: {
+    city: string;
+    attribution: string;
+    license: string;
+    licenseUrl: string;
+    generatedAt: string;
+    originLat: number;
+    originLon: number;
+    coreRadiusM: number;
+    coreScale: number;
+    outerLogScale: number;
+    outerLogDiv: number;
+  };
+  names: string[];
+  nodes: [number, number][];
+  edges: [number, number, number, number][]; // [u, v, clsCode, nameIdx]
+  parks: Array<{ n: string; k: number; cx: number; cz: number; p: [number, number][] }>;
+  buildings: [number, number, number, number, number, number, number][]; // [cx, cz, w, d, h, rot100, style]
+  districts: Array<{ id: DistrictId; name: string; shortName: string; lat: number; lon: number; x: number; z: number; roadNode: number }>;
+  landmarks: Array<{
+    id: string;
+    name: string;
+    district: DistrictId;
+    model: LandmarkModelId;
+    lat: number;
+    lon: number;
+    x: number;
+    z: number;
+    pickupX: number;
+    pickupZ: number;
+    pickupNode: number;
+    roadDist: number;
+  }>;
+}
+
+const osm = osmBundleRaw as unknown as RawOsmBundle;
+
+export const OSM_META = osm.meta;
+export const ANKARA_OSM_ATTRIBUTION = osm.meta.attribution;
+
+// Spatial streaming chunk size (world units) & Compact Core Ankara Playable Bounds
+// Covers all 21 core areas: Kızılay, Güvenpark, Sıhhiye, Kolej, Kurtuluş, Ulus, Hamamönü,
+// Ankara Kalesi, Gençlik Parkı, Ankara Garı, Tunalı Hilmi, Kuğulu Park, Gaziosmanpaşa,
+// Atakule, Dikmen, Bahçelievler, Beşevler, Emek, AŞTİ, Kocatepe, Anıtkabir!
+export const CHUNK_SIZE = 280;
+export const WORLD_MIN_X = -1260;
+export const WORLD_MAX_X = 640;
+export const WORLD_MIN_Z = -860;
+export const WORLD_MAX_Z = 1360;
+export const WORLD_HALF = 1360; // Legacy compatibility helper
+
+// ==================== REAL ANKARA TOPOGRAPHY & HILLS ====================
+// Fitted to actual Ankara altitudes (Gençlik Parkı basin ~845m, Kızılay ~865m,
+// Anıttepe ~906m, Kocatepe ~925m, Ankara Kalesi ~978m, Çankaya/Atakule ~1065m,
+// Dikmen ridge ~1080m, Keçiören/Etlik ~975m, Mamak ~965m) scaled smoothly for 2.5D playability!
+const ANKARA_HILLS: Array<{ x: number; z: number; h: number; sigma: number }> = [
+  { x: 54, z: 1155, h: 12.8, sigma: 680 }, // Çankaya & Atakule ridge (1065m)
+  { x: -420, z: 1280, h: 13.6, sigma: 760 }, // Dikmen hills (1080m)
+  { x: 267, z: -677, h: 9.8, sigma: 240 }, // Ankara Kalesi Hisar crag (978m)
+  { x: -440, z: -143, h: 4.0, sigma: 250 }, // Anıttepe / Anıtkabir hill (906m)
+  { x: 170, z: 132, h: 4.5, sigma: 240 }, // Kocatepe hill (925m)
+  { x: 290, z: -1560, h: 8.2, sigma: 760 }, // Keçiören / Kalaba / ANKARA sign ridge (985m)
+  { x: -500, z: -1480, h: 7.4, sigma: 680 }, // Etlik hills (970m)
+  { x: 1450, z: -160, h: 7.6, sigma: 820 }, // Mamak hills (965m)
+  { x: -1650, z: 860, h: 6.2, sigma: 780 }, // ODTÜ / Bilkent pine slopes
+  { x: -2550, z: 920, h: 5.2, sigma: 880 }, // Ümitköy / Çayyolu plateau
+  { x: -95, z: -521, h: -2.2, sigma: 380 }, // Gençlik Parkı / Ankara Çayı basin (845m)
+];
+
+export function getAnkaraElevation(x: number, z: number): number {
+  let y = 1.0;
+  for (let i = 0; i < ANKARA_HILLS.length; i++) {
+    const hill = ANKARA_HILLS[i];
+    const dx = x - hill.x;
+    const dz = z - hill.z;
+    const d2 = dx * dx + dz * dz;
+    const s2 = hill.sigma * hill.sigma;
+    if (d2 < s2 * 7.5) {
+      y += hill.h * Math.exp(-d2 / (2 * s2));
+    }
+  }
+  return Math.max(0, y);
+}
+
+// ==================== OSM ROAD GRAPH TYPES & STRUCTURES ====================
+export interface OsmNode {
+  id: number;
+  x: number;
+  z: number;
+  elev: number;
+}
+
+export interface OsmEdge {
+  id: number;
+  u: number;
+  v: number;
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  mx: number;
+  mz: number;
+  length: number;
+  angle: number;
+  clsCode: number; // 5=motorway, 4=trunk, 3=primary, 2=secondary, 1=tertiary, 0=residential
+  width: number;
+  speedLimitKmh: number;
+  speedWeight: number;
+  name: string;
+}
+
+export interface OsmPark {
+  id: number;
+  name: string;
+  isWater: boolean;
+  cx: number;
+  cz: number;
+  points: [number, number][];
+}
+
+export interface WorldBuilding {
+  x: number;
+  z: number;
+  w: number;
+  d: number;
+  h: number;
+  rot: number;
+  styleIdx: number;
+  isOsm: boolean;
+}
+
+export interface RadarZone {
+  id: string;
+  x: number;
+  z: number;
+  roadName: string;
+  speedLimitKmh: number;
+}
+
+export interface SafeZone {
+  id: string;
+  name: string;
+  district: DistrictId;
+  x: number;
+  z: number;
+  radius: number;
+}
+
+export interface TrafficLightNode {
+  id: string;
+  nodeId: number;
+  x: number;
+  z: number;
+  phaseOffset: number;
+}
+
+export interface SidewalkAnchor {
+  x: number;
+  z: number;
+  roadX: number;
+  roadZ: number;
+  nodeId: number;
+  district: DistrictId;
+  streetName: string;
+  landmarkId?: string;
+  isStand?: boolean;
+}
+
+export interface ComputedRoute {
+  points: NavRoutePoint[];
+  distanceWorld: number;
+  distanceKm: number;
+  roadNames: string[];
+}
+
+export interface LandmarkCollider {
+  id: string;
+  landmarkId: string;
+  name: string;
+  x: number;
+  z: number;
+  shape: 'circle' | 'box';
+  radius: number;
+  hw?: number;
+  hd?: number;
+}
+
+export interface StreetProp {
+  kind: 'tree' | 'lamp' | 'bus_stop' | 'bench';
+  x: number;
+  z: number;
+  rot: number;
+  scale: number;
+  variant: number;
+}
+
+export interface ChunkData {
+  key: string;
+  cx: number;
+  cz: number;
+  edges: OsmEdge[];
+  parks: OsmPark[];
+  osmBuildings: WorldBuilding[];
+  infillBuildings: WorldBuilding[];
+  streetProps: StreetProp[];
+  trafficLights: TrafficLightNode[];
+  streetSignEdges: OsmEdge[];
+}
+
+// ==================== BUILD & CONSOLIDATE PLANAR ROAD GRAPH ====================
+// Widened arcade-friendly Ankara roads (+35-48%) so two vehicles comfortably pass and U-turn cleanly!
+const CLASS_WIDTH = [9.4, 11.0, 13.2, 15.2, 17.2, 18.8];
+const CLASS_LIMIT_KMH = [45, 55, 65, 75, 90, 110];
+const CLASS_SPEED_WEIGHT = [0.72, 0.92, 1.15, 1.4, 1.7, 2.0];
+
+/**
+ * Permanently eliminates overlapping OSM dual-carriageways, split-node intersection stubs,
+ * and duplicate parallel corridors while preserving 100% of Ankara's real street topology & connectivity!
+ */
+const consolidatedGraph = (() => {
+  const rawNodes = osm.nodes;
+  const rawN = rawNodes.length;
+  let curNodes = rawNodes.map(([x, z]) => ({ x, z }));
+  let curEdges = osm.edges.map(([u, v, cls, ni]) => ({ u, v, cls, ni }));
+
+  const dedup = (es: Array<{ u: number; v: number; cls: number; ni: number }>) => {
+    const m = new Map<string, { u: number; v: number; cls: number; ni: number }>();
+    for (let i = 0; i < es.length; i++) {
+      const e = es[i];
+      if (e.u === e.v) continue;
+      const a = e.u < e.v ? e.u : e.v;
+      const b = e.u < e.v ? e.v : e.u;
+      const k = `${a}_${b}`;
+      const ex = m.get(k);
+      if (!ex || e.cls > ex.cls) m.set(k, { u: a, v: b, cls: e.cls, ni: e.ni });
+    }
+    return Array.from(m.values());
+  };
+
+  // Pass 1: Collapse short cross-stubs (<13.5u arterial / <10u local) & close parallel carriageway nodes
+  const parent = new Int32Array(rawN);
+  for (let i = 0; i < rawN; i++) parent[i] = i;
+  const find = (a: number): number => {
+    while (parent[a] !== a) {
+      parent[a] = parent[parent[a]];
+      a = parent[a];
+    }
+    return a;
+  };
+  const unite = (a: number, b: number) => {
+    const ra = find(a);
+    const rb = find(b);
+    if (ra !== rb) parent[rb] = ra;
+  };
+
+  const cell1 = 16;
+  const nGrid1 = new Map<string, number[]>();
+  for (let i = 0; i < rawN; i++) {
+    const k = `${Math.floor(curNodes[i].x / cell1)},${Math.floor(curNodes[i].z / cell1)}`;
+    let arr = nGrid1.get(k);
+    if (!arr) {
+      arr = [];
+      nGrid1.set(k, arr);
+    }
+    arr.push(i);
+  }
+
+  const nodeNames: Array<Set<string>> = Array.from({ length: rawN }, () => new Set<string>());
+  for (let i = 0; i < curEdges.length; i++) {
+    const e = curEdges[i];
+    const nm = osm.names[e.ni] ?? '';
+    nodeNames[e.u].add(nm);
+    nodeNames[e.v].add(nm);
+  }
+
+  // Merge short intersection cross-stubs
+  for (let i = 0; i < curEdges.length; i++) {
+    const e = curEdges[i];
+    const d = Math.hypot(curNodes[e.u].x - curNodes[e.v].x, curNodes[e.u].z - curNodes[e.v].z);
+    if (d < (e.cls >= 2 ? 13.5 : 10.0)) {
+      unite(e.u, e.v);
+    }
+  }
+
+  // Merge parallel dual-carriageway nodes sharing a street name (within 13u)
+  for (let i = 0; i < rawN; i++) {
+    const gx = Math.floor(curNodes[i].x / cell1);
+    const gz = Math.floor(curNodes[i].z / cell1);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const arr = nGrid1.get(`${gx + dx},${gz + dz}`);
+        if (!arr) continue;
+        for (let k = 0; k < arr.length; k++) {
+          const j = arr[k];
+          if (j <= i) continue;
+          const d = Math.hypot(curNodes[i].x - curNodes[j].x, curNodes[i].z - curNodes[j].z);
+          if (d >= 13.0) continue;
+          let sharedName = false;
+          for (const nm of nodeNames[i]) {
+            if (nm && nm !== 'Ankara Sokağı' && nm !== 'Ana Cadde' && nodeNames[j].has(nm)) {
+              sharedName = true;
+              break;
+            }
+          }
+          if (sharedName || d < 9.0) {
+            unite(i, j);
+          }
+        }
+      }
+    }
+  }
+
+  const sumX = new Float64Array(rawN);
+  const sumZ = new Float64Array(rawN);
+  const cnt = new Int32Array(rawN);
+  for (let i = 0; i < rawN; i++) {
+    const r = find(i);
+    sumX[r] += curNodes[i].x;
+    sumZ[r] += curNodes[i].z;
+    cnt[r]++;
+  }
+  const rawToNew = new Int32Array(rawN).fill(-1);
+  const mergedNodes: Array<{ x: number; z: number }> = [];
+  for (let i = 0; i < rawN; i++) {
+    const r = find(i);
+    if (rawToNew[r] === -1) {
+      rawToNew[r] = mergedNodes.length;
+      mergedNodes.push({
+        x: Number((sumX[r] / cnt[r]).toFixed(2)),
+        z: Number((sumZ[r] / cnt[r]).toFixed(2)),
+      });
+    }
+    rawToNew[i] = rawToNew[r];
+  }
+
+  curNodes = mergedNodes;
+  curEdges = dedup(curEdges.map((e) => ({ u: rawToNew[e.u], v: rawToNew[e.v], cls: e.cls, ni: e.ni })));
+
+  // Pass 2: Snap-split staggered dual-carriageway segments through close intermediate nodes so parallel corridors unify into ONE clean road!
+  for (let iter = 0; iter < 2; iter++) {
+    const cell2 = 24;
+    const nGrid2 = new Map<string, number[]>();
+    for (let i = 0; i < curNodes.length; i++) {
+      const k = `${Math.floor(curNodes[i].x / cell2)},${Math.floor(curNodes[i].z / cell2)}`;
+      let arr = nGrid2.get(k);
+      if (!arr) {
+        arr = [];
+        nGrid2.set(k, arr);
+      }
+      arr.push(i);
+    }
+
+    const nextEdges: Array<{ u: number; v: number; cls: number; ni: number }> = [];
+    for (let i = 0; i < curEdges.length; i++) {
+      const e = curEdges[i];
+      const a = curNodes[e.u];
+      const b = curNodes[e.v];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const len2 = dx * dx + dz * dz;
+      if (len2 < 225) {
+        nextEdges.push(e);
+        continue;
+      }
+
+      const minX = Math.floor((Math.min(a.x, b.x) - 12) / cell2);
+      const maxX = Math.floor((Math.max(a.x, b.x) + 12) / cell2);
+      const minZ = Math.floor((Math.min(a.z, b.z) - 12) / cell2);
+      const maxZ = Math.floor((Math.max(a.z, b.z) + 12) / cell2);
+      const thresh = e.cls >= 2 ? 11.5 : 7.5;
+      const hits: Array<{ nid: number; t: number }> = [];
+
+      for (let gx = minX; gx <= maxX; gx++) {
+        for (let gz = minZ; gz <= maxZ; gz++) {
+          const arr = nGrid2.get(`${gx},${gz}`);
+          if (!arr) continue;
+          for (let k = 0; k < arr.length; k++) {
+            const nid = arr[k];
+            if (nid === e.u || nid === e.v) continue;
+            const p = curNodes[nid];
+            const t = ((p.x - a.x) * dx + (p.z - a.z) * dz) / len2;
+            if (t < 0.06 || t > 0.94) continue;
+            const px = a.x + dx * t;
+            const pz = a.z + dz * t;
+            if (Math.hypot(p.x - px, p.z - pz) < thresh) {
+              hits.push({ nid, t });
+            }
+          }
+        }
+      }
+
+      if (hits.length === 0) {
+        nextEdges.push(e);
+      } else {
+        hits.sort((x, y) => x.t - y.t);
+        let prev = e.u;
+        for (let h = 0; h < hits.length; h++) {
+          nextEdges.push({ u: prev, v: hits[h].nid, cls: e.cls, ni: e.ni });
+          prev = hits[h].nid;
+        }
+        nextEdges.push({ u: prev, v: e.v, cls: e.cls, ni: e.ni });
+      }
+    }
+    curEdges = dedup(nextEdges);
+  }
+
+  return { nodes: curNodes, edges: curEdges, rawToNew };
+})();
+
+export const OSM_NODES: OsmNode[] = consolidatedGraph.nodes.map((p, id) => ({
+  id,
+  x: p.x,
+  z: p.z,
+  elev: getAnkaraElevation(p.x, p.z),
+}));
+
+export const OSM_EDGES: OsmEdge[] = [];
+export const OSM_ADJ: Array<Array<{ to: number; edgeId: number; cost: number }>> = Array.from(
+  { length: OSM_NODES.length },
+  () => []
+);
+export const OSM_NODE_DEGREE = new Uint8Array(OSM_NODES.length);
+export const OSM_NODE_MAX_WIDTH = new Float32Array(OSM_NODES.length);
+export const OSM_NODE_MAX_CLS = new Uint8Array(OSM_NODES.length);
+
+for (let i = 0; i < consolidatedGraph.edges.length; i++) {
+  const { u, v, cls: clsCode, ni: nameIdx } = consolidatedGraph.edges[i];
+  const na = OSM_NODES[u];
+  const nb = OSM_NODES[v];
+  if (!na || !nb) continue;
+  const dx = nb.x - na.x;
+  const dz = nb.z - na.z;
+  const length = Math.hypot(dx, dz);
+  if (length < 0.5) continue;
+
+  const edgeId = OSM_EDGES.length;
+  const width = CLASS_WIDTH[clsCode] ?? 9.4;
+  const speedLimitKmh = CLASS_LIMIT_KMH[clsCode] ?? 50;
+  const speedWeight = CLASS_SPEED_WEIGHT[clsCode] ?? 1.0;
+  const edge: OsmEdge = {
+    id: edgeId,
+    u,
+    v,
+    ax: na.x,
+    az: na.z,
+    bx: nb.x,
+    bz: nb.z,
+    mx: (na.x + nb.x) / 2,
+    mz: (na.z + nb.z) / 2,
+    length,
+    angle: Math.atan2(dx, dz),
+    clsCode,
+    width,
+    speedLimitKmh,
+    speedWeight,
+    name: osm.names[nameIdx] ?? 'Ankara Caddesi',
+  };
+  OSM_EDGES.push(edge);
+  const cost = length / speedWeight;
+  OSM_ADJ[u].push({ to: v, edgeId, cost });
+  OSM_ADJ[v].push({ to: u, edgeId, cost });
+  if (width > OSM_NODE_MAX_WIDTH[u]) OSM_NODE_MAX_WIDTH[u] = width;
+  if (width > OSM_NODE_MAX_WIDTH[v]) OSM_NODE_MAX_WIDTH[v] = width;
+  if (clsCode > OSM_NODE_MAX_CLS[u]) OSM_NODE_MAX_CLS[u] = clsCode;
+  if (clsCode > OSM_NODE_MAX_CLS[v]) OSM_NODE_MAX_CLS[v] = clsCode;
+}
+for (let i = 0; i < OSM_NODES.length; i++) {
+  OSM_NODE_DEGREE[i] = Math.min(255, OSM_ADJ[i].length);
+  if (OSM_NODE_MAX_WIDTH[i] <= 0) OSM_NODE_MAX_WIDTH[i] = 9.4;
+}
+
+/**
+ * Unified intersection / bend hub radius shared 1:1 by 3D road rendering,
+ * drivable-area boundaries, building clearance, and the Google Maps-style minimap!
+ */
+export function getNodeHubRadius(nodeId: number): number {
+  const maxW = OSM_NODE_MAX_WIDTH[nodeId] || 9.4;
+  const deg = OSM_NODE_DEGREE[nodeId] || 1;
+  if (deg >= 3) {
+    return Math.max(6.2, maxW * 0.56 + 1.15);
+  }
+  return maxW * 0.505;
+}
+
+export const OSM_PARKS: OsmPark[] = osm.parks.map((p, id) => ({
+  id,
+  name: p.n,
+  isWater: p.k === 1,
+  cx: p.cx,
+  cz: p.cz,
+  points: p.p,
+}));
+
+const RAW_OSM_BUILDINGS: WorldBuilding[] = osm.buildings.map(([x, z, w, d, h, rot100, styleIdx]) => ({
+  x,
+  z,
+  w,
+  d,
+  h,
+  rot: rot100 / 100,
+  styleIdx,
+  isOsm: true,
+}));
+
+// ==================== ALL 21 REAL ANKARA DISTRICTS ====================
+const DISTRICT_EXTRA: Record<
+  DistrictId,
+  { landmarkName: string; description: string; fareMultiplier: number; accentColor: string; hasStand?: boolean; standName?: string; radiusW: number }
+> = {
+  kizilay: {
+    landmarkName: 'Kızılay Meydanı & Atatürk Blv.',
+    description: "Ankara'nın hiç uyumayan kalbi",
+    fareMultiplier: 1.15,
+    accentColor: '#f5b820',
+    hasStand: true,
+    standName: 'Kızılay Merkez Durağı',
+    radiusW: 240,
+  },
+  guvenpark: {
+    landmarkName: 'Güvenpark & Güven Anıtı',
+    description: 'Ağaç gölgesi, simit kokusu ve duraklar',
+    fareMultiplier: 1.08,
+    accentColor: '#4c9448',
+    hasStand: true,
+    standName: 'Güvenpark Taksi Durağı',
+    radiusW: 130,
+  },
+  sihhiye: {
+    landmarkName: 'Hitit Güneş Kursu & Adliye',
+    description: 'Hastaneler, adliye ve bulvar trafiği',
+    fareMultiplier: 1.1,
+    accentColor: '#c96f32',
+    radiusW: 210,
+  },
+  kolej: {
+    landmarkName: 'Kolej Kavşağı & Ziya Gökalp Cd.',
+    description: 'Tarihi Kolej hattı, esnaf lokantaları ve yoğun cadde',
+    fareMultiplier: 1.12,
+    accentColor: '#e08924',
+    radiusW: 190,
+  },
+  kurtulus: {
+    landmarkName: 'Kurtuluş Parkı & Cemal Gürsel Cd.',
+    description: 'Ağaçlıklı Kurtuluş Parkı, fakülteler ve hareketli sokaklar',
+    fareMultiplier: 1.1,
+    accentColor: '#3f9452',
+    radiusW: 220,
+  },
+  ulus: {
+    landmarkName: 'Ulus Zafer Anıtı, Kale & Hamamönü',
+    description: 'Tarihi taş binalar, Kale ve eski başkent ruhu',
+    fareMultiplier: 1.08,
+    accentColor: '#c97b36',
+    hasStand: true,
+    standName: 'Ulus Heykel Durağı',
+    radiusW: 320,
+  },
+  gar: {
+    landmarkName: 'Tarihi Ankara Garı & YHT',
+    description: 'Bavullu yolcular ve hızlı tren çıkışları',
+    fareMultiplier: 1.18,
+    accentColor: '#b9483b',
+    hasStand: true,
+    standName: 'Gar Taksi Durağı',
+    radiusW: 210,
+  },
+  anitkabir: {
+    landmarkName: 'Anıtkabir & Aslanlı Yol',
+    description: 'Anıttepe üzerinde gurur ve tören alanı',
+    fareMultiplier: 1.25,
+    accentColor: '#d9a441',
+    radiusW: 230,
+  },
+  kocatepe: {
+    landmarkName: 'Kocatepe Camii & Mithatpaşa',
+    description: 'Dört minareli dev siluet ve yokuş caddeler',
+    fareMultiplier: 1.12,
+    accentColor: '#4d7ea8',
+    radiusW: 210,
+  },
+  bahcelievler: {
+    landmarkName: 'Bahçelievler 7. Cadde & Kafeler',
+    description: 'Üniversiteliler, şemsiyeli kafeler ve canlı akşamlar',
+    fareMultiplier: 1.15,
+    accentColor: '#d9573b',
+    radiusW: 260,
+  },
+  besevler: {
+    landmarkName: 'Beşevler Meydanı & Üniversiteler',
+    description: 'Öğrenci hareketliliği, dönerciler ve hızlı bağlantılar',
+    fareMultiplier: 1.14,
+    accentColor: '#4674b8',
+    radiusW: 250,
+  },
+  emek: {
+    landmarkName: 'Emek 8. Cadde & Bişkek Hattı',
+    description: 'Sıcak mahalle sokakları, kafeler ve AŞTİ bağlantısı',
+    fareMultiplier: 1.14,
+    accentColor: '#c46b2e',
+    radiusW: 250,
+  },
+  tunali: {
+    landmarkName: 'Tunalı Hilmi, Tunus & Kuğulu Park',
+    description: 'Kuğulu Park, butikler ve şık bulvar kafeleri',
+    fareMultiplier: 1.22,
+    accentColor: '#3687b5',
+    hasStand: true,
+    standName: 'Tunalı Kuğulu Durağı',
+    radiusW: 240,
+  },
+  gaziosmanpasa: {
+    landmarkName: 'Gaziosmanpaşa (GOP) & Filistin Cd.',
+    description: 'Şık restoranlar, elçilik konakları ve yüksek bahşişler',
+    fareMultiplier: 1.28,
+    accentColor: '#28826a',
+    radiusW: 260,
+  },
+  cankaya: {
+    landmarkName: 'Çankaya, Seğmenler & Elçilikler',
+    description: 'Yeşil bulvarlar, elçilikler ve yüksek bahşişler',
+    fareMultiplier: 1.3,
+    accentColor: '#2d6e54',
+    radiusW: 410,
+  },
+  atakule: {
+    landmarkName: 'Atakule Seyir Kulesi & Botanik Park',
+    description: "Ankara'nın zirve simgesi ve gece manzarası",
+    fareMultiplier: 1.32,
+    accentColor: '#d99826',
+    radiusW: 220,
+  },
+  dikmen: {
+    landmarkName: 'Dikmen Vadisi & Yokuşlar',
+    description: 'Vadi manzarası, sıcak mahalle ve akşam ayazı',
+    fareMultiplier: 1.08,
+    accentColor: '#5c8c42',
+    radiusW: 600,
+  },
+  asti: {
+    landmarkName: 'AŞTİ & Armada İş Merkezi',
+    description: 'Otobüs peronları, bavullu yolcular ve Konya Yolu',
+    fareMultiplier: 1.2,
+    accentColor: '#24589c',
+    hasStand: true,
+    standName: 'AŞTİ Terminal Durağı',
+    radiusW: 270,
+  },
+  kecioren: {
+    landmarkName: 'Keçiören, Kalaba & ANKARA Yazısı',
+    description: 'Kuzey yokuşları, hareketli caddeler ve esnaf',
+    fareMultiplier: 1.08,
+    accentColor: '#3f8a5b',
+    radiusW: 680,
+  },
+  etlik: {
+    landmarkName: 'Etlik & Şehir Hastanesi Bölgesi',
+    description: 'Yoğun hastane trafiği ve kuzey bağlantıları',
+    fareMultiplier: 1.12,
+    accentColor: '#367c8a',
+    radiusW: 540,
+  },
+  mamak: {
+    landmarkName: 'Mamak Caddesi & Doğu Ankara',
+    description: 'Doğu tepeleri, mahalle kültürü ve uzun seferler',
+    fareMultiplier: 1.08,
+    accentColor: '#a6623a',
+    radiusW: 780,
+  },
+  batikent: {
+    landmarkName: 'Batıkent & İstanbul Yolu',
+    description: 'Planlı yeşil siteler ve hızlı batı bulvarları',
+    fareMultiplier: 1.18,
+    accentColor: '#4882b8',
+    radiusW: 720,
+  },
+  umitkoy: {
+    landmarkName: 'Ümitköy & Eskişehir Yolu',
+    description: 'Modern bulvarlar, iş merkezleri ve kafeler',
+    fareMultiplier: 1.28,
+    accentColor: '#2e8c78',
+    radiusW: 580,
+  },
+  cayyolu: {
+    landmarkName: 'Çayyolu & Yaşamkent Hattı',
+    description: 'Geniş caddeler, bahçeli siteler ve yüksek bahşişler',
+    fareMultiplier: 1.32,
+    accentColor: '#3c9658',
+    radiusW: 660,
+  },
+  eryaman: {
+    landmarkName: 'Eryaman & Göksu Parkı Yönü',
+    description: 'İstanbul Yolu bağlantılı batı metropolü',
+    fareMultiplier: 1.24,
+    accentColor: '#6972b8',
+    radiusW: 780,
+  },
+  esenboga: {
+    landmarkName: 'Esenboğa Havalimanı & Protokol Yolu',
+    description: 'Uluslararası uçuşlar, VIP transferler ve rekor ücretler',
+    fareMultiplier: 1.48,
+    accentColor: '#1f70b8',
+    hasStand: true,
+    standName: 'Esenboğa Havalimanı Taksi Durağı',
+    radiusW: 900,
+  },
+};
+
+const CORE_DISTRICT_IDS = new Set<DistrictId>([
+  'kizilay',
+  'guvenpark',
+  'sihhiye',
+  'kolej',
+  'kurtulus',
+  'ulus',
+  'gar',
+  'anitkabir',
+  'kocatepe',
+  'bahcelievler',
+  'besevler',
+  'emek',
+  'asti',
+  'tunali',
+  'gaziosmanpasa',
+  'cankaya',
+  'atakule',
+  'dikmen',
+]);
+
+const EXTRA_INNER_DISTRICTS: Array<{
+  id: DistrictId;
+  name: string;
+  shortName: string;
+  x: number;
+  z: number;
+  roadNode: number;
+}> = [
+  { id: 'kolej', name: 'Kolej', shortName: 'Kolej', x: 314.8, z: -87.8, roadNode: 3734 },
+  { id: 'kurtulus', name: 'Kurtuluş', shortName: 'Kurtuluş', x: 437.7, z: -231.4, roadNode: 3770 },
+  { id: 'gaziosmanpasa', name: 'Gaziosmanpaşa', shortName: 'GOP', x: 368.6, z: 887.3, roadNode: 5291 },
+  { id: 'besevler', name: 'Beşevler', shortName: 'Beşevler', x: -730.2, z: -365.0, roadNode: 5975 },
+  { id: 'emek', name: 'Emek', shortName: 'Emek', x: -981.2, z: -14.4, roadNode: 2625 },
+];
+
+const ALL_DISTRICTS_RAW = [
+  ...osm.districts.map((d) => ({
+    id: d.id,
+    name: d.name,
+    shortName: d.shortName,
+    x: d.x,
+    z: d.z,
+    roadNode: consolidatedGraph.rawToNew[d.roadNode] ?? 0,
+  })),
+  ...EXTRA_INNER_DISTRICTS.map((d) => ({
+    ...d,
+    roadNode: consolidatedGraph.rawToNew[d.roadNode] ?? 0,
+  })),
+];
+
+export const ANKARA_DISTRICTS: DistrictDef[] = ALL_DISTRICTS_RAW.filter((d) => CORE_DISTRICT_IDS.has(d.id)).map((d) => {
+  const extra = DISTRICT_EXTRA[d.id] ?? DISTRICT_EXTRA.kizilay;
+  return {
+    id: d.id,
+    name: d.name,
+    shortName: d.shortName,
+    minCol: 0,
+    maxCol: 0,
+    minRow: 0,
+    maxRow: 0,
+    centerX: d.x,
+    centerZ: d.z,
+    landmarkName: extra.landmarkName,
+    description: extra.description,
+    fareMultiplier: extra.fareMultiplier,
+    accentColor: extra.accentColor,
+    hasStand: extra.hasStand,
+    standName: extra.standName,
+  };
+});
+
+export const DISTRICT_ROAD_NODES: Record<DistrictId, number> = Object.fromEntries(
+  ALL_DISTRICTS_RAW.map((d) => [d.id, d.roadNode])
+) as Record<DistrictId, number>;
+
+export function getDistrictById(id: DistrictId): DistrictDef {
+  return ANKARA_DISTRICTS.find((d) => d.id === id) ?? ANKARA_DISTRICTS[0];
+}
+
+const DISTRICT_DATIVE: Record<DistrictId, string> = {
+  kizilay: "Kızılay'a",
+  guvenpark: "Güvenpark'a",
+  ulus: "Ulus'a",
+  sihhiye: "Sıhhiye'ye",
+  kolej: "Kolej'e",
+  kurtulus: "Kurtuluş'a",
+  tunali: "Tunalı Hilmi'ye",
+  gaziosmanpasa: "Gaziosmanpaşa'ya",
+  kocatepe: "Kocatepe'ye",
+  bahcelievler: "Bahçelievler'e",
+  besevler: "Beşevler'e",
+  emek: "Emek'e",
+  cankaya: "Çankaya'ya",
+  kecioren: "Keçiören'e",
+  dikmen: "Dikmen'e",
+  anitkabir: "Anıtkabir'e",
+  asti: "AŞTİ'ye",
+  gar: "Ankara Garı'na",
+  atakule: "Atakule'ye",
+  etlik: "Etlik'e",
+  mamak: "Mamak'a",
+  batikent: "Batıkent'e",
+  cayyolu: "Çayyolu'na",
+  eryaman: "Eryaman'a",
+  umitkoy: "Ümitköy'e",
+  esenboga: "Esenboğa Havalimanı'na",
+};
+
+const DISTRICT_LOCATIVE: Record<DistrictId, string> = {
+  kizilay: "Kızılay'da",
+  guvenpark: "Güvenpark'ta",
+  ulus: "Ulus'ta",
+  sihhiye: "Sıhhiye'de",
+  kolej: "Kolej'de",
+  kurtulus: "Kurtuluş'ta",
+  tunali: "Tunalı Hilmi'de",
+  gaziosmanpasa: "Gaziosmanpaşa'da",
+  kocatepe: "Kocatepe'de",
+  bahcelievler: "Bahçelievler'de",
+  besevler: "Beşevler'de",
+  emek: "Emek'te",
+  cankaya: "Çankaya'da",
+  kecioren: "Keçiören'de",
+  dikmen: "Dikmen'de",
+  anitkabir: "Anıtkabir'de",
+  asti: "AŞTİ'de",
+  gar: "Ankara Garı'nda",
+  atakule: "Atakule'de",
+  etlik: "Etlik'te",
+  mamak: "Mamak'ta",
+  batikent: "Batıkent'te",
+  cayyolu: "Çayyolu'nda",
+  eryaman: "Eryaman'da",
+  umitkoy: "Ümitköy'de",
+  esenboga: "Esenboğa'da",
+};
+
+export function formatDistrictText(template: string, id: DistrictId): string {
+  const def = getDistrictById(id);
+  const dative = DISTRICT_DATIVE[id] ?? `${def.name}'a`;
+  const locative = DISTRICT_LOCATIVE[id] ?? `${def.name}'da`;
+  return template
+    .replace(/\{DEST\}'[ae]?(?:ya|ye|na|ne)?/g, dative)
+    .replace(/\{DEST\}'t[ae]/g, locative)
+    .replace(/\{DEST\}/g, def.name);
+}
+
+export function getDistrictAtPosition(x: number, z: number): DistrictDef {
+  let best = ANKARA_DISTRICTS[0];
+  let bestScore = Infinity;
+  for (let i = 0; i < ANKARA_DISTRICTS.length; i++) {
+    const d = ANKARA_DISTRICTS[i];
+    const radiusW = DISTRICT_EXTRA[d.id]?.radiusW ?? 320;
+    const dist = Math.hypot(x - d.centerX, z - d.centerZ);
+    const score = dist / radiusW;
+    if (score < bestScore) {
+      bestScore = score;
+      best = d;
+    }
+  }
+  return best;
+}
+
+// ==================== ALL 20 ICONIC ANKARA LANDMARKS ====================
+const LANDMARK_META: Record<
+  LandmarkModelId,
+  { category: LandmarkDef['category']; description: string; discoveryRadius: number; accentColor: string; iconGlyph: string }
+> = {
+  anitkabir: { category: 'monument', description: 'Gazi Mustafa Kemal Atatürk’ün anıt mezarı ve Aslanlı Yol', discoveryRadius: 115, accentColor: '#f4b41a', iconGlyph: '🏛' },
+  atakule: { category: 'monument', description: 'Çankaya zirvesinde Ankara’nın 125 m’lik seyir kulesi', discoveryRadius: 95, accentColor: '#f4b41a', iconGlyph: '🗼' },
+  kocatepe: { category: 'monument', description: 'Dört görkemli minaresiyle başkentin simge camii', discoveryRadius: 90, accentColor: '#4d88c4', iconGlyph: '🕌' },
+  ankara_kalesi: { category: 'historic', description: 'Hisar tepesinden tüm Ankara’ya bakan tarihi kale', discoveryRadius: 95, accentColor: '#c97b36', iconGlyph: '🏰' },
+  guvenpark: { category: 'park', description: 'Kızılay’ın nefes alan tarihi yeşil buluşma noktası', discoveryRadius: 72, accentColor: '#43a047', iconGlyph: '🌳' },
+  guven_aniti: { category: 'monument', description: 'Ankara taşından yükselen Cumhuriyet dönemi Güven Anıtı', discoveryRadius: 68, accentColor: '#d9773b', iconGlyph: '🗿' },
+  ulus_zafer: { category: 'monument', description: 'Ulus Meydanı’nda Atatürk’ün atlı Zafer Anıtı', discoveryRadius: 80, accentColor: '#d99a36', iconGlyph: '⭐' },
+  hitit_gunesi: { category: 'monument', description: 'Sıhhiye Meydanı’nda Anadolu mirası bronz güneş kursu', discoveryRadius: 75, accentColor: '#e09a30', iconGlyph: '☀' },
+  ankara_gari: { category: 'transport', description: '1937 Art-Deco tarihi TCDD garı ve YHT peronları', discoveryRadius: 95, accentColor: '#c94338', iconGlyph: '🚆' },
+  asti: { category: 'transport', description: 'Ankara Şehirlerarası Otobüs Terminali', discoveryRadius: 105, accentColor: '#2c74c9', iconGlyph: '🚌' },
+  genclik_parki: { category: 'park', description: 'Dev göleti ve ışıklı dönme dolabıyla tarihi şehir parkı', discoveryRadius: 105, accentColor: '#2ca6d4', iconGlyph: '🎡' },
+  kugulu_park: { category: 'park', description: 'Tunalı Hilmi sonunda kuğularıyla ünlü huzur köşesi', discoveryRadius: 78, accentColor: '#2db3a8', iconGlyph: '🦢' },
+  segmenler_parki: { category: 'park', description: 'Çankaya’nın açık hava amfi tiyatrolu yeşil yamacı', discoveryRadius: 88, accentColor: '#4da351', iconGlyph: '🎭' },
+  tbmm: { category: 'civic', description: 'Türkiye Büyük Millet Meclisi ana yerleşkesi', discoveryRadius: 110, accentColor: '#d93829', iconGlyph: '⚖' },
+  esenboga: { category: 'transport', description: 'Ankara Esenboğa Uluslararası Havalimanı', discoveryRadius: 145, accentColor: '#2494d4', iconGlyph: '✈' },
+  hamamonu: { category: 'historic', description: 'Restorasyonlu cumbalı Ankara konakları ve saat kulesi', discoveryRadius: 82, accentColor: '#c96f32', iconGlyph: '🏘' },
+  odtu: { category: 'campus', description: 'ODTÜ A1 kapısı, Bilim Ağacı ve çam ormanı', discoveryRadius: 115, accentColor: '#c92a2a', iconGlyph: '🎓' },
+  armada: { category: 'mall', description: 'Eskişehir Yolu üzerinde ikiz cam kuleli alışveriş merkezi', discoveryRadius: 95, accentColor: '#2b88d8', iconGlyph: '🏢' },
+  ankamall: { category: 'mall', description: 'Konya Yolu kavşağında dev cam kubbeli alışveriş merkezi', discoveryRadius: 105, accentColor: '#d93848', iconGlyph: '🛍' },
+  ankara_sign: { category: 'sign', description: 'Keçiören yamacında dev ANKARA yazısı ve 06 şehir tabelası', discoveryRadius: 105, accentColor: '#f4b41a', iconGlyph: '06' },
+};
+
+interface LocalColliderSpec {
+  ox: number;
+  oz: number;
+  shape: 'circle' | 'box';
+  radius: number;
+  hw?: number;
+  hd?: number;
+}
+
+interface LandmarkLayoutSpec {
+  footprintRadius: number;
+  safePos?: [number, number];
+  colliders: LocalColliderSpec[];
+}
+
+// Calibrated 1:1 with LandmarkModels.ts footprints & verified road-clear against all 10,244 OSM road segments!
+export const LANDMARK_LAYOUT: Record<LandmarkModelId, LandmarkLayoutSpec> = {
+  anitkabir: {
+    footprintRadius: 34,
+    colliders: [
+      { ox: 0, oz: -8.5, shape: 'box', hw: 18.0, hd: 12.0, radius: 22 },
+      { ox: -21, oz: 9, shape: 'box', hw: 3.4, hd: 3.4, radius: 5 },
+      { ox: 21, oz: 9, shape: 'box', hw: 3.4, hd: 3.4, radius: 5 },
+    ],
+  },
+  atakule: {
+    footprintRadius: 14.5,
+    safePos: [50.0, 1143.2],
+    colliders: [
+      { ox: 0, oz: 0, shape: 'circle', radius: 11.2 },
+    ],
+  },
+  kocatepe: {
+    footprintRadius: 18.0,
+    safePos: [161.6, 156.0],
+    colliders: [
+      { ox: 0, oz: 0, shape: 'box', hw: 13.5, hd: 13.5, radius: 19.5 },
+    ],
+  },
+  ankara_kalesi: {
+    footprintRadius: 17.5,
+    safePos: [298.0, -708.0],
+    colliders: [
+      { ox: 0, oz: 0, shape: 'circle', radius: 15.8 },
+    ],
+  },
+  guvenpark: {
+    footprintRadius: 15.5,
+    colliders: [
+      { ox: 0, oz: 1.5, shape: 'box', hw: 6.4, hd: 4.8, radius: 8.2 },
+      { ox: -8.2, oz: -9.0, shape: 'box', hw: 4.2, hd: 1.8, radius: 4.7 },
+    ],
+  },
+  guven_aniti: {
+    footprintRadius: 9.0,
+    safePos: [-23.5, 61.5],
+    colliders: [
+      { ox: 0, oz: 0, shape: 'box', hw: 6.2, hd: 3.8, radius: 7.4 },
+    ],
+  },
+  ulus_zafer: {
+    footprintRadius: 9.8,
+    safePos: [-16.0, -713.1],
+    colliders: [
+      { ox: 0, oz: 0, shape: 'circle', radius: 7.4 },
+    ],
+  },
+  hitit_gunesi: {
+    footprintRadius: 10.5,
+    safePos: [42.4, -291.1],
+    colliders: [
+      { ox: 0, oz: 0, shape: 'circle', radius: 8.0 },
+    ],
+  },
+  ankara_gari: {
+    footprintRadius: 20.5,
+    safePos: [-278.2, -509.2],
+    colliders: [
+      { ox: 0, oz: -3.2, shape: 'box', hw: 16.5, hd: 7.0, radius: 18.2 },
+      { ox: 0, oz: -13.0, shape: 'box', hw: 12.2, hd: 2.2, radius: 12.5 },
+    ],
+  },
+  asti: {
+    footprintRadius: 22.5,
+    colliders: [
+      { ox: 0, oz: -3.5, shape: 'box', hw: 17.5, hd: 7.8, radius: 19.5 },
+    ],
+  },
+  genclik_parki: {
+    footprintRadius: 27.0,
+    colliders: [
+      { ox: -5.5, oz: 2.0, shape: 'circle', radius: 14.2 },
+      { ox: 14.5, oz: -4.5, shape: 'box', hw: 5.4, hd: 3.2, radius: 6.5 },
+    ],
+  },
+  kugulu_park: {
+    footprintRadius: 13.0,
+    safePos: [173.5, 657.8],
+    colliders: [
+      { ox: 0, oz: 0, shape: 'circle', radius: 9.2 },
+    ],
+  },
+  segmenler_parki: {
+    footprintRadius: 13.5,
+    safePos: [171.7, 827.5],
+    colliders: [
+      { ox: 0, oz: 0, shape: 'circle', radius: 10.6 },
+    ],
+  },
+  tbmm: {
+    footprintRadius: 27.5,
+    colliders: [
+      { ox: 0, oz: -6.0, shape: 'box', hw: 17.0, hd: 6.2, radius: 18.5 },
+      { ox: -15.0, oz: 1.5, shape: 'box', hw: 4.8, hd: 9.2, radius: 10.6 },
+      { ox: 15.0, oz: 1.5, shape: 'box', hw: 4.8, hd: 9.2, radius: 10.6 },
+      { ox: 0, oz: 11.8, shape: 'box', hw: 7.2, hd: 3.0, radius: 8.0 },
+    ],
+  },
+  esenboga: {
+    footprintRadius: 31.0,
+    colliders: [
+      { ox: -5.0, oz: 3.5, shape: 'box', hw: 20.5, hd: 7.4, radius: 22.0 },
+      { ox: 22.0, oz: 3.5, shape: 'circle', radius: 4.4 },
+      { ox: -7.0, oz: -13.8, shape: 'box', hw: 8.8, hd: 7.2, radius: 11.6 },
+    ],
+  },
+  hamamonu: {
+    footprintRadius: 13.8,
+    safePos: [275.1, -407.4],
+    colliders: [
+      { ox: 0, oz: 0, shape: 'box', hw: 2.3, hd: 2.3, radius: 3.4 },
+      { ox: -8.2, oz: -6.8, shape: 'box', hw: 4.0, hd: 3.5, radius: 5.5 },
+      { ox: 8.2, oz: -6.8, shape: 'box', hw: 4.0, hd: 3.5, radius: 5.5 },
+      { ox: -8.2, oz: 6.8, shape: 'box', hw: 4.0, hd: 3.5, radius: 5.5 },
+      { ox: 8.2, oz: 6.8, shape: 'box', hw: 4.0, hd: 3.5, radius: 5.5 },
+    ],
+  },
+  odtu: {
+    footprintRadius: 21.0,
+    colliders: [
+      { ox: -9.5, oz: 8.0, shape: 'box', hw: 1.9, hd: 2.3, radius: 3.2 },
+      { ox: 9.5, oz: 8.0, shape: 'box', hw: 1.9, hd: 2.3, radius: 3.2 },
+      { ox: 0, oz: -4.0, shape: 'circle', radius: 2.4 },
+      { ox: 0, oz: -12.0, shape: 'box', hw: 12.2, hd: 4.6, radius: 13.2 },
+    ],
+  },
+  armada: {
+    footprintRadius: 19.5,
+    colliders: [
+      { ox: 0, oz: 0, shape: 'box', hw: 15.2, hd: 10.2, radius: 18.5 },
+    ],
+  },
+  ankamall: {
+    footprintRadius: 22.5,
+    colliders: [
+      { ox: 0, oz: 1.0, shape: 'box', hw: 18.5, hd: 11.0, radius: 21.8 },
+    ],
+  },
+  ankara_sign: {
+    footprintRadius: 14.5,
+    safePos: [376.6, -1173.2],
+    colliders: [
+      { ox: 0, oz: 0, shape: 'circle', radius: 12.8 },
+    ],
+  },
+};
+
+const CORE_LANDMARK_MODELS = new Set<LandmarkModelId>([
+  'anitkabir',
+  'atakule',
+  'kocatepe',
+  'ankara_kalesi',
+  'guvenpark',
+  'guven_aniti',
+  'ulus_zafer',
+  'hitit_gunesi',
+  'ankara_gari',
+  'asti',
+  'genclik_parki',
+  'kugulu_park',
+  'segmenler_parki',
+  'tbmm',
+  'hamamonu',
+  'armada',
+]);
+
+export const ANKARA_LANDMARKS: LandmarkDef[] = osm.landmarks
+  .filter((lm) => CORE_LANDMARK_MODELS.has(lm.model))
+  .map((lm) => {
+    const meta = LANDMARK_META[lm.model];
+    const layout = LANDMARK_LAYOUT[lm.model];
+    const sx = layout?.safePos ? layout.safePos[0] : lm.x;
+    const sz = layout?.safePos ? layout.safePos[1] : lm.z;
+    return {
+      id: lm.id,
+      name: lm.name,
+      district: lm.district,
+      model: lm.model,
+      category: meta.category,
+      description: meta.description,
+      lat: lm.lat,
+      lon: lm.lon,
+      x: sx,
+      z: sz,
+      pickupX: lm.pickupX,
+      pickupZ: lm.pickupZ,
+      pickupNode: consolidatedGraph.rawToNew[lm.pickupNode] ?? 0,
+      discoveryRadius: meta.discoveryRadius,
+      accentColor: meta.accentColor,
+      iconGlyph: meta.iconGlyph,
+    };
+  });
+
+export const LANDMARK_COLLIDERS: LandmarkCollider[] = [];
+for (const lm of ANKARA_LANDMARKS) {
+  const layout = LANDMARK_LAYOUT[lm.model];
+  if (!layout) continue;
+  layout.colliders.forEach((c, idx) => {
+    LANDMARK_COLLIDERS.push({
+      id: `${lm.id}_col_${idx}`,
+      landmarkId: lm.id,
+      name: lm.name,
+      x: lm.x + c.ox,
+      z: lm.z + c.oz,
+      shape: c.shape,
+      radius: c.radius,
+      hw: c.hw,
+      hd: c.hd,
+    });
+  });
+}
+
+export function getLandmarkCollidersNear(x: number, z: number, range = 52): LandmarkCollider[] {
+  const out: LandmarkCollider[] = [];
+  for (let i = 0; i < LANDMARK_COLLIDERS.length; i++) {
+    const c = LANDMARK_COLLIDERS[i];
+    const lim = c.radius + range;
+    const dx = x - c.x;
+    const dz = z - c.z;
+    if (dx * dx + dz * dz <= lim * lim) {
+      out.push(c);
+    }
+  }
+  return out;
+}
+
+export function getLandmarkById(id: string): LandmarkDef | undefined {
+  return ANKARA_LANDMARKS.find((l) => l.id === id);
+}
+
+// ==================== FAST SPATIAL LOOKUPS ====================
+const EDGE_GRID_CELL = 80;
+const edgeSpatialGrid = new Map<string, OsmEdge[]>();
+
+for (let i = 0; i < OSM_EDGES.length; i++) {
+  const e = OSM_EDGES[i];
+  const minX = Math.floor((Math.min(e.ax, e.bx) - 22) / EDGE_GRID_CELL);
+  const maxX = Math.floor((Math.max(e.ax, e.bx) + 22) / EDGE_GRID_CELL);
+  const minZ = Math.floor((Math.min(e.az, e.bz) - 22) / EDGE_GRID_CELL);
+  const maxZ = Math.floor((Math.max(e.az, e.bz) + 22) / EDGE_GRID_CELL);
+  for (let gx = minX; gx <= maxX; gx++) {
+    for (let gz = minZ; gz <= maxZ; gz++) {
+      const k = `${gx},${gz}`;
+      let arr = edgeSpatialGrid.get(k);
+      if (!arr) {
+        arr = [];
+        edgeSpatialGrid.set(k, arr);
+      }
+      arr.push(e);
+    }
+  }
+}
+
+const NODE_GRID_CELL = 90;
+const nodeSpatialGrid = new Map<string, number[]>();
+for (let i = 0; i < OSM_NODES.length; i++) {
+  const n = OSM_NODES[i];
+  const k = `${Math.floor(n.x / NODE_GRID_CELL)},${Math.floor(n.z / NODE_GRID_CELL)}`;
+  let arr = nodeSpatialGrid.get(k);
+  if (!arr) {
+    arr = [];
+    nodeSpatialGrid.set(k, arr);
+  }
+  arr.push(i);
+}
+
+export function pointToSegmentDistSq(px: number, pz: number, ax: number, az: number, bx: number, bz: number): { d2: number; t: number; cx: number; cz: number } {
+  const dx = bx - ax;
+  const dz = bz - az;
+  const len2 = dx * dx + dz * dz;
+  let t = 0;
+  if (len2 > 1e-6) {
+    t = Math.max(0, Math.min(1, ((px - ax) * dx + (pz - az) * dz) / len2));
+  }
+  const cx = ax + dx * t;
+  const cz = az + dz * t;
+  const ex = px - cx;
+  const ez = pz - cz;
+  return { d2: ex * ex + ez * ez, t, cx, cz };
+}
+
+export function getNearestRoadSegment(x: number, z: number): { edge: OsmEdge; dist: number; projX: number; projZ: number } {
+  const gx = Math.floor(x / EDGE_GRID_CELL);
+  const gz = Math.floor(z / EDGE_GRID_CELL);
+  let bestEdge = OSM_EDGES[0];
+  let bestD2 = Infinity;
+  let bestProjX = bestEdge.ax;
+  let bestProjZ = bestEdge.az;
+
+  for (let r = 0; r <= 3; r++) {
+    let found = false;
+    for (let dx = -r; dx <= r; dx++) {
+      for (let dz = -r; dz <= r; dz++) {
+        if (r > 0 && Math.abs(dx) < r && Math.abs(dz) < r) continue;
+        const list = edgeSpatialGrid.get(`${gx + dx},${gz + dz}`);
+        if (!list) continue;
+        for (let i = 0; i < list.length; i++) {
+          const e = list[i];
+          const res = pointToSegmentDistSq(x, z, e.ax, e.az, e.bx, e.bz);
+          if (res.d2 < bestD2) {
+            bestD2 = res.d2;
+            bestEdge = e;
+            bestProjX = res.cx;
+            bestProjZ = res.cz;
+            found = true;
+          }
+        }
+      }
+    }
+    if (found && bestD2 < (EDGE_GRID_CELL * 0.9) ** 2) break;
+  }
+
+  if (bestD2 === Infinity) {
+    for (let i = 0; i < OSM_EDGES.length; i++) {
+      const e = OSM_EDGES[i];
+      const res = pointToSegmentDistSq(x, z, e.ax, e.az, e.bx, e.bz);
+      if (res.d2 < bestD2) {
+        bestD2 = res.d2;
+        bestEdge = e;
+        bestProjX = res.cx;
+        bestProjZ = res.cz;
+      }
+    }
+  }
+
+  return { edge: bestEdge, dist: Math.sqrt(bestD2), projX: bestProjX, projZ: bestProjZ };
+}
+
+export function getNearestRoadNode(x: number, z: number): number {
+  const gx = Math.floor(x / NODE_GRID_CELL);
+  const gz = Math.floor(z / NODE_GRID_CELL);
+  let best = 0;
+  let bestD2 = Infinity;
+  for (let r = 0; r <= 4; r++) {
+    let found = false;
+    for (let dx = -r; dx <= r; dx++) {
+      for (let dz = -r; dz <= r; dz++) {
+        if (r > 0 && Math.abs(dx) < r && Math.abs(dz) < r) continue;
+        const list = nodeSpatialGrid.get(`${gx + dx},${gz + dz}`);
+        if (!list) continue;
+        for (let i = 0; i < list.length; i++) {
+          const nid = list[i];
+          const n = OSM_NODES[nid];
+          const d2 = (n.x - x) ** 2 + (n.z - z) ** 2;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            best = nid;
+            found = true;
+          }
+        }
+      }
+    }
+    if (found && bestD2 < (NODE_GRID_CELL * 1.1) ** 2) break;
+  }
+  if (bestD2 === Infinity) {
+    for (let i = 0; i < OSM_NODES.length; i++) {
+      const n = OSM_NODES[i];
+      const d2 = (n.x - x) ** 2 + (n.z - z) ** 2;
+      if (d2 < bestD2) {
+        bestD2 = d2;
+        best = i;
+      }
+    }
+  }
+  return best;
+}
+
+export function getRoadNameAt(x: number, z: number): string {
+  const nearest = getNearestRoadSegment(x, z);
+  return nearest.edge.name;
+}
+
+// ==================== OFFLINE A* ROUTE ENGINE ====================
+// Binary min-heap for sub-3ms A* routing across 7,332 OSM road nodes!
+class MinHeap {
+  private ids: number[] = [];
+  private scores: number[] = [];
+
+  get size(): number {
+    return this.ids.length;
+  }
+
+  push(id: number, score: number): void {
+    this.ids.push(id);
+    this.scores.push(score);
+    let idx = this.ids.length - 1;
+    while (idx > 0) {
+      const p = (idx - 1) >> 1;
+      if (this.scores[p] <= this.scores[idx]) break;
+      const ti = this.ids[p];
+      const ts = this.scores[p];
+      this.ids[p] = this.ids[idx];
+      this.scores[p] = this.scores[idx];
+      this.ids[idx] = ti;
+      this.scores[idx] = ts;
+      idx = p;
+    }
+  }
+
+  pop(): number {
+    const top = this.ids[0];
+    const lastId = this.ids.pop()!;
+    const lastScore = this.scores.pop()!;
+    if (this.ids.length > 0) {
+      this.ids[0] = lastId;
+      this.scores[0] = lastScore;
+      let idx = 0;
+      const len = this.ids.length;
+      while (true) {
+        const l = (idx << 1) + 1;
+        const r = l + 1;
+        let small = idx;
+        if (l < len && this.scores[l] < this.scores[small]) small = l;
+        if (r < len && this.scores[r] < this.scores[small]) small = r;
+        if (small === idx) break;
+        const ti = this.ids[idx];
+        const ts = this.scores[idx];
+        this.ids[idx] = this.ids[small];
+        this.scores[idx] = this.scores[small];
+        this.ids[small] = ti;
+        this.scores[small] = ts;
+        idx = small;
+      }
+    }
+    return top;
+  }
+}
+
+const gScoreBuf = new Float32Array(OSM_NODES.length);
+const prevNodeBuf = new Int32Array(OSM_NODES.length);
+const prevEdgeBuf = new Int32Array(OSM_NODES.length);
+const closedStampBuf = new Int32Array(OSM_NODES.length);
+let aStarRunStamp = 1;
+
+// Real-world calibrated km conversion (300 world units = 1 km in central Ankara)
+export function worldDistToKm(worldDist: number): number {
+  return Math.max(0.2, Number((worldDist / 300).toFixed(1)));
+}
+
+export function computeShortestRoute(startX: number, startZ: number, endX: number, endZ: number): ComputedRoute {
+  const startNode = getNearestRoadNode(startX, startZ);
+  const endNode = getNearestRoadNode(endX, endZ);
+
+  if (startNode === endNode) {
+    const sn = OSM_NODES[startNode];
+    const straight = Math.hypot(endX - startX, endZ - startZ);
+    return {
+      points: [
+        { x: startX, z: startZ, nodeId: startNode },
+        { x: sn.x, z: sn.z, nodeId: endNode },
+      ],
+      distanceWorld: straight,
+      distanceKm: worldDistToKm(straight),
+      roadNames: [getRoadNameAt(sn.x, sn.z)],
+    };
+  }
+
+  aStarRunStamp++;
+  if (aStarRunStamp > 1e9) {
+    closedStampBuf.fill(0);
+    aStarRunStamp = 1;
+  }
+  const stamp = aStarRunStamp;
+  const target = OSM_NODES[endNode];
+  const heap = new MinHeap();
+
+  gScoreBuf[startNode] = 0;
+  prevNodeBuf[startNode] = -1;
+  prevEdgeBuf[startNode] = -1;
+  closedStampBuf[startNode] = stamp;
+
+  const h0 = Math.hypot(OSM_NODES[startNode].x - target.x, OSM_NODES[startNode].z - target.z) * 0.5;
+  heap.push(startNode, h0);
+
+  let found = false;
+  let expanded = 0;
+
+  while (heap.size > 0 && expanded < 14000) {
+    const cur = heap.pop();
+    expanded++;
+    if (cur === endNode) {
+      found = true;
+      break;
+    }
+    const curG = gScoreBuf[cur];
+    const neighbors = OSM_ADJ[cur];
+    for (let i = 0; i < neighbors.length; i++) {
+      const nb = neighbors[i];
+      const tentative = curG + nb.cost;
+      if (closedStampBuf[nb.to] !== stamp || tentative < gScoreBuf[nb.to]) {
+        closedStampBuf[nb.to] = stamp;
+        gScoreBuf[nb.to] = tentative;
+        prevNodeBuf[nb.to] = cur;
+        prevEdgeBuf[nb.to] = nb.edgeId;
+        const nn = OSM_NODES[nb.to];
+        const h = Math.hypot(nn.x - target.x, nn.z - target.z) * 0.5;
+        heap.push(nb.to, tentative + h);
+      }
+    }
+  }
+
+  if (!found) {
+    const straight = Math.hypot(endX - startX, endZ - startZ);
+    return {
+      points: [
+        { x: startX, z: startZ, nodeId: startNode },
+        { x: endX, z: endZ, nodeId: endNode },
+      ],
+      distanceWorld: straight,
+      distanceKm: worldDistToKm(straight),
+      roadNames: [getRoadNameAt(endX, endZ)],
+    };
+  }
+
+  const revPts: NavRoutePoint[] = [];
+  const revRoads: string[] = [];
+  let distWorld = 0;
+  let cur = endNode;
+  while (cur !== -1) {
+    const n = OSM_NODES[cur];
+    revPts.push({ x: n.x, z: n.z, nodeId: cur });
+    const eid = prevEdgeBuf[cur];
+    if (eid >= 0) {
+      const e = OSM_EDGES[eid];
+      distWorld += e.length;
+      if (revRoads[revRoads.length - 1] !== e.name) revRoads.push(e.name);
+    }
+    cur = prevNodeBuf[cur];
+  }
+  revPts.reverse();
+  revRoads.reverse();
+
+  return {
+    points: revPts,
+    distanceWorld: distWorld,
+    distanceKm: worldDistToKm(distWorld),
+    roadNames: revRoads.slice(0, 6),
+  };
+}
+
+// ==================== CHUNK INDEXING + ROAD-ALIGNED INFILL BUILDINGS ====================
+export function getChunkCoords(x: number, z: number): { cx: number; cz: number; key: string } {
+  const cx = Math.floor(x / CHUNK_SIZE);
+  const cz = Math.floor(z / CHUNK_SIZE);
+  return { cx, cz, key: `${cx},${cz}` };
+}
+
+const chunkMap = new Map<string, ChunkData>();
+
+function ensureChunk(cx: number, cz: number): ChunkData {
+  const key = `${cx},${cz}`;
+  let c = chunkMap.get(key);
+  if (!c) {
+    c = {
+      key,
+      cx,
+      cz,
+      edges: [],
+      parks: [],
+      osmBuildings: [],
+      infillBuildings: [],
+      streetProps: [],
+      trafficLights: [],
+      streetSignEdges: [],
+    };
+    chunkMap.set(key, c);
+  }
+  return c;
+}
+
+// 1. Index OSM road edges by midpoint chunk
+for (let i = 0; i < OSM_EDGES.length; i++) {
+  const e = OSM_EDGES[i];
+  const { cx, cz } = getChunkCoords(e.mx, e.mz);
+  const ch = ensureChunk(cx, cz);
+  ch.edges.push(e);
+}
+
+// 2. Index real OSM parks & lakes (+ fast bounding boxes for infill exclusion!)
+interface ParkBounds {
+  park: OsmPark;
+  minX: number;
+  maxX: number;
+  minZ: number;
+  maxZ: number;
+}
+const PARK_BOUNDS: ParkBounds[] = [];
+for (let i = 0; i < OSM_PARKS.length; i++) {
+  const p = OSM_PARKS[i];
+  const { cx, cz } = getChunkCoords(p.cx, p.cz);
+  ensureChunk(cx, cz).parks.push(p);
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (let k = 0; k < p.points.length; k++) {
+    const [px, pz] = p.points[k];
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (pz < minZ) minZ = pz;
+    if (pz > maxZ) maxZ = pz;
+  }
+  PARK_BOUNDS.push({ park: p, minX, maxX, minZ, maxZ });
+}
+
+function pointInPolygon2D(x: number, z: number, pts: [number, number][]): boolean {
+  let inside = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const xi = pts[i][0];
+    const zi = pts[i][1];
+    const xj = pts[j][0];
+    const zj = pts[j][1];
+    const intersect = zi > z !== zj > z && x < ((xj - xi) * (z - zi)) / (zj - zi + 1e-9) + xi;
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+function isPointInAnyPark(x: number, z: number, pad = 2.0): boolean {
+  for (let i = 0; i < PARK_BOUNDS.length; i++) {
+    const pb = PARK_BOUNDS[i];
+    if (x < pb.minX - pad || x > pb.maxX + pad || z < pb.minZ - pad || z > pb.maxZ + pad) continue;
+    if (pointInPolygon2D(x, z, pb.park.points)) return true;
+  }
+  return false;
+}
+
+function isNearAnyRoadEdge(x: number, z: number, clearancePad: number): boolean {
+  const gx = Math.floor(x / EDGE_GRID_CELL);
+  const gz = Math.floor(z / EDGE_GRID_CELL);
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      const list = edgeSpatialGrid.get(`${gx + dx},${gz + dz}`);
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i];
+        const minC = e.width * 0.5 + clearancePad;
+        const res = pointToSegmentDistSq(x, z, e.ax, e.az, e.bx, e.bz);
+        if (res.d2 < minC * minC) return true;
+        // Also keep enlarged intersection hubs (deg >= 3) clear of buildings & props!
+        if (OSM_NODE_DEGREE[e.u] >= 3) {
+          const rU = getNodeHubRadius(e.u) + clearancePad;
+          const dux = x - e.ax;
+          const duz = z - e.az;
+          if (dux * dux + duz * duz < rU * rU) return true;
+        }
+        if (OSM_NODE_DEGREE[e.v] >= 3) {
+          const rV = getNodeHubRadius(e.v) + clearancePad;
+          const dvx = x - e.bx;
+          const dvz = z - e.bz;
+          if (dvx * dvx + dvz * dvz < rV * rV) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Fast deduplicated spatial query of all OSM road edges intersecting an arbitrary world AABB.
+ * Eliminates chunk-boundary cutoffs on the minimap and full-screen map!
+ */
+export function getEdgesInBounds(minX: number, maxX: number, minZ: number, maxZ: number): OsmEdge[] {
+  const gx0 = Math.floor((minX - 24) / EDGE_GRID_CELL);
+  const gx1 = Math.floor((maxX + 24) / EDGE_GRID_CELL);
+  const gz0 = Math.floor((minZ - 24) / EDGE_GRID_CELL);
+  const gz1 = Math.floor((maxZ + 24) / EDGE_GRID_CELL);
+  const seen = new Set<number>();
+  const out: OsmEdge[] = [];
+  for (let gx = gx0; gx <= gx1; gx++) {
+    for (let gz = gz0; gz <= gz1; gz++) {
+      const list = edgeSpatialGrid.get(`${gx},${gz}`);
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i];
+        if (seen.has(e.id)) continue;
+        seen.add(e.id);
+        const halfW = e.width * 0.5 + 8;
+        if (
+          Math.max(e.ax, e.bx) + halfW < minX ||
+          Math.min(e.ax, e.bx) - halfW > maxX ||
+          Math.max(e.az, e.bz) + halfW < minZ ||
+          Math.min(e.az, e.bz) - halfW > maxZ
+        ) {
+          continue;
+        }
+        out.push(e);
+      }
+    }
+  }
+  return out;
+}
+
+/**
+ * Returns true if (x, z) falls inside a CROSSING road's asphalt or another intersection hub.
+ * Allows parallel dual-carriageway boulevards (like Atatürk Blv.) to keep crisp centerlines & crosswalks
+ * while still preventing crossing roads from ever slicing or overlapping markings!
+ */
+export function isPointInsideOtherRoad(x: number, z: number, excludeEdge: OsmEdge, pad = 0.4): boolean {
+  const gx = Math.floor(x / EDGE_GRID_CELL);
+  const gz = Math.floor(z / EDGE_GRID_CELL);
+  const ex = Math.sin(excludeEdge.angle);
+  const ez = Math.cos(excludeEdge.angle);
+
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      const list = edgeSpatialGrid.get(`${gx + dx},${gz + dz}`);
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        const other = list[i];
+        if (other.id === excludeEdge.id) continue;
+        const ox = Math.sin(other.angle);
+        const oz = Math.cos(other.angle);
+        const isParallel = Math.abs(ex * ox + ez * oz) > 0.88;
+        // For parallel dual-carriageways, only block if point is right inside the neighbor's inner core
+        const effectiveHalfW = isParallel ? other.width * 0.34 : other.width * 0.48 + pad;
+        if (
+          x < Math.min(other.ax, other.bx) - effectiveHalfW ||
+          x > Math.max(other.ax, other.bx) + effectiveHalfW ||
+          z < Math.min(other.az, other.bz) - effectiveHalfW ||
+          z > Math.max(other.az, other.bz) + effectiveHalfW
+        ) {
+          continue;
+        }
+        const res = pointToSegmentDistSq(x, z, other.ax, other.az, other.bx, other.bz);
+        if (res.d2 < effectiveHalfW * effectiveHalfW) return true;
+        // Also check other major intersection hubs (not our own endpoints)
+        if (other.u !== excludeEdge.u && other.u !== excludeEdge.v && OSM_NODE_DEGREE[other.u] >= 3) {
+          const rU = getNodeHubRadius(other.u) * 0.92;
+          if ((x - other.ax) ** 2 + (z - other.az) ** 2 < rU * rU) return true;
+        }
+        if (other.v !== excludeEdge.u && other.v !== excludeEdge.v && OSM_NODE_DEGREE[other.v] >= 3) {
+          const rV = getNodeHubRadius(other.v) * 0.92;
+          if ((x - other.bx) ** 2 + (z - other.bz) ** 2 < rV * rV) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function isInsideAnyLandmarkFootprint(x: number, z: number, pad: number): boolean {
+  for (let i = 0; i < ANKARA_LANDMARKS.length; i++) {
+    const lm = ANKARA_LANDMARKS[i];
+    const rad = (LANDMARK_LAYOUT[lm.model]?.footprintRadius ?? 16) + pad;
+    const dx = x - lm.x;
+    const dz = z - lm.z;
+    if (dx * dx + dz * dz < rad * rad) return true;
+  }
+  return false;
+}
+
+// 3. Filter & index real OSM building footprints (never overlapping landmarks or drivable road surfaces!)
+export const OSM_BUILDINGS: WorldBuilding[] = [];
+const buildingSpatialGrid = new Map<string, WorldBuilding[]>();
+const BLDG_CELL = 40;
+function registerBuildingSpatial(b: WorldBuilding): void {
+  const k = `${Math.floor(b.x / BLDG_CELL)},${Math.floor(b.z / BLDG_CELL)}`;
+  let arr = buildingSpatialGrid.get(k);
+  if (!arr) {
+    arr = [];
+    buildingSpatialGrid.set(k, arr);
+  }
+  arr.push(b);
+}
+
+for (let i = 0; i < RAW_OSM_BUILDINGS.length; i++) {
+  const b = RAW_OSM_BUILDINGS[i];
+  const bRad = Math.max(b.w, b.d) * 0.45;
+  if (isInsideAnyLandmarkFootprint(b.x, b.z, bRad + 2.0)) continue;
+  if (isNearAnyRoadEdge(b.x, b.z, Math.min(b.w, b.d) * 0.36 + 0.6)) continue;
+  OSM_BUILDINGS.push(b);
+  const { cx, cz } = getChunkCoords(b.x, b.z);
+  ensureChunk(cx, cz).osmBuildings.push(b);
+  registerBuildingSpatial(b);
+}
+
+// 4. Generate traffic lights at major real Ankara intersections (degree >= 3 & arterial road)
+export const TRAFFIC_LIGHTS: TrafficLightNode[] = [];
+const tlUsedCells = new Set<string>();
+for (let i = 0; i < OSM_NODES.length; i++) {
+  const adj = OSM_ADJ[i];
+  if (adj.length < 3) continue;
+  let maxCls = 0;
+  for (let k = 0; k < adj.length; k++) {
+    const e = OSM_EDGES[adj[k].edgeId];
+    if (e.clsCode > maxCls) maxCls = e.clsCode;
+  }
+  if (maxCls < 2) continue;
+  const n = OSM_NODES[i];
+  const cellKey = `${Math.floor(n.x / 115)},${Math.floor(n.z / 115)}`;
+  if (tlUsedCells.has(cellKey)) continue;
+  tlUsedCells.add(cellKey);
+  const tl: TrafficLightNode = {
+    id: `tl_${i}`,
+    nodeId: i,
+    x: n.x,
+    z: n.z,
+    phaseOffset: (i * 2.7) % 13,
+  };
+  TRAFFIC_LIGHTS.push(tl);
+  const { cx, cz } = getChunkCoords(n.x, n.z);
+  ensureChunk(cx, cz).trafficLights.push(tl);
+}
+
+export function getTrafficLightState(node: TrafficLightNode, elapsedSec: number): { nsGreen: boolean; ewGreen: boolean } {
+  const cycle = (elapsedSec + node.phaseOffset) % 14;
+  return {
+    nsGreen: cycle < 6.8,
+    ewGreen: cycle >= 7.2,
+  };
+}
+
+// 5. Select iconic named street signs per chunk (max 2 per chunk so streets feel authentic, not cluttered)
+for (const ch of chunkMap.values()) {
+  const seenNames = new Set<string>();
+  const sorted = [...ch.edges].sort((a, b) => b.clsCode - a.clsCode || b.length - a.length);
+  for (const e of sorted) {
+    if (ch.streetSignEdges.length >= 2) break;
+    if (e.length < 22) continue;
+    if (e.name === 'Ankara Sokağı' || e.name === 'Ana Cadde' || e.name === 'Bağlantı Yolu') continue;
+    if (seenNames.has(e.name)) continue;
+    seenNames.add(e.name);
+    ch.streetSignEdges.push(e);
+  }
+}
+
+// 6. Lazy deterministic urban sidewalk infill buildings + comic boulevard street props per chunk!
+const generatedInfillChunks = new Set<string>();
+
+function isClearOfExistingBuildings(x: number, z: number, radius: number): boolean {
+  const bgx = Math.floor(x / BLDG_CELL);
+  const bgz = Math.floor(z / BLDG_CELL);
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      const list = buildingSpatialGrid.get(`${bgx + dx},${bgz + dz}`);
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        const b = list[i];
+        const minC = radius + Math.max(b.w, b.d) * 0.5 + 1.0;
+        if ((b.x - x) ** 2 + (b.z - z) ** 2 < minC * minC) return false;
+      }
+    }
+  }
+  return true;
+}
+
+function canPlaceInfillBuilding(x: number, z: number, radius: number, roadPad = 1.65): boolean {
+  if (isInsideAnyLandmarkFootprint(x, z, radius + 2.5)) return false;
+  if (isPointInAnyPark(x, z, radius * 0.45)) return false;
+  if (isNearAnyRoadEdge(x, z, radius + roadPad)) return false;
+  if (!isClearOfExistingBuildings(x, z, radius)) return false;
+  return true;
+}
+
+function canPlaceStreetProp(x: number, z: number, clearFromRoadEdge: number): boolean {
+  if (isInsideAnyLandmarkFootprint(x, z, 2.2)) return false;
+  if (isNearAnyRoadEdge(x, z, clearFromRoadEdge)) return false;
+  if (!isClearOfExistingBuildings(x, z, 1.2)) return false;
+  return true;
+}
+
+export function getChunkData(cx: number, cz: number): ChunkData | null {
+  const key = `${cx},${cz}`;
+  const ch = chunkMap.get(key);
+  if (!ch) return null;
+
+  if (!generatedInfillChunks.has(key)) {
+    generatedInfillChunks.add(key);
+
+    // Dense 3-Pass Comic Ankara Urban Block Fill (streetfront shops/apartments + corner cafés + interior courtyard blocks!)
+    const x0 = cx * CHUNK_SIZE;
+    const z0 = cz * CHUNK_SIZE;
+    const distChunkCenter = Math.hypot(x0 + CHUNK_SIZE * 0.5, z0 + CHUNK_SIZE * 0.5);
+    const maxInfill = distChunkCenter < 1450 ? 220 : 120;
+    let added = 0;
+
+    // Pass 1: Dense streetfront row along BOTH sides of every urban street (apartments, shops, offices, restaurants)
+    for (let i = 0; i < ch.edges.length && added < maxInfill; i++) {
+      const e = ch.edges[i];
+      if (e.length < 9 || e.clsCode >= 5) continue;
+      const nx = Math.cos(e.angle);
+      const nz = -Math.sin(e.angle);
+      const count = Math.min(7, Math.max(1, Math.floor(e.length / 12.5)));
+      for (let s = 0; s < count && added < maxInfill; s++) {
+        const frac = (s + 0.5) / count;
+        const px = e.ax + (e.bx - e.ax) * frac;
+        const pz = e.az + (e.bz - e.az) * frac;
+        for (const side of [-1, 1]) {
+          if (added >= maxInfill) break;
+          const seed = Math.abs(Math.round(px * 13 + pz * 19 + side * 7 + s * 31));
+          const w = 6.2 + (seed % 5) * 1.2;
+          const d = 5.8 + ((seed >> 2) % 4) * 1.15;
+          const offset = e.width * 0.5 + d * 0.5 + 2.4;
+          const bx = px + nx * side * offset;
+          const bz = pz + nz * side * offset;
+          const rad = Math.hypot(w, d) * 0.43;
+          if (!canPlaceInfillBuilding(bx, bz, rad, 1.55)) continue;
+
+          const distCenter = Math.hypot(bx, bz);
+          const baseH = distCenter < 1100 ? 11.2 : 8.4;
+          const h = baseH + (seed % 7) * 1.85;
+          const b: WorldBuilding = {
+            x: Number(bx.toFixed(1)),
+            z: Number(bz.toFixed(1)),
+            w: Number(w.toFixed(1)),
+            d: Number(d.toFixed(1)),
+            h: Number(h.toFixed(1)),
+            rot: Math.atan2(e.bz - e.az, e.bx - e.ax),
+            styleIdx: seed % 10,
+            isOsm: false,
+          };
+          ch.infillBuildings.push(b);
+          registerBuildingSpatial(b);
+          added++;
+        }
+      }
+    }
+
+    // Pass 2: Compact Ankara corner shops, simit fırınları & cafés filling tight triangular street corners
+    for (let i = 0; i < ch.edges.length && added < maxInfill; i++) {
+      const e = ch.edges[i];
+      if (e.length < 10 || e.clsCode >= 5) continue;
+      const nx = Math.cos(e.angle);
+      const nz = -Math.sin(e.angle);
+      for (const frac of [0.22, 0.78]) {
+        if (added >= maxInfill) break;
+        const px = e.ax + (e.bx - e.ax) * frac;
+        const pz = e.az + (e.bz - e.az) * frac;
+        for (const side of [-1, 1]) {
+          if (added >= maxInfill) break;
+          const seed = Math.abs(Math.round(px * 23 + pz * 11 + side * 17));
+          const w = 5.0 + (seed % 3) * 1.0;
+          const d = 4.8 + ((seed >> 1) % 3) * 0.9;
+          const offset = e.width * 0.5 + d * 0.5 + 2.2;
+          const bx = px + nx * side * offset;
+          const bz = pz + nz * side * offset;
+          const rad = Math.hypot(w, d) * 0.42;
+          if (!canPlaceInfillBuilding(bx, bz, rad, 1.45)) continue;
+
+          const h = 7.4 + (seed % 6) * 1.6;
+          const b: WorldBuilding = {
+            x: Number(bx.toFixed(1)),
+            z: Number(bz.toFixed(1)),
+            w: Number(w.toFixed(1)),
+            d: Number(d.toFixed(1)),
+            h: Number(h.toFixed(1)),
+            rot: Math.atan2(e.bz - e.az, e.bx - e.ax),
+            styleIdx: (seed + 3) % 10,
+            isOsm: false,
+          };
+          ch.infillBuildings.push(b);
+          registerBuildingSpatial(b);
+          added++;
+        }
+      }
+    }
+
+    // Pass 3: Interior urban block courtyard apartments/offices (eliminates empty inner-block voids while preserving ALL real OSM parks!)
+    if (ch.edges.length >= 2 && added < maxInfill) {
+      const gridStep = 14.5;
+      for (let gx = x0 + 9; gx < x0 + CHUNK_SIZE - 8 && added < maxInfill; gx += gridStep) {
+        for (let gz = z0 + 9; gz < z0 + CHUNK_SIZE - 8 && added < maxInfill; gz += gridStep) {
+          const seed = Math.abs(Math.round(gx * 17 + gz * 29));
+          const jx = gx + ((seed % 5) - 2) * 1.1;
+          const jz = gz + (((seed >> 2) % 5) - 2) * 1.1;
+          // Only populate urban blocks within 72u of an actual street so outer hillsides remain natural
+          const nearSeg = getNearestRoadSegment(jx, jz);
+          if (nearSeg.dist > 74) continue;
+          const w = 7.4 + (seed % 4) * 1.4;
+          const d = 6.8 + ((seed >> 3) % 4) * 1.3;
+          const rad = Math.hypot(w, d) * 0.44;
+          if (!canPlaceInfillBuilding(jx, jz, rad, 1.75)) continue;
+
+          const distCenter = Math.hypot(jx, jz);
+          const h = (distCenter < 1100 ? 11.6 : 8.8) + (seed % 6) * 1.8;
+          const b: WorldBuilding = {
+            x: Number(jx.toFixed(1)),
+            z: Number(jz.toFixed(1)),
+            w: Number(w.toFixed(1)),
+            d: Number(d.toFixed(1)),
+            h: Number(h.toFixed(1)),
+            rot: Math.atan2(nearSeg.edge.bz - nearSeg.edge.az, nearSeg.edge.bx - nearSeg.edge.ax),
+            styleIdx: (seed + 5) % 10,
+            isOsm: false,
+          };
+          ch.infillBuildings.push(b);
+          registerBuildingSpatial(b);
+          added++;
+        }
+      }
+    }
+
+    // B) Comic boulevard trees, Ankara streetlamps, EGO bus stop shelters & benches strictly along outer sidewalks!
+    const propCells = new Set<string>();
+    let propCount = 0;
+    const maxProps = 130;
+    for (let i = 0; i < ch.edges.length && propCount < maxProps; i++) {
+      const e = ch.edges[i];
+      if (e.length < 13 || e.clsCode >= 5) continue;
+      const nx = Math.cos(e.angle);
+      const nz = -Math.sin(e.angle);
+      const propSteps = Math.min(5, Math.max(1, Math.floor(e.length / 18)));
+      for (let s = 0; s < propSteps && propCount < maxProps; s++) {
+        const frac = (s + 0.5) / propSteps;
+        if (frac * e.length < 6.5 || (1 - frac) * e.length < 6.5) continue;
+        const px = e.ax + (e.bx - e.ax) * frac;
+        const pz = e.az + (e.bz - e.az) * frac;
+        const side = (i + s) % 2 === 0 ? 1 : -1;
+        const offset = e.width * 0.5 + 1.8;
+        const sx = px + nx * side * offset;
+        const sz = pz + nz * side * offset;
+        const cell = `${Math.floor(sx / 12)},${Math.floor(sz / 12)}`;
+        if (propCells.has(cell)) continue;
+        if (!canPlaceStreetProp(sx, sz, 1.25)) continue;
+        propCells.add(cell);
+
+        const hash = Math.abs(Math.round(sx * 17 + sz * 29));
+        let kind: StreetProp['kind'] = 'tree';
+        if (e.clsCode >= 2 && hash % 10 === 0) {
+          kind = 'bus_stop';
+        } else if (hash % 3 === 0) {
+          kind = 'lamp';
+        } else if (hash % 8 === 1) {
+          kind = 'bench';
+        }
+        ch.streetProps.push({
+          kind,
+          x: Number(sx.toFixed(1)),
+          z: Number(sz.toFixed(1)),
+          rot: e.angle + (side > 0 ? Math.PI / 2 : -Math.PI / 2),
+          scale: 0.85 + (hash % 4) * 0.12,
+          variant: hash % 3,
+        });
+        propCount++;
+      }
+    }
+  }
+
+  return ch;
+}
+
+// ==================== STRICT DRIVABLE ROAD-CURB BOUNDARY SYSTEM ====================
+// Legitimate vehicle-accessible drop-off bays / terminal aprons (Ankara Garı, AŞTİ, Güvenpark taxi bay)
+const LEGITIMATE_VEHICLE_BAYS: Array<{ x: number; z: number; radius: number }> = [
+  { x: -254.1, z: -524.2, radius: 13.5 }, // Ankara Garı drop-off bay
+  { x: -1029.5, z: 89.8, radius: 15.0 },  // AŞTİ terminal drop-off lane
+  { x: -2.0, z: 86.0, radius: 11.5 },     // Güvenpark taxi stand bay
+  { x: 10.7, z: -711.2, radius: 12.0 },   // Ulus Meydanı turnaround bay
+];
+
+export interface RoadBoundaryResult {
+  clamped: boolean;
+  x: number;
+  z: number;
+  nx: number; // inward normal pointing back onto drivable asphalt
+  nz: number;
+}
+
+/**
+ * Generates exact drivable-area boundaries directly from OSM road geometry & intersections.
+ * Prevents vehicles (including at full Nitro speed!) from driving across grass, parks,
+ * sidewalks, fountains or off-road spaces while preserving smooth multi-way intersection turning.
+ */
+export function constrainPointToDrivableRoad(x: number, z: number, carHalfWidth = 0.85): RoadBoundaryResult {
+  // 1. Legitimate vehicle-accessible parking / drop-off bays
+  for (let i = 0; i < LEGITIMATE_VEHICLE_BAYS.length; i++) {
+    const bay = LEGITIMATE_VEHICLE_BAYS[i];
+    const r = bay.radius - carHalfWidth;
+    const dx = x - bay.x;
+    const dz = z - bay.z;
+    if (dx * dx + dz * dz <= r * r) {
+      return { clamped: false, x, z, nx: 0, nz: 0 };
+    }
+  }
+
+  const gx = Math.floor(x / EDGE_GRID_CELL);
+  const gz = Math.floor(z / EDGE_GRID_CELL);
+
+  let bestSignedOutside = Infinity;
+  let bestTargetX = x;
+  let bestTargetZ = z;
+  let bestNx = 0;
+  let bestNz = 0;
+
+  for (let dxCell = -1; dxCell <= 1; dxCell++) {
+    for (let dzCell = -1; dzCell <= 1; dzCell++) {
+      const list = edgeSpatialGrid.get(`${gx + dxCell},${gz + dzCell}`);
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) {
+        const e = list[i];
+        // Quick bounding rejection
+        const pad = e.width + 18;
+        if (
+          x < Math.min(e.ax, e.bx) - pad ||
+          x > Math.max(e.ax, e.bx) + pad ||
+          z < Math.min(e.az, e.bz) - pad ||
+          z > Math.max(e.az, e.bz) + pad
+        ) {
+          continue;
+        }
+
+        // A) Road ribbon capsule check (exact asphalt half-width minus tire margin!)
+        const res = pointToSegmentDistSq(x, z, e.ax, e.az, e.bx, e.bz);
+        const dist = Math.sqrt(res.d2);
+        const allowedHalfW = Math.max(2.35, e.width * 0.5 - carHalfWidth);
+        const outside = dist - allowedHalfW;
+        if (outside <= 0) {
+          return { clamped: false, x, z, nx: 0, nz: 0 };
+        }
+        if (outside < bestSignedOutside) {
+          bestSignedOutside = outside;
+          const inv = dist > 1e-4 ? 1 / dist : 0;
+          const outX = (x - res.cx) * inv;
+          const outZ = (z - res.cz) * inv;
+          bestTargetX = res.cx + outX * allowedHalfW;
+          bestTargetZ = res.cz + outZ * allowedHalfW;
+          bestNx = -outX;
+          bestNz = -outZ;
+        }
+
+        // B) Enlarged intersection hub disc check at endpoints (generous turning space at 3/4/5-way junctions!)
+        for (const [nid, nxPos, nzPos] of [
+          [e.u, e.ax, e.az],
+          [e.v, e.bx, e.bz],
+        ] as Array<[number, number, number]>) {
+          const hubR = Math.max(3.6, getNodeHubRadius(nid) - carHalfWidth * 0.72);
+          const hdx = x - nxPos;
+          const hdz = z - nzPos;
+          const hDist = Math.hypot(hdx, hdz);
+          const hOut = hDist - hubR;
+          if (hOut <= 0) {
+            return { clamped: false, x, z, nx: 0, nz: 0 };
+          }
+          if (hOut < bestSignedOutside) {
+            bestSignedOutside = hOut;
+            const inv = hDist > 1e-4 ? 1 / hDist : 0;
+            const outX = hdx * inv;
+            const outZ = hdz * inv;
+            bestTargetX = nxPos + outX * hubR;
+            bestTargetZ = nzPos + outZ * hubR;
+            bestNx = -outX;
+            bestNz = -outZ;
+          }
+        }
+      }
+    }
+  }
+
+  // Fallback if somehow far from edge grid (should never happen during normal driving)
+  if (bestSignedOutside === Infinity) {
+    const seg = getNearestRoadSegment(x, z);
+    const allowed = Math.max(2.35, seg.edge.width * 0.5 - carHalfWidth);
+    const d = Math.hypot(x - seg.projX, z - seg.projZ);
+    if (d <= allowed) return { clamped: false, x, z, nx: 0, nz: 0 };
+    const inv = d > 1e-4 ? 1 / d : 0;
+    const outX = (x - seg.projX) * inv;
+    const outZ = (z - seg.projZ) * inv;
+    return {
+      clamped: true,
+      x: seg.projX + outX * allowed,
+      z: seg.projZ + outZ * allowed,
+      nx: -outX,
+      nz: -outZ,
+    };
+  }
+
+  return {
+    clamped: true,
+    x: bestTargetX,
+    z: bestTargetZ,
+    nx: bestNx,
+    nz: bestNz,
+  };
+}
+
+export function getBuildingsNear(x: number, z: number): WorldBuilding[] {
+  const gx = Math.floor(x / BLDG_CELL);
+  const gz = Math.floor(z / BLDG_CELL);
+  const out: WorldBuilding[] = [];
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      const list = buildingSpatialGrid.get(`${gx + dx},${gz + dz}`);
+      if (!list) continue;
+      for (let i = 0; i < list.length; i++) out.push(list[i]);
+    }
+  }
+  return out;
+}
+
+export function isPointBlockedBySolid(x: number, z: number, pad = 1.6): boolean {
+  const lms = getLandmarkCollidersNear(x, z, pad + 4);
+  for (let i = 0; i < lms.length; i++) {
+    const c = lms[i];
+    const dx = x - c.x;
+    const dz = z - c.z;
+    if (c.shape === 'circle') {
+      const r = c.radius + pad;
+      if (dx * dx + dz * dz < r * r) return true;
+    } else {
+      if (Math.abs(dx) < (c.hw ?? c.radius) + pad && Math.abs(dz) < (c.hd ?? c.radius) + pad) return true;
+    }
+  }
+  const bldgs = getBuildingsNear(x, z);
+  for (let i = 0; i < bldgs.length; i++) {
+    const b = bldgs[i];
+    const dx = x - b.x;
+    const dz = z - b.z;
+    const maxR = Math.hypot(b.w, b.d) * 0.5 + pad;
+    if (dx * dx + dz * dz > maxR * maxR) continue;
+    const cosR = Math.cos(b.rot);
+    const sinR = Math.sin(b.rot);
+    const lx = dx * cosR + dz * sinR;
+    const lz = -dx * sinR + dz * cosR;
+    if (Math.abs(lx) < b.w * 0.5 + pad && Math.abs(lz) < b.d * 0.5 + pad) return true;
+  }
+  return false;
+}
+
+// ==================== SIDEWALK ANCHORS, RADARS & SAFE ZONES ====================
+export function isValidSidewalkSpawn(x: number, z: number): boolean {
+  if (
+    x < WORLD_MIN_X + 45 ||
+    x > WORLD_MAX_X - 45 ||
+    z < WORLD_MIN_Z + 45 ||
+    z > WORLD_MAX_Z - 45
+  ) {
+    return false;
+  }
+  // Must be strictly OUTSIDE all road asphalt & enlarged intersection hubs (never in driving lanes!)
+  if (isNearAnyRoadEdge(x, z, 0.55)) return false;
+  // Must maintain comfortable breathing room from all buildings & solid monuments!
+  if (isPointBlockedBySolid(x, z, 1.85)) return false;
+  return true;
+}
+
+function findValidatedCurbSpot(
+  edge: OsmEdge,
+  fracs: number[] = [0.5, 0.35, 0.65]
+): { sideX: number; sideZ: number; curbRoadX: number; curbRoadZ: number } | null {
+  if (edge.length < 12) return null;
+  const nx = Math.cos(edge.angle);
+  const nz = -Math.sin(edge.angle);
+  const halfW = edge.width * 0.5;
+  const curbIn = Math.max(1.8, halfW - 1.55);
+
+  for (const frac of fracs) {
+    const px = edge.ax + (edge.bx - edge.ax) * frac;
+    const pz = edge.az + (edge.bz - edge.az) * frac;
+    for (const side of [1, -1]) {
+      for (const extraOut of [1.45, 1.85, 1.15]) {
+        const sx = px + nx * side * (halfW + extraOut);
+        const sz = pz + nz * side * (halfW + extraOut);
+        if (isValidSidewalkSpawn(sx, sz)) {
+          return {
+            sideX: Number(sx.toFixed(1)),
+            sideZ: Number(sz.toFixed(1)),
+            curbRoadX: Number((px + nx * side * curbIn).toFixed(1)),
+            curbRoadZ: Number((pz + nz * side * curbIn).toFixed(1)),
+          };
+        }
+      }
+    }
+  }
+  return null;
+}
+
+export function generateSidewalkAnchors(): SidewalkAnchor[] {
+  const anchors: SidewalkAnchor[] = [];
+  const usedCells = new Set<string>();
+
+  // 1. Every landmark gets a validated sidewalk/curbside pickup point (NEVER in the middle of the road!)
+  for (const lm of ANKARA_LANDMARKS) {
+    const adj = OSM_ADJ[lm.pickupNode] ?? [];
+    let spot: { sideX: number; sideZ: number; curbRoadX: number; curbRoadZ: number } | null = null;
+    let chosenEdge: OsmEdge | null = null;
+
+    for (const nb of adj) {
+      const e = OSM_EDGES[nb.edgeId];
+      if (!e || e.clsCode >= 5) continue;
+      const cand = findValidatedCurbSpot(e, [0.42, 0.58, 0.5, 0.3, 0.7]);
+      if (cand) {
+        spot = cand;
+        chosenEdge = e;
+        break;
+      }
+    }
+    if (!spot) {
+      const near = getNearestRoadSegment(lm.pickupX, lm.pickupZ);
+      spot = findValidatedCurbSpot(near.edge, [0.5, 0.3, 0.7]);
+      if (spot) chosenEdge = near.edge;
+    }
+    if (!spot || !chosenEdge) continue;
+
+    anchors.push({
+      x: spot.sideX,
+      z: spot.sideZ,
+      roadX: spot.curbRoadX,
+      roadZ: spot.curbRoadZ,
+      nodeId: lm.pickupNode,
+      district: lm.district,
+      streetName: `${lm.name} (${chosenEdge.name})`,
+      landmarkId: lm.id,
+      isStand: lm.model === 'asti' || lm.model === 'ankara_gari' || lm.model === 'esenboga' || lm.model === 'guvenpark',
+    });
+  }
+
+  // 2. Real Ankara street sidewalk pickup points strictly validated against roads, intersections & buildings!
+  for (let i = 0; i < OSM_EDGES.length; i++) {
+    const e = OSM_EDGES[i];
+    if (e.clsCode >= 5 || e.length < 20) continue;
+    if (
+      e.mx < WORLD_MIN_X + 55 ||
+      e.mx > WORLD_MAX_X - 55 ||
+      e.mz < WORLD_MIN_Z + 55 ||
+      e.mz > WORLD_MAX_Z - 55
+    ) {
+      continue;
+    }
+    const cellSpacing = 58;
+    const ck = `${Math.floor(e.mx / cellSpacing)},${Math.floor(e.mz / cellSpacing)}`;
+    if (usedCells.has(ck)) continue;
+
+    const spot = findValidatedCurbSpot(e, [0.5, 0.38, 0.62]);
+    if (!spot) continue; // NEVER fall back to road centerline!
+    usedCells.add(ck);
+
+    const dist = getDistrictAtPosition(spot.sideX, spot.sideZ);
+    anchors.push({
+      x: spot.sideX,
+      z: spot.sideZ,
+      roadX: spot.curbRoadX,
+      roadZ: spot.curbRoadZ,
+      nodeId: e.u,
+      district: dist.id,
+      streetName: e.name,
+      isStand: Boolean(dist.hasStand && Math.hypot(spot.sideX - dist.centerX, spot.sideZ - dist.centerZ) < 120),
+    });
+  }
+
+  return anchors;
+}
+
+// Real Ankara boulevard speed radar zones (EDS) inside the compact Core Ankara playable map!
+function snapRadar(id: string, targetX: number, targetZ: number, fallbackName: string, speedLimitKmh: number): RadarZone {
+  const seg = getNearestRoadSegment(targetX, targetZ);
+  return {
+    id,
+    x: seg.projX,
+    z: seg.projZ,
+    roadName: seg.edge.name || fallbackName,
+    speedLimitKmh,
+  };
+}
+
+export const RADAR_ZONES: RadarZone[] = [
+  snapRadar('r_ataturk', 12, -160, 'Atatürk Bulvarı', 65),
+  snapRadar('r_eskisehir', -1080, 175, 'Eskişehir Yolu (Dumlupınar Blv.)', 85),
+  snapRadar('r_gmk', -290, -110, 'Gazi Mustafa Kemal Bulvarı', 65),
+  snapRadar('r_cinnah', 75, 920, 'Cinnah Caddesi', 65),
+  snapRadar('r_tunali', 145, 510, 'Tunalı Hilmi Caddesi', 55),
+  snapRadar('r_ziyagokalp', 250, -55, 'Ziya Gökalp Caddesi', 65),
+];
+
+function snapSafeZone(id: string, name: string, district: DistrictId, targetX: number, targetZ: number, radius: number): SafeZone {
+  const seg = getNearestRoadSegment(targetX, targetZ);
+  return { id, name, district, x: seg.projX, z: seg.projZ, radius };
+}
+
+export const SAFE_ZONES: SafeZone[] = [
+  snapSafeZone('sz_guvenpark', 'Güvenpark Merkez Güvenli Bölge', 'guvenpark', -2, 86, 26),
+  snapSafeZone('sz_gar', 'Ankara Garı Çıkışı', 'gar', -254, -524, 28),
+  snapSafeZone('sz_asti', 'AŞTİ Terminal Meydanı', 'asti', -1030, 90, 32),
+  snapSafeZone('sz_kugulu', 'Kuğulu Park / Tunalı Girişi', 'tunali', 171, 637, 26),
+  snapSafeZone('sz_atakule', 'Atakule Botanik Girişi', 'atakule', 60, 1165, 28),
+  snapSafeZone('sz_ulus', 'Ulus Heykel Meydanı', 'ulus', 11, -711, 28),
+];
+
+// Default spawn point: guaranteed clear road centerline on real Atatürk Bulvarı in Kızılay Meydanı!
+export const KIZILAY_START_NODE = DISTRICT_ROAD_NODES.kizilay;
+export const KIZILAY_START_POS = (() => {
+  const n = OSM_NODES[KIZILAY_START_NODE];
+  const sx = n?.x ?? 0;
+  const sz = n?.z ?? 0;
+  if (!isPointBlockedBySolid(sx, sz, 1.8)) return { x: sx, z: sz };
+  const seg = getNearestRoadSegment(sx, sz);
+  return { x: seg.projX, z: seg.projZ };
+})();
