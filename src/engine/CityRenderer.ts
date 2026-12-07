@@ -721,6 +721,211 @@ function createStylizedTaxiMesh(
   return group;
 }
 
+/**
+ * Stylized, attractive 2.5D pearl-white modern TAG sedan mesh:
+ * sculpted aerodynamic rounded bodywork, crisp comic ink outline, panoramic dark glass with sky sheen,
+ * sleek LED daytime running light bar, full-width red LED taillight strip, side mirrors, alloy rims,
+ * custom 06 Ankara plates, and subtle modern trim (preserving green TAG interface identity!).
+ */
+function createStylizedTagSedanMesh(
+  bodyColor: string,
+  style: 'sedan' | 'hatchback' | 'sport' | 'suv' | 'vip',
+  customization?: VehicleCustomizationState
+): THREE.Group {
+  const group = new THREE.Group();
+  const length = style === 'vip' ? 4.55 : style === 'sport' ? 4.35 : 4.3;
+  const width = 2.12;
+  const bodyH = style === 'sport' ? 0.66 : 0.7;
+  const pearlWhite = bodyColor || '#f8fafc';
+  const isGlossWrap = customization?.equippedWrap === 'wrap_gloss';
+  const rimPart = customization ? getCustomPart(customization.equippedRim) : null;
+  const platePart = customization ? getCustomPart(customization.equippedPlate) : null;
+
+  // 1. Soft rounded ground shadow
+  const shadow = new THREE.Mesh(
+    new THREE.PlaneGeometry(width + 1.15, length + 1.15),
+    new THREE.MeshBasicMaterial({ map: getSoftCarShadowTexture(), transparent: true, depthWrite: false })
+  );
+  shadow.rotation.x = -Math.PI / 2;
+  shadow.position.y = 0.05;
+  group.add(shadow);
+
+  // 2. Aerodynamic beveled pearl-white sedan bodywork + crisp dark comic outline
+  const chassisGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(width, length, 0.48), {
+    depth: bodyH * 0.84,
+    bevelEnabled: true,
+    bevelThickness: 0.12,
+    bevelSize: 0.09,
+    bevelSegments: 3,
+    curveSegments: 8,
+  });
+  chassisGeo.rotateX(-Math.PI / 2);
+  const paintMat = new THREE.MeshStandardMaterial({
+    color: pearlWhite,
+    roughness: isGlossWrap ? 0.12 : 0.24,
+    metalness: isGlossWrap ? 0.38 : 0.18,
+  });
+  const chassisMesh = new THREE.Mesh(chassisGeo, paintMat);
+  chassisMesh.position.y = 0.26;
+  group.add(chassisMesh);
+
+  const outlineGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(width + 0.08, length + 0.08, 0.52), {
+    depth: bodyH * 0.88,
+    bevelEnabled: true,
+    bevelThickness: 0.14,
+    bevelSize: 0.12,
+    bevelSegments: 2,
+    curveSegments: 8,
+  });
+  outlineGeo.rotateX(-Math.PI / 2);
+  const chassisOutline = new THREE.Mesh(outlineGeo, OUTLINE_MAT);
+  chassisOutline.position.y = 0.24;
+  group.add(chassisOutline);
+
+  // Subtle sculpted hood character lines
+  const hoodLineMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.3, metalness: 0.2 });
+  for (const sx of [-0.42, 0.42]) {
+    const crease = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.03, length * 0.28), hoodLineMat);
+    crease.position.set(sx, bodyH + 0.27, length * 0.31);
+    group.add(crease);
+  }
+
+  // 3. Modern sporty lower diffuser, dark gloss front grille & Ankara 06 plates
+  const trimMat = new THREE.MeshStandardMaterial({ color: '#181e2c', roughness: 0.38, metalness: 0.28 });
+  const chromeMat = new THREE.MeshStandardMaterial({ color: '#e8eff8', roughness: 0.18, metalness: 0.78 });
+  const frontLip = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, 0.2, 0.24), trimMat);
+  frontLip.position.set(0, 0.32, length * 0.5 + 0.05);
+  const rearDiffuser = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, 0.22, 0.24), trimMat);
+  rearDiffuser.position.set(0, 0.32, -length * 0.5 - 0.04);
+  const grille = new THREE.Mesh(new THREE.BoxGeometry(width * 0.5, 0.18, 0.1), trimMat);
+  grille.position.set(0, 0.54, length * 0.5 + 0.08);
+  const grilleChrome = new THREE.Mesh(new THREE.BoxGeometry(width * 0.52, 0.04, 0.12), chromeMat);
+  grilleChrome.position.set(0, 0.61, length * 0.5 + 0.09);
+  const plateMat = platePart
+    ? new THREE.MeshBasicMaterial({ map: getLicensePlateTexture(platePart.plateText || '06 ANK 42', platePart.swatch) })
+    : new THREE.MeshBasicMaterial({ map: getLicensePlateTexture('06 ANK 42', '#16a34a') });
+  const frontPlate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.15, 0.06), plateMat);
+  frontPlate.position.set(0, 0.34, length * 0.5 + 0.16);
+  const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.15, 0.06), plateMat);
+  rearPlate.position.set(0, 0.34, -length * 0.5 - 0.15);
+  group.add(frontLip, rearDiffuser, grille, grilleChrome, frontPlate, rearPlate);
+
+  // 4. Sleek panoramic tinted cabin greenhouse + dark panoramic glass sunroof
+  const cabinW = width * 0.82;
+  const cabinLen = length * 0.55;
+  const cabinH = 0.52;
+  const cabinZ = -0.14;
+
+  const glassGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(cabinW, cabinLen, 0.28), {
+    depth: cabinH * 0.86,
+    bevelEnabled: true,
+    bevelThickness: 0.07,
+    bevelSize: 0.05,
+    bevelSegments: 2,
+    curveSegments: 6,
+  });
+  glassGeo.rotateX(-Math.PI / 2);
+  const glassMat = new THREE.MeshStandardMaterial({ color: '#14263b', roughness: 0.12, metalness: 0.55 });
+  const cabinGlass = new THREE.Mesh(glassGeo, glassMat);
+  cabinGlass.position.set(0, bodyH + 0.24, cabinZ);
+  group.add(cabinGlass);
+
+  const cabinOutlineGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(cabinW + 0.07, cabinLen + 0.07, 0.31), {
+    depth: cabinH * 0.88,
+    bevelEnabled: true,
+    bevelThickness: 0.09,
+    bevelSize: 0.08,
+    bevelSegments: 2,
+    curveSegments: 6,
+  });
+  cabinOutlineGeo.rotateX(-Math.PI / 2);
+  const cabinOutline = new THREE.Mesh(cabinOutlineGeo, OUTLINE_MAT);
+  cabinOutline.position.set(0, bodyH + 0.23, cabinZ);
+  group.add(cabinOutline);
+
+  // Glossy windshield reflection + panoramic sunroof panel framed in pearl white
+  const windHighlight = new THREE.Mesh(
+    new THREE.BoxGeometry(cabinW * 0.74, 0.035, 0.24),
+    new THREE.MeshBasicMaterial({ color: '#bae6fd', transparent: true, opacity: 0.62 })
+  );
+  windHighlight.position.set(-0.08, bodyH + cabinH * 0.72 + 0.23, cabinZ + cabinLen * 0.43);
+  windHighlight.rotation.x = 0.45;
+
+  const roofGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(cabinW * 0.88, cabinLen * 0.72, 0.24), {
+    depth: 0.07,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.035,
+    bevelSegments: 2,
+    curveSegments: 6,
+  });
+  roofGeo.rotateX(-Math.PI / 2);
+  const roofCap = new THREE.Mesh(roofGeo, paintMat);
+  roofCap.position.set(0, bodyH + cabinH + 0.24, cabinZ - 0.03);
+  const sunroof = new THREE.Mesh(
+    new THREE.BoxGeometry(cabinW * 0.64, 0.04, cabinLen * 0.46),
+    new THREE.MeshStandardMaterial({ color: '#0f1c2e', roughness: 0.1, metalness: 0.65 })
+  );
+  sunroof.position.set(0, bodyH + cabinH + 0.33, cabinZ + 0.02);
+  group.add(windHighlight, roofCap, sunroof);
+
+  // 5. Aerodynamic side mirrors + chrome window beltline trim
+  for (const side of [-1, 1]) {
+    const mirrorStem = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.1, 0.15), INK_MAT);
+    mirrorStem.position.set(side * (width * 0.5 + 0.11), bodyH + 0.28, cabinZ + cabinLen * 0.34);
+    const mirrorCap = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.12, 0.17), paintMat);
+    mirrorCap.position.set(side * (width * 0.5 + 0.15), bodyH + 0.3, cabinZ + cabinLen * 0.36);
+    const sideAccent = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.06, length * 0.62), chromeMat);
+    sideAccent.position.set(side * (width * 0.5 + 0.095), bodyH * 0.55 + 0.22, -0.02);
+    group.add(mirrorStem, mirrorCap, sideAccent);
+  }
+
+  // 6. Modern alloy rims & recessed tires
+  const rimMat = rimPart
+    ? new THREE.MeshStandardMaterial({
+        color: rimPart.swatch,
+        roughness: rimPart.id === 'rim_chrome' ? 0.1 : rimPart.id === 'rim_black' ? 0.5 : 0.22,
+        metalness: rimPart.id === 'rim_chrome' ? 0.92 : rimPart.id === 'rim_gold' ? 0.72 : 0.55,
+      })
+    : chromeMat;
+  const wheelGeo = new THREE.CylinderGeometry(0.36, 0.36, 0.25, 14).rotateZ(Math.PI / 2);
+  const hubGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.27, 12).rotateZ(Math.PI / 2);
+  for (const [wx, wy, wz] of [
+    [-width * 0.5 - 0.04, 0.36, length * 0.3],
+    [width * 0.5 + 0.04, 0.36, length * 0.3],
+    [-width * 0.5 - 0.04, 0.36, -length * 0.3],
+    [width * 0.5 + 0.04, 0.36, -length * 0.3],
+  ]) {
+    const tire = new THREE.Mesh(wheelGeo, INK_MAT);
+    tire.position.set(wx, wy, wz);
+    const hub = new THREE.Mesh(hubGeo, rimMat);
+    hub.position.set(wx, wy, wz);
+    group.add(tire, hub);
+  }
+
+  // 7. Sleek LED headlights with cyan-white DRL strip + full-width modern red LED rear lightbar
+  const ledHeadMat = new THREE.MeshBasicMaterial({ color: '#f0f9ff' });
+  const ledTailMat = new THREE.MeshBasicMaterial({ color: '#ff2432' });
+  for (const side of [-1, 1]) {
+    const hlBezel = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.18, 0.12), INK_MAT);
+    hlBezel.position.set(side * (width * 0.31), bodyH * 0.62 + 0.22, length * 0.5 + 0.06);
+    const hl = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.12, 0.14), ledHeadMat);
+    hl.position.set(side * (width * 0.31), bodyH * 0.62 + 0.22, length * 0.5 + 0.08);
+    group.add(hlBezel, hl);
+  }
+  const tailBarBezel = new THREE.Mesh(new THREE.BoxGeometry(width * 0.86, 0.18, 0.12), INK_MAT);
+  tailBarBezel.position.set(0, bodyH * 0.62 + 0.22, -length * 0.5 - 0.06);
+  const tailBar = new THREE.Mesh(new THREE.BoxGeometry(width * 0.8, 0.11, 0.14), ledTailMat);
+  tailBar.position.set(0, bodyH * 0.62 + 0.22, -length * 0.5 - 0.08);
+  group.add(tailBarBezel, tailBar);
+
+  // 8. Custom wraps, accessories & headlight beam cone
+  attachVehicleCustomParts(group, width, length, bodyH, cabinH, cabinZ, false, customization);
+  group.add(createHeadlightBeamMesh(width, length));
+
+  return group;
+}
+
 function createOutlinedVehicleMesh(
   bodyColor: string,
   accentColor: string,
@@ -728,10 +933,14 @@ function createOutlinedVehicleMesh(
   isTaxi: boolean,
   textures: ComicTextureLibrary,
   isPolice = false,
-  customization?: VehicleCustomizationState
+  customization?: VehicleCustomizationState,
+  isTagSedan = false
 ): THREE.Group {
   if (isTaxi && !isPolice) {
     return createStylizedTaxiMesh(bodyColor, accentColor, style, textures, customization);
+  }
+  if (isTagSedan && !isPolice) {
+    return createStylizedTagSedanMesh(bodyColor, style, customization);
   }
 
   const group = new THREE.Group();
@@ -1207,7 +1416,7 @@ export class CityRenderer {
     // Rival / Spotted TAG vehicle group (Yellow Taxi rival in TAG mode, Emerald TAG vehicle to chase & catch in Taxi mode)
     this.rivalGroup = new THREE.Group();
     this.rivalTaxiMesh = createOutlinedVehicleMesh('#f2a516', '#e6392e', 'sedan', true, this.textures);
-    this.rivalTagMesh = createOutlinedVehicleMesh('#1db954', '#0b5e2e', 'sport', false, this.textures);
+    this.rivalTagMesh = createOutlinedVehicleMesh('#f8fafc', '#16a34a', 'sedan', false, this.textures, false, undefined, true);
     const tagOverheadBadge = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: this.textures.carRoofTag, transparent: true, depthTest: false })
     );
@@ -1537,22 +1746,75 @@ export class CityRenderer {
       this.createInstancedBatch(LAMP_BULB_GEO, LAMP_BULB_MAT, lampBulbMats, group, disposableInstanced);
 
       for (const tl of data.trafficLights) {
-        const y = getAnkaraElevation(tl.x, tl.z);
-        const offset = Math.max(7.2, getNodeHubRadius(tl.nodeId) + 1.8);
-        const p1 = new THREE.Mesh(TL_POLE_GEO, POLE_MAT);
-        p1.position.set(tl.x + offset, y + 2.9, tl.z + offset);
-        const b1 = new THREE.Mesh(TL_BOX_GEO, INK_MAT);
-        b1.position.set(tl.x + offset, y + 5.7, tl.z + offset);
+        const adj = OSM_ADJ[tl.nodeId] ?? [];
+        const hubR = getNodeHubRadius(tl.nodeId);
+        // Compute sorted outgoing road angles so poles sit squarely on sidewalk wedges BETWEEN roads!
+        const roadAngles: number[] = [];
+        for (let k = 0; k < adj.length; k++) {
+          const e = OSM_EDGES[adj[k].edgeId];
+          if (!e || e.length < 0.5) continue;
+          const ox = e.u === tl.nodeId ? e.bx - e.ax : e.ax - e.bx;
+          const oz = e.u === tl.nodeId ? e.bz - e.az : e.az - e.bz;
+          roadAngles.push(Math.atan2(oz, ox));
+        }
+        roadAngles.sort((a, b) => a - b);
+
+        // Pick the two widest sidewalk corner bisectors around the intersection
+        const corners: Array<{ ang: number; gap: number }> = [];
+        if (roadAngles.length >= 2) {
+          for (let k = 0; k < roadAngles.length; k++) {
+            const a0 = roadAngles[k];
+            const a1 = k + 1 < roadAngles.length ? roadAngles[k + 1] : roadAngles[0] + Math.PI * 2;
+            const gap = a1 - a0;
+            if (gap > 0.55) {
+              corners.push({ ang: a0 + gap * 0.5, gap });
+            }
+          }
+          corners.sort((a, b) => b.gap - a.gap);
+        }
+        const cornerA = corners[0]?.ang ?? Math.PI * 0.25;
+        const cornerB =
+          corners.find((c) => Math.abs(Math.atan2(Math.sin(c.ang - cornerA), Math.cos(c.ang - cornerA))) > 1.45)?.ang ??
+          cornerA + Math.PI;
+
         const nsBulb = new THREE.MeshBasicMaterial({ color: '#28e865' });
         const ewBulb = new THREE.MeshBasicMaterial({ color: '#ff3b30' });
         disposableMats.push(nsBulb, ewBulb);
-        const s1 = new THREE.Mesh(TL_BULB_GEO, nsBulb);
-        s1.position.set(tl.x + offset, y + 6.45, tl.z + offset);
-        const p2 = new THREE.Mesh(TL_POLE_GEO, POLE_MAT);
-        p2.position.set(tl.x - offset, y + 2.9, tl.z - offset);
-        const s2 = new THREE.Mesh(TL_BULB_GEO, ewBulb);
-        s2.position.set(tl.x - offset, y + 6.45, tl.z - offset);
-        group.add(p1, b1, s1, p2, s2);
+
+        const placeSidewalkSignal = (cornerAng: number, bulbMat: THREE.MeshBasicMaterial) => {
+          let r = Math.max(6.2, hubR + 1.55);
+          let px = tl.x + Math.cos(cornerAng) * r;
+          let pz = tl.z + Math.sin(cornerAng) * r;
+          // Ensure the pole NEVER lands inside any road asphalt edge
+          const dummyEdge = adj[0] ? OSM_EDGES[adj[0].edgeId] : undefined;
+          if (dummyEdge) {
+            for (let step = 0; step < 3; step++) {
+              if (!isPointInsideOtherRoad(px, pz, dummyEdge, 0.4)) break;
+              r += 1.2;
+              px = tl.x + Math.cos(cornerAng) * r;
+              pz = tl.z + Math.sin(cornerAng) * r;
+            }
+          }
+          const py = getAnkaraElevation(px, pz);
+          const rig = new THREE.Group();
+          rig.position.set(px, py, pz);
+          // Orient cantilevered arm & signal head cleanly facing inward toward the intersection road center!
+          rig.rotation.y = Math.atan2(tl.x - px, tl.z - pz);
+
+          const pole = new THREE.Mesh(TL_POLE_GEO, POLE_MAT);
+          pole.position.y = 2.9;
+          const arm = new THREE.Mesh(LAMP_ARM_GEO, POLE_MAT);
+          arm.position.set(0, 5.55, 0.65);
+          const housing = new THREE.Mesh(TL_BOX_GEO, INK_MAT);
+          housing.position.set(0, 5.25, 1.25);
+          const bulb = new THREE.Mesh(TL_BULB_GEO, bulbMat);
+          bulb.position.set(0, 5.25, 1.52);
+          rig.add(pole, arm, housing, bulb);
+          group.add(rig);
+        };
+
+        placeSidewalkSignal(cornerA, nsBulb);
+        placeSidewalkSignal(cornerB, ewBulb);
         trafficLights.push({ node: tl, nsBulb, ewBulb });
       }
 
@@ -2106,7 +2368,8 @@ export class CityRenderer {
       career === 'taxi',
       this.textures,
       false,
-      customization
+      customization,
+      career === 'tag'
     );
     this.playerGroup.add(this.playerCarMesh);
     this.playerVehicleKey = key;

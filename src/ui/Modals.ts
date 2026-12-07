@@ -88,7 +88,7 @@ function renderGaragePreviewSvg(
   custom: VehicleCustomizationState
 ): string {
   const isTaxi = career === 'taxi';
-  const bodyHex = isTaxi ? (vehicleColor || '#ffbf00') : (vehicleColor || '#1db954');
+  const bodyHex = isTaxi ? (vehicleColor || '#ffbf00') : (vehicleColor || '#f8fafc');
   const rim = getCustomPart(custom.equippedRim);
   const plate = getCustomPart(custom.equippedPlate);
   const wrapId = custom.equippedWrap || 'wrap_stock';
@@ -97,11 +97,11 @@ function renderGaragePreviewSvg(
 
   const wrapMarkup =
     wrapId === 'wrap_stripe'
-      ? `<rect x="78" y="64" width="164" height="5" fill="#1b2230"/><rect x="78" y="72" width="164" height="3" fill="#f8fafc"/>`
+      ? `<rect x="78" y="64" width="164" height="5" fill="#1b2230"/><rect x="78" y="72" width="164" height="3" fill="${isTaxi ? '#f8fafc' : '#22c55e'}"/>`
       : wrapId === 'wrap_ankara06'
       ? `<rect x="76" y="63" width="168" height="6" fill="#15519c"/><rect x="76" y="71" width="168" height="3" fill="#f4b41a"/>`
       : wrapId === 'wrap_gloss'
-      ? `<polygon points="88,48 132,48 112,102 68,102" fill="#ffffff" opacity="0.24"/><polygon points="154,48 182,48 162,102 134,102" fill="#ffffff" opacity="0.18"/>`
+      ? `<polygon points="88,48 132,48 112,102 68,102" fill="#ffffff" opacity="0.34"/><polygon points="154,48 182,48 162,102 134,102" fill="#e2e8f0" opacity="0.28"/>`
       : '';
 
   const roofMarkup = isTaxi
@@ -113,7 +113,7 @@ function renderGaragePreviewSvg(
       ? `<rect x="128" y="22" width="64" height="15" rx="3" fill="#fbbf24" stroke="#141720" stroke-width="2.5"/><text x="160" y="33" text-anchor="middle" font-size="9.5" font-weight="900" fill="#141720">06 TAKSİ</text>`
       : `<rect x="137" y="23" width="46" height="14" rx="3" fill="#ffe04d" stroke="#141720" stroke-width="2.5"/><text x="160" y="33" text-anchor="middle" font-size="9.5" font-weight="900" fill="#141720">TAKSİ</text>`
     : roofId !== 'roof_stock'
-    ? `<rect x="136" y="26" width="48" height="10" rx="4" fill="${roofId === 'roof_vip' ? '#ffd700' : roofId === 'roof_neon' ? '#38bdf8' : '#24c96b'}" stroke="#141720" stroke-width="2"/>`
+    ? `<rect x="136" y="27" width="48" height="9" rx="4" fill="${roofId === 'roof_vip' ? '#ffd700' : roofId === 'roof_neon' ? '#38bdf8' : '#22c55e'}" stroke="#141720" stroke-width="2"/>`
     : '';
 
   const accMarkup =
@@ -129,30 +129,30 @@ function renderGaragePreviewSvg(
     ? `<g fill="#141720">${[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
         .map((i) => `<rect x="${92 + i * 13}" y="${i % 2 === 0 ? 79 : 84}" width="6.5" height="5"/>`)
         .join('')}</g>`
-    : `<rect x="92" y="81" width="130" height="4" rx="2" fill="#0f5132" opacity="0.5"/>`;
+    : `<rect x="86" y="82" width="146" height="3.5" rx="2" fill="#cbd5e1"/><rect x="242" y="75" width="20" height="5" rx="2.5" fill="#38bdf8"/>`;
 
   return `
     <svg viewBox="0 0 320 144" class="garage-preview-svg" aria-label="Canlı araç önizlemesi">
       <defs>
         <linearGradient id="gpSky" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="#1e2a42"/>
-          <stop offset="100%" stop-color="#32476b"/>
+          <stop offset="0%" stop-color="${isTaxi ? '#1e2a42' : '#0f2922'}"/>
+          <stop offset="100%" stop-color="${isTaxi ? '#32476b' : '#1b4738'}"/>
         </linearGradient>
       </defs>
       <rect x="0" y="0" width="320" height="144" rx="10" fill="url(#gpSky)"/>
       <rect x="0" y="106" width="320" height="38" fill="#3a4252"/>
       <line x1="0" y1="106" x2="320" y2="106" stroke="#e2d9c5" stroke-width="3"/>
-      <ellipse cx="160" cy="116" rx="106" ry="10" fill="#0b0f18" opacity="0.48"/>
+      <ellipse cx="160" cy="116" rx="108" ry="10" fill="#0b0f18" opacity="0.48"/>
       ${accMarkup}
       ${roofMarkup}
-      <path d="M96,64 L118,38 L202,38 L226,64 Z" fill="#203b58" stroke="#141720" stroke-width="3.5" stroke-linejoin="round"/>
-      <path d="M122,42 L156,42 L156,62 L104,62 Z" fill="#6ab5e8" opacity="0.55"/>
-      <path d="M164,42 L198,42 L216,62 L164,62 Z" fill="#6ab5e8" opacity="0.45"/>
-      <rect x="54" y="62" width="212" height="42" rx="13" fill="${bodyHex}" stroke="#141720" stroke-width="3.5"/>
+      <path d="M90,64 L118,37 L206,37 L232,64 Z" fill="#182f48" stroke="#141720" stroke-width="3.5" stroke-linejoin="round"/>
+      <path d="M122,41 L158,41 L158,61 L100,61 Z" fill="#8fd0ff" opacity="0.52"/>
+      <path d="M166,41 L202,41 L222,61 L166,61 Z" fill="#8fd0ff" opacity="0.42"/>
+      <rect x="52" y="62" width="216" height="41" rx="14" fill="${bodyHex}" stroke="#141720" stroke-width="3.5"/>
       ${wrapMarkup}
       ${checkerBand}
-      <rect x="252" y="72" width="14" height="12" rx="4" fill="#fffbe0" stroke="#141720" stroke-width="2"/>
-      <rect x="54" y="72" width="12" height="12" rx="3" fill="#ef4444" stroke="#141720" stroke-width="2"/>
+      <rect x="252" y="71" width="15" height="11" rx="4" fill="#fffef0" stroke="#141720" stroke-width="2"/>
+      <rect x="52" y="72" width="13" height="11" rx="3" fill="#ef4444" stroke="#141720" stroke-width="2"/>
       <circle cx="104" cy="105" r="18" fill="#181c24" stroke="#0d1016" stroke-width="3"/>
       <circle cx="104" cy="105" r="10.5" fill="${rim.swatch}" stroke="#141720" stroke-width="2"/>
       <circle cx="104" cy="105" r="3.5" fill="#141720"/>
@@ -640,6 +640,7 @@ export class ModalManager {
       body.replaceChildren();
       footer.replaceChildren();
 
+      const activeCareer = profile.preferredCareer ?? 'taxi';
       const wallet = document.createElement('div');
       wallet.className = 'settings-box';
       wallet.style.flexDirection = 'row';
@@ -647,7 +648,7 @@ export class ModalManager {
       wallet.style.alignItems = 'center';
       const wLeft = document.createElement('span');
       wLeft.style.fontWeight = '800';
-      wLeft.textContent = `Kasa: ₺${Math.round(profile.money)}`;
+      wLeft.textContent = `${activeCareer === 'taxi' ? '06 TAKSİ' : 'TAG'} Kasa: ₺${Math.round(profile.money)}`;
       const wRight = document.createElement('span');
       wRight.style.fontWeight = '800';
       wRight.textContent = `Seviye ${computeTagLevel(profile.xp).level}`;
@@ -814,10 +815,10 @@ export class ModalManager {
         }
         body.appendChild(partsGrid);
       } else {
-        const sections: Array<{ title: string; career: CareerMode }> = [
-          { title: 'SARI ANKARA TAKSİLERİ', career: 'taxi' },
-          { title: 'TAG SİVİL ARAÇLARI', career: 'tag' },
-        ];
+        const sections: Array<{ title: string; career: CareerMode }> =
+          activeCareer === 'taxi'
+            ? [{ title: 'SARI ANKARA TAKSİLERİ (AKTİF KARİYER)', career: 'taxi' }]
+            : [{ title: 'BEYAZ MODERN TAG SEDANLARI (AKTİF KARİYER)', career: 'tag' }];
 
         for (const sec of sections) {
           const heading = document.createElement('h2');

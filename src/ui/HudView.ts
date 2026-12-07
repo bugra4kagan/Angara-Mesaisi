@@ -8,7 +8,6 @@ import {
   CustomNavTarget,
   FloatingTextEvent,
   GameHudSnapshot,
-  GpsTurnType,
   LandmarkDef,
   NavRoutePoint,
   RivalEncounter,
@@ -55,13 +54,7 @@ export class HudView {
   private econExpEl: HTMLElement;
   private econNetEl: HTMLElement;
 
-  // Dynamic Turn-by-Turn Turkish GPS Guidance Bar
-  private gpsBar: HTMLElement;
-  private gpsTurnIconEl: HTMLElement;
-  private gpsInstructionEl: HTMLElement;
-  private gpsMetaEl: HTMLElement;
-  private gpsDistEl: HTMLElement;
-  private gpsEtaEl: HTMLElement;
+  // Blue GPS banner removed: navigation lives cleanly in the minimap & vehicle roof arrow!
 
   private districtBanner: HTMLElement;
   private districtBannerTitle: HTMLElement;
@@ -227,36 +220,7 @@ export class HudView {
     this.econNetEl.textContent = 'Net: ₺0';
     econStrip.append(this.econGrossEl, this.econExpEl, this.econNetEl);
 
-    // Tier 4 (Collapsible): Turn-by-Turn Turkish Comic GPS Navigation Banner
-    this.gpsBar = document.createElement('div');
-    this.gpsBar.className = 'hud-gps-bar is-hidden';
-    this.gpsTurnIconEl = document.createElement('div');
-    this.gpsTurnIconEl.className = 'hud-gps-turn-icon';
-    this.gpsTurnIconEl.textContent = '↑';
-
-    const gpsTextWrap = document.createElement('div');
-    gpsTextWrap.className = 'hud-gps-text';
-    this.gpsInstructionEl = document.createElement('div');
-    this.gpsInstructionEl.className = 'hud-gps-instruction';
-    this.gpsInstructionEl.textContent = 'Atatürk Bulvarı boyunca devam et.';
-    this.gpsMetaEl = document.createElement('div');
-    this.gpsMetaEl.className = 'hud-gps-meta';
-    this.gpsMetaEl.textContent = 'Hedef: Kızılay';
-    gpsTextWrap.append(this.gpsInstructionEl, this.gpsMetaEl);
-
-    const gpsRight = document.createElement('div');
-    gpsRight.className = 'hud-gps-right';
-    this.gpsDistEl = document.createElement('span');
-    this.gpsDistEl.className = 'hud-gps-dist';
-    this.gpsDistEl.textContent = '1,2 km';
-    this.gpsEtaEl = document.createElement('span');
-    this.gpsEtaEl.className = 'hud-gps-eta';
-    this.gpsEtaEl.textContent = '~2 dk';
-    gpsRight.append(this.gpsDistEl, this.gpsEtaEl);
-
-    this.gpsBar.append(this.gpsTurnIconEl, gpsTextWrap, gpsRight);
-
-    headerStack.append(topBar, this.tickerBar, econStrip, this.gpsBar);
+    headerStack.append(topBar, this.tickerBar, econStrip);
     this.root.appendChild(headerStack);
 
     // Main Overlay Body
@@ -694,37 +658,7 @@ export class HudView {
       this.tickerMeterEl.textContent = `${snap.discoveredLandmarksCount}/${snap.totalLandmarksCount}`;
     }
 
-    // Dynamic Turn-by-Turn Turkish GPS Guidance Bar
-    if (snap.gps && snap.gps.active) {
-      this.gpsBar.classList.remove('is-hidden');
-      this.gpsBar.classList.toggle('is-pickup', snap.gps.markerKind === 'pickup_green');
-      this.gpsBar.classList.toggle('is-dropoff', snap.gps.markerKind === 'dropoff_red');
-      this.gpsBar.classList.toggle('is-recalc', snap.gps.recalculating);
-      const turnGlyph: Record<GpsTurnType, string> = {
-        straight: '↑',
-        slight_right: '↗',
-        right: '↱',
-        sharp_right: '⤿',
-        slight_left: '↖',
-        left: '↰',
-        sharp_left: '⤾',
-        u_turn: '↶',
-        arrive: '⚑',
-      };
-      this.gpsTurnIconEl.textContent = snap.gps.recalculating ? '↻' : turnGlyph[snap.gps.turnType] ?? '↑';
-      this.gpsInstructionEl.textContent = snap.gps.instruction;
-      const badgeLabel =
-        snap.gps.markerKind === 'pickup_green'
-          ? 'ALIM'
-          : snap.gps.markerKind === 'dropoff_red'
-          ? 'HEDEF'
-          : 'GPS';
-      this.gpsMetaEl.textContent = `${badgeLabel}: ${snap.gps.destinationName} · ${snap.gps.currentStreet}`;
-      this.gpsDistEl.textContent = snap.gps.remainingDistanceText;
-      this.gpsEtaEl.textContent = snap.gps.etaText;
-    } else {
-      this.gpsBar.classList.add('is-hidden');
-    }
+    // Navigation stays cleanly in minimap + roof arrow (no large blue GPS instruction banner!)
 
     if (this.lastWeather !== snap.weather) {
       this.lastWeather = snap.weather;
@@ -803,18 +737,20 @@ export class HudView {
     if (snap.rival && snap.rival.active) {
       this.rivalCard.classList.add('is-visible');
       const isTagChase = snap.rival.kind === 'taxi_catch_tag';
-      this.rivalTitleEl.textContent = isTagChase
-        ? `TAG ARACI GÖRÜLDÜ · YAKALA!`
-        : `${snap.rival.rivalName} PEŞİNDE!`;
+      this.rivalCard.classList.toggle('is-tag-chase', isTagChase);
+      const prog = isTagChase
+        ? Math.min(100, Math.round(snap.rival.captureProgress ?? 0))
+        : Math.min(100, Math.round(snap.rival.tension));
+      this.rivalTitleEl.textContent = isTagChase ? `TAG TAKİP · %${prog}` : `RAKİP · %${prog}`;
       this.rivalTimerEl.textContent = isTagChase
-        ? `${snap.rival.distanceMeters ?? 0} m`
+        ? `${snap.rival.distanceMeters ?? 0}m`
         : `${Math.max(0, Math.ceil(snap.rival.timeRemaining))}sn`;
-      this.rivalFillEl.style.width = `${Math.min(100, Math.round(snap.rival.tension))}%`;
+      this.rivalFillEl.style.width = `${prog}%`;
       this.rivalSubEl.textContent = isTagChase
-        ? `Doğrudan kovala ve yakala · Ödül: +₺${snap.rival.rewardAmount ?? 150}`
-        : `Yeşil Güvenli Bölge: ${snap.rival.safeZoneName}`;
+        ? `Yakın takipte kal (+₺${snap.rival.rewardAmount ?? 150})`
+        : `Güvenli bölge: ${snap.rival.safeZoneName}`;
     } else {
-      this.rivalCard.classList.remove('is-visible');
+      this.rivalCard.classList.remove('is-visible', 'is-tag-chase');
     }
 
     const roadShort = snap.currentRoadName.replace(/\s*\(.*?\)\s*/g, '');

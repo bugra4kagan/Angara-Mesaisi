@@ -496,6 +496,52 @@ const consolidatedGraph = (() => {
     if (removed === 0) break;
   }
 
+  // Pass 5: Smooth unnecessary sharp bends & micro-kinks on degree-2 road chains
+  // while protecting district centers, landmarks & recognizable Ankara boulevard geometry!
+  for (let pass = 0; pass < 2; pass++) {
+    const n5 = curNodes.length;
+    const adj5: Array<Array<{ to: number; cls: number; ni: number }>> = Array.from({ length: n5 }, () => []);
+    for (let i = 0; i < curEdges.length; i++) {
+      const e = curEdges[i];
+      adj5[e.u].push({ to: e.v, cls: e.cls, ni: e.ni });
+      adj5[e.v].push({ to: e.u, cls: e.cls, ni: e.ni });
+    }
+    const nextPos = curNodes.map((p) => ({ x: p.x, z: p.z }));
+    for (let i = 0; i < n5; i++) {
+      if (protectedNodes.has(i) || adj5[i].length !== 2) continue;
+      const a = curNodes[adj5[i][0].to];
+      const b = curNodes[adj5[i][1].to];
+      const p = curNodes[i];
+      const v1x = p.x - a.x;
+      const v1z = p.z - a.z;
+      const v2x = b.x - p.x;
+      const v2z = b.z - p.z;
+      const l1 = Math.hypot(v1x, v1z);
+      const l2 = Math.hypot(v2x, v2z);
+      if (l1 < 1 || l2 < 1) continue;
+      const dot = (v1x * v2x + v1z * v2z) / (l1 * l2);
+      // Relax unnecessary sharp bends & jagged kinks on short-to-medium segments while keeping crisp major corners
+      const isSharpKink = dot < 0.94 && (dot > 0.15 || (l1 < 38 && l2 < 38));
+      if (!isSharpKink) continue;
+      const midX = (a.x + b.x) * 0.5;
+      const midZ = (a.z + b.z) * 0.5;
+      const pull = dot < 0.5 ? 0.44 : 0.34;
+      let dx = (midX - p.x) * pull;
+      let dz = (midZ - p.z) * pull;
+      const dMag = Math.hypot(dx, dz);
+      const maxShift = 4.2;
+      if (dMag > maxShift) {
+        dx = (dx / dMag) * maxShift;
+        dz = (dz / dMag) * maxShift;
+      }
+      nextPos[i] = {
+        x: Number((p.x + dx).toFixed(2)),
+        z: Number((p.z + dz).toFixed(2)),
+      };
+    }
+    curNodes = nextPos;
+  }
+
   return { nodes: curNodes, edges: curEdges, rawToNew };
 })();
 

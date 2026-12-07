@@ -3463,3 +3463,47 @@ body,
     -webkit-overflow-scrolling: touch;
   }
 }
+
+/* Compact, non-obstructive Taxi/TAG rivalry indicator */
+.rival-tension-card {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  right: auto;
+  width: min(178px, 46vw);
+  padding: 5px 8px;
+  border-radius: 8px;
+  border: 2.5px solid var(--ink);
+  background: rgba(17, 22, 34, 0.88);
+  color: #ffffff;
+  box-shadow: 2px 3px 0 var(--ink);
+  gap: 3px;
+  pointer-events: none;
+}
+
+.rival-tension-card.is-tag-chase {
+  border-color: var(--tag-teal-bright);
+  background: rgba(11, 32, 22, 0.9);
+}
+
+.rival-tension-card .rival-tension-head {
+  font-size: 11px;
+  letter-spacing: 0.2px;
+}
+
+.rival-tension-card .rival-tension-track {
+  height: 6px;
+}
+
+.rival-tension-card.is-tag-chase .rival-tension-fill {
+  background: linear-gradient(90deg, #22c55e, #86efac);
+}
+
+.rival-tension-card .rival-tension-sub {
+  font-size: 10px;
+  color: #dbeafe;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

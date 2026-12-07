@@ -200,6 +200,27 @@ export interface VehicleCustomizationState {
   equippedAccessory: string;
 }
 
+export interface CareerSlotData {
+  money: number;
+  totalEarned: number;
+  totalExpenses: ExpenseLedger;
+  trips: number;
+  xp: number;
+  level: number;
+  reputation: number; // 1.0 - 5.0
+  unlockedVehicles: string[];
+  activeVehicle: string;
+  discoveredDistricts: DistrictId[];
+  discoveredLandmarks: string[];
+  rivalsEscaped: number;
+  rivalsResolvedPeacefully: number;
+  conversationMemory: Record<string, PassengerMemoryEntry>;
+  storyProgress: Record<string, number>;
+  customization: VehicleCustomizationState;
+  savedShift: SavedShiftSnapshot | null;
+  highScores: HighScoreEntry[];
+}
+
 export interface PlayerProfile {
   username: string;
   driverPortraitId?: string;
@@ -224,6 +245,7 @@ export interface PlayerProfile {
   storyProgress?: Record<string, number>;
   customization?: VehicleCustomizationState;
   savedShift?: SavedShiftSnapshot | null;
+  careers?: Record<CareerMode, CareerSlotData>;
   highScores: HighScoreEntry[];
   camera: CameraSettings;
   voice: VoiceSettings;
@@ -408,6 +430,8 @@ export interface ActiveRide {
   chatHistory?: ChatMessage[];
   usedReplyKeys?: string[];
   pendingQuestionTopic?: string | null;
+  verificationCode?: string;
+  verified?: boolean;
 }
 
 export interface TagRideOffer {
@@ -467,6 +491,7 @@ export interface RivalEncounter {
   isTagRival?: boolean;
   rewardAmount?: number;
   distanceMeters?: number;
+  captureProgress?: number; // 0..100 fair non-contact pursuit lock
   tension: number; // 0..100
   safeZoneX: number;
   safeZoneZ: number;

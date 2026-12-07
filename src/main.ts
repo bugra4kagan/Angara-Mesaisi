@@ -6,7 +6,7 @@ import '@fontsource/barlow-condensed/800-italic.css';
 import '@fontsource/barlow-condensed/900-italic.css';
 import './styles/main.css';
 import { CareerMode, Difficulty, GameHudSnapshot, SessionMode, TagRideOffer } from './types/game';
-import { createEmptyLedger, loadProfile, saveProfile } from './systems/storage';
+import { createEmptyLedger, loadProfile, saveProfile, switchCareerProfile } from './systems/storage';
 import { sound } from './systems/audio';
 import { GameSimulation } from './engine/GameSimulation';
 import { MainMenu } from './ui/MainMenu';
@@ -220,14 +220,24 @@ function bootstrap(): void {
   const mainMenu = new MainMenu(
     {
       onStartCareer: (career, difficulty) => {
-        lastSessionConfig = { career, sessionMode: 'career', difficulty };
+        profile = switchCareerProfile(profile, career);
+        sim.updateProfile(profile);
+        mainMenu.updateProfile(profile);
         inGame = true;
         mainMenu.setVisible(false);
         hud.setVisible(true);
-        sim.startSession(career, 'career', difficulty);
+        if (profile.savedShift && profile.savedShift.career === career) {
+          lastSessionConfig = sim.resumeSavedShift();
+          lastSessionConfig.difficulty = difficulty;
+        } else {
+          lastSessionConfig = { career, sessionMode: 'career', difficulty };
+          sim.startSession(career, 'career', difficulty);
+        }
       },
       onContinueGame: () => {
         if (!profile.savedShift) return;
+        profile = switchCareerProfile(profile, profile.savedShift.career);
+        sim.updateProfile(profile);
         inGame = true;
         mainMenu.setVisible(false);
         hud.setVisible(true);
@@ -296,9 +306,13 @@ function bootstrap(): void {
     },
     onToast: (msg, tone) => hud.showToast(msg, tone),
     onOpenDialogue: (session) => {
+      resetAllTouchAndInputs();
       dialogueModal.open(session, lastSessionConfig.career, profile.driverPortraitId);
     },
-    onCloseDialogue: () => dialogueModal.close(),
+    onCloseDialogue: () => {
+      dialogueModal.close();
+      resetAllTouchAndInputs();
+    },
     onTagOffersChanged: (offers) => {
       latestTagOffers = offers;
     },
@@ -310,8 +324,11 @@ function bootstrap(): void {
       );
     },
     onRivalOutcome: (outcome) => {
-      sim.setPaused(true);
-      modals.openRivalOutcome(outcome, () => sim.setPaused(false));
+      const sign = outcome.bonusOrFine >= 0 ? '+' : '-';
+      hud.showToast(
+        `${outcome.title} (${sign}₺${Math.abs(outcome.bonusOrFine)})`,
+        outcome.won ? 'green' : 'red'
+      );
     },
     onFloatingText: (item) => hud.spawnFloatingText(item),
     onProfileChanged: (updated) => {

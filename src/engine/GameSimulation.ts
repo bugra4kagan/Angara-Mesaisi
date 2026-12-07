@@ -74,11 +74,13 @@ import {
   buildInRideOpener,
   buildReturningGreeting,
   evaluateFreeConversation,
+  generateFictionalTagCode,
   speakTurkish,
   stopSpeaking,
+  verifyTagRideCode,
 } from '../systems/dialogueEngine';
 import { sound } from '../systems/audio';
-import { createEmptyLedger, saveProfile, sumLedger } from '../systems/storage';
+import { createEmptyLedger, saveProfile, sumLedger, switchCareerProfile } from '../systems/storage';
 import { analyzeGpsProgress } from '../systems/gpsNavigation';
 
 interface TrafficCarEntity extends TrafficCarRenderState {
@@ -516,9 +518,8 @@ export class GameSimulation {
     this.lastRouteDestKey = destKey;
 
     if (triggeredByWrongTurn) {
-      this.recalcFlashUntilSec = this.elapsedSec + 1.5;
-      sound.playPhonePing();
-      this.callbacks.onToast('Rota yeniden hesaplandı! Yeni mavi güzergâhı takip et.', 'gold');
+      this.recalcFlashUntilSec = this.elapsedSec + 1.2;
+      // Silent recalculation: update minimap & roof arrow without intrusive banner/toast notifications
     }
 
     const analysis = analyzeGpsProgress({
@@ -599,8 +600,8 @@ export class GameSimulation {
     this.pickupLockedUid = null;
     this.incomingRadioCall = null;
     this.nextRadioCallSec = this.elapsedSec + 24;
-    // Minimal, smooth NPC traffic density so Ankara streets stay clean and comfortable to drive!
-    const targetTraffic = difficulty === 'easy' ? 3 : difficulty === 'hard' ? 7 : 5;
+    // Balanced Ankara NPC traffic density (5/7/9 vehicles) — lively streets with zero congestion!
+    const targetTraffic = difficulty === 'easy' ? 5 : difficulty === 'hard' ? 9 : 7;
     this.trafficCars = [];
     this.syncTrafficPool(targetTraffic);
     this.recenterPedestriansAroundPlayer();
@@ -642,8 +643,9 @@ export class GameSimulation {
 
   switchCareerMidRun(newCareer: CareerMode): void {
     if (this.career === newCareer) return;
+    this.persistShiftSnapshot();
+    this.profile = switchCareerProfile(this.profile, newCareer);
     this.career = newCareer;
-    this.profile.preferredCareer = newCareer;
 
     this.activeRide = null;
     this.rival = null;
@@ -1015,8 +1017,8 @@ export class GameSimulation {
   }
 
   private findNearbyConversableColleague(): { id: string; name: string; title: string; isStandManager?: boolean } | null {
-    // Only allow optional colleague/stand chats when the player is safely stopped!
-    if (Math.abs(this.playerSpeed) > 2.4 || this.dialogueActive) return null;
+    // Familiar taxi driver & Niyazi Abi stand conversations are strictly Taxi-career exclusive!
+    if (this.career !== 'taxi' || Math.abs(this.playerSpeed) > 2.4 || this.dialogueActive) return null;
 
     // 1. Check Niyazi Abi's 06 Başkent Taksi Durağı
     const standLm = ANKARA_LANDMARKS.find((l) => l.model === 'taxi_stand');
@@ -1051,7 +1053,7 @@ export class GameSimulation {
   }
 
   openFamiliarDriverDialogue(targetId: string): void {
-    if (this.dialogueActive) return;
+    if (this.dialogueActive || this.career !== 'taxi') return;
     const isNiyazi = targetId === NIYAZI_ABI.id;
     const fam = isNiyazi ? null : FAMILIAR_DRIVERS.find((f) => f.id === targetId);
     if (!isNiyazi && !fam) return;
@@ -1424,6 +1426,8 @@ export class GameSimulation {
       missionLabel: offer.missionLabel,
       storyId: offer.storyId,
       storyChapter: offer.storyChapter,
+      verificationCode: generateFictionalTagCode(),
+      verified: false,
     };
 
     this.updateNavigationRoute(true);
@@ -1855,14 +1859,19 @@ export class GameSimulation {
       }
     }
 
-    const wantsNitro = (this.nitroPressed || kbNitro) && throttle >= 0 && this.nitroCharge > 4;
-    if (wantsNitro) {
+    // Exact Nitro timing: 4.0s full boost (25%/s drain), 25.0s full recharge (4%/s), NEVER recharges while active!
+    const nitroInput = (this.nitroPressed || kbNitro) && throttle >= 0;
+    const canEngageNitro = this.nitroActive ? this.nitroCharge > 0 : this.nitroCharge >= 10;
+    if (nitroInput && canEngageNitro) {
       this.nitroActive = true;
-      this.nitroCharge = Math.max(0, this.nitroCharge - dt * 36);
+      this.nitroCharge = Math.max(0, this.nitroCharge - dt * 25);
+      if (this.nitroCharge <= 0) {
+        this.nitroActive = false;
+      }
       if (throttle < 0.82) throttle = 1;
     } else {
       this.nitroActive = false;
-      this.nitroCharge = Math.min(100, this.nitroCharge + dt * 12);
+      this.nitroCharge = Math.min(100, this.nitroCharge + dt * 4);
     }
 
     // Smooth throttle response for comfortable acceleration and braking
@@ -2364,7 +2373,13 @@ export class GameSimulation {
     for (const car of this.trafficCars) {
       // Recycle distant cars smoothly outside visible range so Ankara stays lively without popping!
       const pDist = Math.hypot(this.playerX - car.x, this.playerZ - car.z);
-      if (car.familiarDriverId && pDist < 26 && !this.dialogueActive && this.elapsedSec - (car.lastGreetedSec ?? -99) > 38) {
+      if (
+        this.career === 'taxi' &&
+        car.familiarDriverId &&
+        pDist < 26 &&
+        !this.dialogueActive &&
+        this.elapsedSec - (car.lastGreetedSec ?? -99) > 38
+      ) {
         car.lastGreetedSec = this.elapsedSec;
         const fam = FAMILIAR_DRIVERS.find((f) => f.id === car.familiarDriverId);
         if (fam) {
@@ -2886,6 +2901,12 @@ export class GameSimulation {
     if (ride.phase === 'going_to_pickup') {
       const distToPickup = Math.hypot(ride.pickupX - this.playerX, ride.pickupZ - this.playerZ);
       if (distToPickup < 18.0) {
+        if (ride.career === 'tag' && !ride.verified) {
+          if (!this.dialogueActive) {
+            this.openTagVerificationDialogue(ride);
+          }
+          return;
+        }
         ride.phase = 'carrying';
         // Immediately remove street passenger model, selection ring & waiting marker upon pickup!
         this.removeStreetPassengerImmediately(ride.uid, ride.pickupX, ride.pickupZ);
@@ -2919,6 +2940,367 @@ export class GameSimulation {
     if (distToDrop < 19.0) {
       this.completeActiveRide();
     }
+  }
+
+  private openTagVerificationDialogue(ride: ActiveRide): void {
+    if (this.dialogueActive) return;
+    this.dialogueActive = true;
+    this.clearInputs();
+    this.playerSpeed *= 0.15;
+
+    const arch = ride.archetype;
+    const expectedCode = ride.verificationCode ?? generateFictionalTagCode();
+    ride.verificationCode = expectedCode;
+    const isCodeValid = Math.random() < 0.76;
+    let passengerCode = expectedCode;
+    if (!isCodeValid) {
+      do {
+        passengerCode = generateFictionalTagCode();
+      } while (passengerCode === expectedCode);
+    }
+
+    const pickupName = getDistrictById(ride.pickupDistrict).name;
+    const destName = getDistrictById(ride.dropoffDistrict).name;
+    const memory = this.profile.conversationMemory[arch.id];
+    const greetLine = buildReturningGreeting(
+      arch,
+      memory,
+      `Merhaba kaptan! TAG çağrısını ben verdim, ${destName} tarafına gideceğim.`
+    );
+
+    let stage: 'greeting' | 'verify' | 'resolved' = 'greeting';
+    let resolution: 'none' | 'start' | 'reject' = 'none';
+
+    sound.playDialogPop();
+    speakTurkish(greetLine, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
+
+    const startVerifiedRide = () => {
+      ride.verified = true;
+      ride.phase = 'carrying';
+      this.removeStreetPassengerImmediately(ride.uid, ride.pickupX, ride.pickupZ);
+      this.updateNavigationRoute(true);
+      this.callbacks.onToast(
+        `TAG kodu doğrulandı (${expectedCode})! ${arch.name} ile ${destName} yolculuğu başladı.`,
+        'green'
+      );
+      this.pushHudSnapshot();
+    };
+
+    const rejectInvalidPassenger = (reason: string) => {
+      this.removeStreetPassengerImmediately(ride.uid, ride.pickupX, ride.pickupZ);
+      this.activeRide = null;
+      this.activeRoute = [];
+      this.trimmedRoute = [];
+      this.activeRouteDistanceKm = 0;
+      this.gpsState = null;
+      this.lastRouteDestKey = '';
+      if (!isCodeValid) {
+        this.profile.xp += 15;
+        saveProfile(this.profile);
+        this.callbacks.onProfileChanged(this.profile);
+      }
+      this.populateTagOffers(this.getDesiredTagOfferCount());
+      this.callbacks.onToast(reason, isCodeValid ? 'dark' : 'gold');
+      this.pushHudSnapshot();
+    };
+
+    const buildVerifyChoices = (): DialogueChoice[] => {
+      if (verifyTagRideCode(expectedCode, passengerCode)) {
+        return [
+          {
+            id: 'tag_v_ok',
+            label: `Kod doğru (${expectedCode}) — Buyurun, yolculuğu başlatalım!`,
+            tone: 'accept',
+            reply: `Süper kaptan, teşekkür ederim! ${destName} yolumuz açık olsun!`,
+            moodAfter: 'happy',
+            satisfactionDelta: 10,
+          },
+          {
+            id: 'tag_v_cancel',
+            label: 'Kusura bakmayın, bu yolculuğu iptal etmem gerekiyor.',
+            tone: 'polite_reject',
+            reply: 'Anladım kaptan, başka bir araç çağırırım o zaman.',
+            moodAfter: 'neutral',
+            satisfactionDelta: 0,
+          },
+        ];
+      }
+      return [
+        {
+          id: 'tag_v_reject_wrong',
+          label: `Kod uyuşmuyor (${passengerCode} ≠ ${expectedCode}) — Üzgünüm, bu yolcuyu alamam!`,
+          tone: 'polite_reject',
+          reply: 'Aaa haklısın kaptan, yanlış araca gelmişim galiba! Kusura bakma, iyi çalışmalar!',
+          moodAfter: 'shocked',
+          satisfactionDelta: 0,
+        },
+        {
+          id: 'tag_v_try_wrong',
+          label: 'Kodu boş ver, yolculuğu başlatmayı dene',
+          tone: 'grumpy',
+          reply: `TAG Uygulaması Uyarısı: Kod uyuşmadı (${passengerCode} ≠ ${expectedCode})! Yanlış kodlu yolcuyla yolculuk başlatılamaz — yolcuyu reddetmelisin.`,
+          moodAfter: 'annoyed',
+          satisfactionDelta: -5,
+        },
+      ];
+    };
+
+    const session: DialogueSession = {
+      kind: 'pickup',
+      locationCaption: `TAG KARŞILAMA · ${pickupName.toLocaleUpperCase('tr-TR')} · KOD: ${expectedCode}`,
+      speakerName: arch.name,
+      speakerPortrait: arch.portrait,
+      speakerMood: 'happy',
+      driverMood: 'neutral',
+      text: greetLine,
+      subInfo: `TAG Uygulama Doğrulama Kodu: ${expectedCode} · Yola çıkmadan yolcudan 4 haneli kodu iste!`,
+      choices: [
+        {
+          id: 'tag_ask_code_1',
+          label: 'Hoş geldiniz! Güvenlik için 4 haneli TAG doğrulama kodunuzu alabilir miyim?',
+          tone: 'friendly',
+          reply: `Tabii kaptan, benim uygulamadaki 4 haneli kodum: ${passengerCode}.`,
+          moodAfter: 'happy',
+          satisfactionDelta: 6,
+        },
+        {
+          id: 'tag_ask_code_2',
+          label: 'Merhaba, yolculuğu başlatmadan 4 haneli TAG kodunu teyit edelim.',
+          tone: 'ankara',
+          reply: `Hemen söylüyorum şoför bey, kodum ${passengerCode}.`,
+          moodAfter: 'neutral',
+          satisfactionDelta: 4,
+        },
+      ],
+      allowFreeChat: true,
+      awaitingContinue: false,
+      passengerArchetype: arch,
+      onSelectChoice: (choice) => {
+        if (stage === 'greeting') {
+          stage = 'verify';
+          session.text = choice.reply;
+          session.speakerMood = choice.moodAfter;
+          session.subInfo = verifyTagRideCode(expectedCode, passengerCode)
+            ? `Beklenen: ${expectedCode} · Yolcu Kodu: ${passengerCode} (EŞLEŞTİ ✓)`
+            : `Beklenen: ${expectedCode} · Yolcu Kodu: ${passengerCode} (UYUŞMUYOR ✕)`;
+          session.choices = buildVerifyChoices();
+          speakTurkish(choice.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
+          this.callbacks.onOpenDialogue({ ...session });
+          return;
+        }
+        if (stage === 'verify') {
+          if (choice.id === 'tag_v_try_wrong') {
+            sound.playBump();
+            session.text = choice.reply;
+            session.speakerMood = 'annoyed';
+            session.driverMood = 'shocked';
+            this.callbacks.onOpenDialogue({ ...session });
+            return;
+          }
+          if (choice.id === 'tag_v_ok' && verifyTagRideCode(expectedCode, passengerCode)) {
+            stage = 'resolved';
+            resolution = 'start';
+            ride.satisfaction = Math.min(100, ride.satisfaction + 8);
+            session.text = choice.reply;
+            session.speakerMood = 'happy';
+            session.driverMood = 'happy';
+            session.awaitingContinue = true;
+            session.continueLabel = 'YOLCULUĞU BAŞLAT';
+            speakTurkish(choice.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
+            this.callbacks.onOpenDialogue({ ...session });
+            return;
+          }
+          stage = 'resolved';
+          resolution = 'reject';
+          session.text = choice.reply;
+          session.speakerMood = choice.moodAfter;
+          session.driverMood = 'neutral';
+          session.awaitingContinue = true;
+          session.continueLabel = 'YOLCUYU REDDET';
+          speakTurkish(choice.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
+          this.callbacks.onOpenDialogue({ ...session });
+        }
+      },
+      onFreeMessage: (msg) => {
+        const digits = msg.replace(/\D/g, '');
+        if (stage === 'greeting') {
+          stage = 'verify';
+          const reply = `Tabii kaptan, uygulamadaki 4 haneli TAG kodum: ${passengerCode}.`;
+          session.text = reply;
+          session.subInfo = verifyTagRideCode(expectedCode, passengerCode)
+            ? `Beklenen: ${expectedCode} · Yolcu Kodu: ${passengerCode} (EŞLEŞTİ ✓)`
+            : `Beklenen: ${expectedCode} · Yolcu Kodu: ${passengerCode} (UYUŞMUYOR ✕)`;
+          session.choices = buildVerifyChoices();
+          speakTurkish(reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
+          this.callbacks.onOpenDialogue({ ...session });
+          return;
+        }
+        if (stage === 'verify') {
+          const lower = msg.toLocaleLowerCase('tr-TR');
+          if (verifyTagRideCode(expectedCode, passengerCode) && (digits === expectedCode || lower.includes('doğru') || lower.includes('dogru') || lower.includes('tamam') || lower.includes('başla') || lower.includes('buyur'))) {
+            stage = 'resolved';
+            resolution = 'start';
+            session.text = `Harika kaptan, kod eşleşti! ${destName} tarafına keyifle gidelim!`;
+            session.speakerMood = 'happy';
+            session.driverMood = 'happy';
+            session.awaitingContinue = true;
+            session.continueLabel = 'YOLCULUĞU BAŞLAT';
+            this.callbacks.onOpenDialogue({ ...session });
+            return;
+          }
+          if (!verifyTagRideCode(expectedCode, passengerCode) && (lower.includes('yanlış') || lower.includes('yanlis') || lower.includes('red') || lower.includes('alamam') || lower.includes('uyuş'))) {
+            stage = 'resolved';
+            resolution = 'reject';
+            session.text = 'Haklısın kaptan, benim kodum tutmuyor — yanlış araca gelmişim, kusura bakma!';
+            session.speakerMood = 'shocked';
+            session.awaitingContinue = true;
+            session.continueLabel = 'YOLCUYU REDDET';
+            this.callbacks.onOpenDialogue({ ...session });
+            return;
+          }
+          session.text = verifyTagRideCode(expectedCode, passengerCode)
+            ? `Kodum ${passengerCode} kaptan, sistemdeki ${expectedCode} ile eşleşiyor — başlatabilirsin!`
+            : `Kodum ${passengerCode} ama uygulamada ${expectedCode} yazıyor — yanlış yolcuyu reddetmelisin!`;
+          this.callbacks.onOpenDialogue({ ...session });
+        }
+      },
+      onContinue: () => {
+        this.closeDialogue();
+        if (resolution === 'start' && verifyTagRideCode(expectedCode, passengerCode)) {
+          startVerifiedRide();
+        } else {
+          rejectInvalidPassenger(
+            isCodeValid
+              ? 'TAG yolculuğu iptal edildi. Yeni çağrılara bakabilirsin.'
+              : `Yanlış kodlu yolcu (${passengerCode} ≠ ${expectedCode}) reddedildi! (+15 XP)`
+          );
+        }
+      },
+    };
+
+    this.callbacks.onOpenDialogue(session);
+  }
+
+  private openFarewellDialogue(params: {
+    arch: PassengerArchetype;
+    destName: string;
+    satisfaction: number;
+    baseFare: number;
+    tip: number;
+    totalPay: number;
+    storyRewardMoney: number;
+    storyToast?: string;
+    farewellLine: string;
+  }): void {
+    const { arch, destName, satisfaction, baseFare, tip, totalPay, storyRewardMoney, storyToast, farewellLine } = params;
+    this.dialogueActive = true;
+    this.clearInputs();
+    this.playerSpeed *= 0.15;
+
+    const mood: PortraitMood = satisfaction >= 75 ? 'happy' : satisfaction >= 48 ? 'neutral' : 'annoyed';
+    const satLabel =
+      satisfaction >= 75
+        ? `Teşekkür & Cömert Bahşiş (+₺${tip})`
+        : satisfaction >= 48
+        ? `Normal Yolculuk (Bahşiş +₺${tip})`
+        : `Yolcu Şikayeti (Düşük Memnuniyet · Bahşiş ₺${tip})`;
+    const storyLine = storyRewardMoney > 0 && storyToast ? ` · ${storyToast}` : '';
+
+    const openingText =
+      satisfaction >= 75
+        ? `${farewellLine} (Ücret: ₺${Math.round(baseFare)} + Bahşiş: ₺${tip}!)`
+        : satisfaction >= 48
+        ? `${farewellLine} (Toplam: ₺${totalPay})`
+        : `${farewellLine} (Memnuniyet düşük kaldı, toplam: ₺${totalPay})`;
+
+    speakTurkish(farewellLine, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
+
+    const choices: DialogueChoice[] =
+      satisfaction >= 48
+        ? [
+            {
+              id: 'fw_warm',
+              label: 'Rica ederim, iyi günler dilerim! Her zaman beklerim!',
+              tone: 'friendly',
+              reply: 'Çok sağ olasın kaptan, Ankara’da senin gibi şoförler hep olsun! Görüşmek üzere!',
+              moodAfter: 'happy',
+              satisfactionDelta: 0,
+            },
+            {
+              id: 'fw_ankara',
+              label: 'Güle güle, hayırlı işler — yolunuz açık olsun!',
+              tone: 'ankara',
+              reply: 'Eyvallah kaptan, sana da bol kazançlar!',
+              moodAfter: 'happy',
+              satisfactionDelta: 0,
+            },
+          ]
+        : [
+            {
+              id: 'fw_sorry',
+              label: 'Kusura bakmayın, bir dahaki sefere daha sakin ve özenli sürerim.',
+              tone: 'friendly',
+              reply: 'Anlayışın için teşekkürler kaptan, iyi çalışmalar yine de.',
+              moodAfter: 'neutral',
+              satisfactionDelta: 0,
+            },
+            {
+              id: 'fw_short',
+              label: 'Sağ salim geldik işte, iyi günler.',
+              tone: 'grumpy',
+              reply: 'İyi günler...',
+              moodAfter: 'annoyed',
+              satisfactionDelta: 0,
+            },
+          ];
+
+    const session: DialogueSession = {
+      kind: 'in_ride',
+      locationCaption: `VARIŞ: ${destName.toLocaleUpperCase('tr-TR')} · +₺${totalPay + storyRewardMoney}`,
+      speakerName: arch.name,
+      speakerPortrait: arch.portrait,
+      speakerMood: mood,
+      driverMood: satisfaction >= 48 ? 'happy' : 'neutral',
+      text: openingText,
+      subInfo: `${satLabel} · Memnuniyet: %${Math.round(satisfaction)}${storyLine}`,
+      choices,
+      allowFreeChat: true,
+      allowMultiTurn: false,
+      continueLabel: 'YOLCULUĞU BİTİR',
+      awaitingContinue: false,
+      passengerArchetype: arch,
+      onSelectChoice: (choice) => {
+        session.text = choice.reply;
+        session.speakerMood = choice.moodAfter;
+        session.awaitingContinue = true;
+        speakTurkish(choice.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
+        this.callbacks.onOpenDialogue({ ...session });
+      },
+      onFreeMessage: (msg) => {
+        const res = evaluateFreeConversation(msg, arch, {
+          phase: 'in_ride',
+          career: this.career,
+          currentDistrictName: destName,
+          destinationId: 'kizilay',
+          weather: this.weather,
+          trafficLabel: this.getTrafficLabel(),
+          satisfaction,
+          learnedResponses: this.profile.learnedResponses,
+          turnCount: 99,
+          memory: this.profile.conversationMemory[arch.id],
+        });
+        session.text = res.reply;
+        session.speakerMood = res.mood;
+        session.awaitingContinue = true;
+        speakTurkish(res.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
+        this.callbacks.onOpenDialogue({ ...session });
+      },
+      onContinue: () => {
+        this.closeDialogue();
+      },
+    };
+
+    this.callbacks.onOpenDialogue(session);
   }
 
   private completeActiveRide(): void {
@@ -3014,11 +3396,7 @@ export class GameSimulation {
         : ride.archetype.dropoffGrumpy;
 
     const tipStr = tip > 0 ? ` (Bahşiş +₺${tip})` : '';
-    this.callbacks.onToast(
-      `Hedefinize ulaştınız! ${destName} teslim +₺${totalPay}${tipStr} — ${ride.archetype.name}: "${farewell}"`,
-      'green'
-    );
-    speakTurkish(farewell, this.profile.voice.ttsEnabled, ride.archetype.portrait.gender, ride.archetype.portrait.age === 'senior');
+    this.callbacks.onToast(`${destName} teslim +₺${totalPay}${tipStr}`, 'green');
 
     if (newLevelInfo.level > prevLevel) {
       setTimeout(() => {
@@ -3026,6 +3404,7 @@ export class GameSimulation {
       }, 1500);
     }
 
+    const finishedRide = ride;
     this.activeRide = null;
     this.activeRoute = [];
     this.trimmedRoute = [];
@@ -3035,6 +3414,21 @@ export class GameSimulation {
     if (this.career === 'taxi') this.spawnWaitingPassenger(false);
     else this.populateTagOffers(this.getDesiredTagOfferCount());
     this.pushHudSnapshot();
+
+    // Automatically open a satisfaction-based Turkish farewell conversation upon arrival!
+    if (!this.dialogueActive) {
+      this.openFarewellDialogue({
+        arch: finishedRide.archetype,
+        destName,
+        satisfaction: finishedRide.satisfaction,
+        baseFare,
+        tip,
+        totalPay,
+        storyRewardMoney,
+        storyToast: completedStory?.chapter.completionToast,
+        farewellLine: farewell,
+      });
+    }
   }
 
   private updateRivalEncounter(dt: number): void {
@@ -3126,11 +3520,28 @@ export class GameSimulation {
       }
 
       const dist = Math.hypot(this.playerX - riv.carX, this.playerZ - riv.carZ);
+      // Fair non-contact separation cushion: never allow vehicle contact or ramming!
+      if (dist > 0.01 && dist < 7.5) {
+        const nx = (riv.carX - this.playerX) / dist;
+        const nz = (riv.carZ - this.playerZ) / dist;
+        const push = (7.5 - dist) * 0.65;
+        riv.carX += nx * push;
+        riv.carZ += nz * push;
+      }
       riv.distanceMeters = Math.max(0, Math.round(dist * 1.4));
-      riv.tension = Math.max(0, Math.min(100, Math.round((1 - Math.min(dist, 85) / 85) * 100)));
 
-      // Direct arcade catch! Instant money reward without any blocking popup!
-      if (dist <= 7.8) {
+      // Balanced non-contact pursuit lock: stay within fair tracking range (<= 24u) for ~3.6s — no instant capture!
+      const prevProg = riv.captureProgress ?? 0;
+      if (dist <= 24.0) {
+        riv.captureProgress = Math.min(100, prevProg + dt * 28);
+      } else if (dist > 28.0) {
+        riv.captureProgress = Math.max(0, prevProg - dt * 14);
+      } else {
+        riv.captureProgress = prevProg;
+      }
+      riv.tension = Math.round(riv.captureProgress ?? 0);
+
+      if ((riv.captureProgress ?? 0) >= 100) {
         const bonus = riv.rewardAmount ?? 150;
         this.profile.money += bonus;
         this.profile.totalEarned += bonus;
@@ -3140,13 +3551,12 @@ export class GameSimulation {
         saveProfile(this.profile);
         this.callbacks.onProfileChanged(this.profile);
         sound.playCash();
-        sound.playHorn(false);
-        this.emitFloat(`TAG YAKALANDI +₺${bonus}`, riv.carX, riv.carZ, '#28f085');
-        this.callbacks.onToast(`TAG aracını yakaladın! +₺${bonus} ödül kazandın!`, 'gold');
+        this.emitFloat(`TAG TAKİP +₺${bonus}`, riv.carX, riv.carZ, '#28f085');
+        this.callbacks.onToast(`TAG takibi tamamlandı! +₺${bonus} ödül`, 'gold');
         this.rival = null;
         this.rivalProfile = null;
         this.tagCarEdgeId = -1;
-        this.nextRivalCheckSec = this.elapsedSec + 32;
+        this.nextRivalCheckSec = this.elapsedSec + 36;
         this.pushHudSnapshot();
         return;
       }
@@ -3171,24 +3581,28 @@ export class GameSimulation {
     while (diff < -Math.PI) diff += Math.PI * 2;
     riv.carAngle += diff * Math.min(1, dt * 5.2);
 
-    const rivalBaseSpeed = this.difficulty === 'hard' ? 27.5 : this.difficulty === 'easy' ? 20.5 : 24;
-    const rubberSpeed = dist > 45 ? rivalBaseSpeed * 1.15 : rivalBaseSpeed;
-    riv.carX += Math.sin(riv.carAngle) * rubberSpeed * dt;
-    riv.carZ += Math.cos(riv.carAngle) * rubberSpeed * dt;
-
-    if (this.elapsedSec - riv.lastTauntTime > 6.5 && this.rivalProfile) {
-      riv.lastTauntTime = this.elapsedSec;
-      sound.playHorn(true);
-      const t = this.rivalProfile.taunts[Math.floor(Math.random() * this.rivalProfile.taunts.length)];
-      this.callbacks.onToast(`${riv.rivalName}: "${t}"`, 'red');
+    const rivalBaseSpeed = this.difficulty === 'hard' ? 24.5 : this.difficulty === 'easy' ? 19.0 : 21.8;
+    // Fair non-contact pursuit: keep a safe 8.5u gap so the rival taxi never rams or traps the TAG sedan!
+    const approachSpeed = dist < 9.5 ? Math.max(0, Math.abs(this.playerSpeed) * 0.85) : dist > 45 ? rivalBaseSpeed * 1.1 : rivalBaseSpeed;
+    if (dist > 8.5) {
+      riv.carX += Math.sin(riv.carAngle) * approachSpeed * dt;
+      riv.carZ += Math.cos(riv.carAngle) * approachSpeed * dt;
+    } else if (dist > 0.01) {
+      riv.carX -= (dx / dist) * (8.5 - dist) * 0.6;
+      riv.carZ -= (dz / dist) * (8.5 - dist) * 0.6;
     }
 
-    if (dist < 14) {
-      riv.tension += dt * (this.difficulty === 'hard' ? 28 : this.difficulty === 'easy' ? 17 : 22);
+    if (this.elapsedSec - riv.lastTauntTime > 12.0 && this.rivalProfile) {
+      riv.lastTauntTime = this.elapsedSec;
+      sound.playHorn(true);
+    }
+
+    if (dist < 16) {
+      riv.tension += dt * (this.difficulty === 'hard' ? 20 : this.difficulty === 'easy' ? 12 : 16);
     } else if (dist < 26) {
-      riv.tension += dt * 7;
+      riv.tension += dt * 4.5;
     } else {
-      riv.tension = Math.max(0, riv.tension - dt * 11);
+      riv.tension = Math.max(0, riv.tension - dt * 12);
     }
 
     // High tension can spook an impatient passenger into cancelling politely!
@@ -3263,15 +3677,15 @@ export class GameSimulation {
     const rx = snappedR.projX;
     const rz = snappedR.projZ;
 
-    // In Taxi mode: spawn a visible roaming green TAG vehicle on a nearby road (NO race popup!)
+    // In Taxi mode: spawn a visible roaming white TAG sedan at a fair distance (>= 46u) — NO instant capture, NO popup!
     if (this.career === 'taxi') {
-      const eid = this.pickNearbyOsmEdge(32, 85);
+      const eid = this.pickNearbyOsmEdge(46, 95);
       const edge = OSM_EDGES[eid];
       const spawnX = edge ? edge.mx : rx;
       const spawnZ = edge ? edge.mz : rz;
       const spawnAng = edge ? edge.angle : this.playerAngle;
       const rewardAmount = this.difficulty === 'hard' ? 185 : this.difficulty === 'easy' ? 120 : 150;
-      const tagRivalName = `Sivil TAG Aracı`;
+      const tagRivalName = `Beyaz TAG Aracı`;
 
       this.tagCarEdgeId = eid;
       this.tagCarForward = Math.random() > 0.5;
@@ -3289,7 +3703,8 @@ export class GameSimulation {
         carAngle: spawnAng,
         rewardAmount,
         distanceMeters: Math.round(Math.hypot(spawnX - this.playerX, spawnZ - this.playerZ) * 1.4),
-        tension: 25,
+        captureProgress: 0,
+        tension: 0,
         safeZoneX: spawnX,
         safeZoneZ: spawnZ,
         safeZoneName: '',
@@ -3297,16 +3712,16 @@ export class GameSimulation {
         openingLine: '',
         lastTauntTime: this.elapsedSec,
       };
-      sound.playPhonePing();
-      this.callbacks.onToast(`Yakında bir TAG aracı göründü! Kovalayıp yakala (+₺${rewardAmount})!`, 'gold');
+      this.callbacks.onToast(`Yakında TAG aracı göründü · Yakın takipte kal (+₺${rewardAmount})`, 'gold');
       this.pushHudSnapshot();
       return;
     }
 
-    const lines = rp.openingLinesTag;
-    const line = lines[Math.floor(Math.random() * lines.length)];
-
-    let initialTension = 42;
+    // In TAG mode: fair non-contact arcade pursuit toward Safe Zone with compact HUD indicator (NO blocking popup, NO friendly chat!)
+    const farSpawnAngle = this.playerAngle + Math.PI;
+    const rawTagRx = Math.max(WORLD_MIN_X + 20, Math.min(WORLD_MAX_X - 20, this.playerX + Math.sin(farSpawnAngle) * 42));
+    const rawTagRz = Math.max(WORLD_MIN_Z + 20, Math.min(WORLD_MAX_Z - 20, this.playerZ + Math.cos(farSpawnAngle) * 42));
+    const snappedTagR = getNearestRoadSegment(rawTagRx, rawTagRz);
 
     this.rival = {
       active: true,
@@ -3315,154 +3730,21 @@ export class GameSimulation {
       rivalName: rp.name,
       rivalTitle: rp.title,
       rivalPortrait: rp.portrait,
-      carX: rx,
-      carZ: rz,
+      carX: snappedTagR.projX,
+      carZ: snappedTagR.projZ,
       carAngle: this.playerAngle,
-      tension: initialTension,
+      tension: 18,
       safeZoneX: sz.x,
       safeZoneZ: sz.z,
       safeZoneName: sz.name,
       timeRemaining: 28,
-      openingLine: line,
+      openingLine: '',
       lastTauntTime: this.elapsedSec,
     };
 
     sound.playRivalAlert();
-    this.dialogueActive = true;
-    this.playerSpeed *= 0.35;
-    speakTurkish(line, this.profile.voice.ttsEnabled, 'm', false);
-
-    let outcomeMode: 'chase' | 'peaceful' | 'passenger_cancel' = 'chase';
-
-    const diplomaticSucceeds = Math.random() < (this.profile.tagReputation >= 4.7 ? 0.62 : 0.45);
-    const bluffSucceeds = Math.random() < 0.52;
-
-    const session: DialogueSession = {
-      kind: 'rival_intro',
-      locationCaption: `RAKİP TAKSİ KARŞILAŞMASI · ${rp.title.toLocaleUpperCase('tr-TR')}`,
-      speakerName: rp.name,
-      speakerPortrait: rp.portrait,
-      speakerMood: 'annoyed',
-      driverMood: 'shocked',
-      text: line,
-      subInfo: `Diyalogla tatlıya bağla veya yeşil ${sz.name} bölgesine uzaklaş!`,
-      tensionMeter: initialTension,
-      choices: [
-        {
-          id: 'rv_diplo',
-          label: 'Abi saygılar, çaylar benden olsun — herkes ekmeğinin peşinde!',
-          tone: 'friendly',
-          reply: diplomaticSucceeds
-            ? rp.diplomaticWinReply
-            : 'Çay kolay da bu mahallede sıra var genç! Şimdilik peşindeyim!',
-          moodAfter: diplomaticSucceeds ? 'happy' : 'smug',
-          satisfactionDelta: 0,
-          tensionDelta: diplomaticSucceeds ? -35 : -10,
-          resolvesRival: diplomaticSucceeds ? 'peaceful' : 'escape',
-        },
-        {
-          id: 'rv_bluff',
-          label: 'Yanlış anladın usta, yolcu benim dayımın oğlu — eve bırakıyorum!',
-          tone: 'funny',
-          reply: bluffSucceeds ? rp.bluffWinReply : rp.bluffFailReply,
-          moodAfter: bluffSucceeds ? 'happy' : 'annoyed',
-          satisfactionDelta: 0,
-          tensionDelta: bluffSucceeds ? -40 : 28,
-          resolvesRival: bluffSucceeds ? 'peaceful' : 'escape',
-        },
-        {
-          id: 'rv_disengage',
-          label: 'Uğraşmaya gerek yok, gaza basıp Güvenli Bölgeye uzaklaş!',
-          tone: 'accept',
-          reply: 'HEY KAÇMA BAKALIM! ANKARA KÜÇÜK, PEŞİNDEYİM!',
-          moodAfter: 'annoyed',
-          satisfactionDelta: 0,
-          tensionDelta: 10,
-          resolvesRival: 'escape',
-        },
-      ],
-      allowFreeChat: this.profile.voice.freeChatEnabled,
-      awaitingContinue: false,
-      onSelectChoice: (choice) => {
-        initialTension = Math.max(0, Math.min(95, initialTension + (choice.tensionDelta ?? 0)));
-        if (this.rival) this.rival.tension = initialTension;
-        session.tensionMeter = initialTension;
-        session.text = choice.reply;
-        session.speakerMood = choice.moodAfter;
-        session.driverMood = choice.resolvesRival === 'peaceful' ? 'happy' : 'shocked';
-        outcomeMode = choice.resolvesRival === 'peaceful' ? 'peaceful' : 'chase';
-
-        // If bluff failed and tension spiked high, nervous passenger may cancel!
-        if (outcomeMode === 'chase' && initialTension >= 68 && this.activeRide && Math.random() < 0.45) {
-          outcomeMode = 'passenger_cancel';
-        }
-        session.awaitingContinue = true;
-        speakTurkish(choice.reply, this.profile.voice.ttsEnabled, 'm', false);
-        this.callbacks.onOpenDialogue({ ...session });
-      },
-      onFreeMessage: (msg) => {
-        const res = evaluateFreeConversation(msg, PASSENGER_ARCHETYPES[0], {
-          phase: 'rival',
-          learnedResponses: this.profile.learnedResponses,
-          turnCount: 1,
-        });
-        if (res.intent === 'defuse_rival') {
-          outcomeMode = 'peaceful';
-          initialTension = 5;
-          session.driverMood = 'happy';
-        } else {
-          outcomeMode = 'chase';
-          initialTension = Math.min(85, initialTension + 15);
-          session.driverMood = 'shocked';
-        }
-        if (this.rival) this.rival.tension = initialTension;
-        session.tensionMeter = initialTension;
-        session.text = res.reply;
-        session.speakerMood = res.mood;
-        session.awaitingContinue = true;
-        speakTurkish(res.reply, this.profile.voice.ttsEnabled, 'm', false);
-        this.callbacks.onOpenDialogue({ ...session });
-      },
-      onContinue: () => {
-        this.closeDialogue();
-        if (outcomeMode === 'peaceful') {
-          const bonus = 45;
-          this.profile.money += bonus;
-          this.profile.totalEarned += bonus;
-          this.sessionEarned += bonus;
-          this.profile.xp += 35;
-          this.profile.rivalsResolvedPeacefully++;
-          saveProfile(this.profile);
-          this.callbacks.onProfileChanged(this.profile);
-          sound.playCash();
-          this.emitFloat(`TATLIYA BAĞLANDI +₺${bonus}`, this.playerX, this.playerZ, '#3bf279');
-          this.rival = null;
-          this.rivalProfile = null;
-          this.callbacks.onRivalOutcome({
-            won: true,
-            peaceful: true,
-            title: 'TATLI DİLLE ÇÖZÜLDÜ!',
-            message: `${rp.name} güldü ve yol verdi! Ankara usulü diplomasi kazandı.`,
-            bonusOrFine: bonus,
-            rival: rp,
-          });
-          this.pushHudSnapshot();
-          return;
-        }
-
-        if (outcomeMode === 'passenger_cancel' && this.activeRide) {
-          const pName = this.activeRide.archetype.name;
-          this.activeRide = null;
-          this.callbacks.onToast(`${pName} gerilip yolculuğu iptal etti! Şimdi yeşil ${sz.name} bölgesine uzaklaş!`, 'red');
-        } else if (this.activeRide) {
-          this.callbacks.onToast(`${this.activeRide.archetype.name}: "${this.activeRide.archetype.rivalReaction}"`, 'gold');
-        } else {
-          this.callbacks.onToast(`Yeşil ${sz.name} bölgesine ulaşarak ${rp.name}'yi atlat!`, 'red');
-        }
-      },
-    };
-
-    this.callbacks.onOpenDialogue(session);
+    this.callbacks.onToast(`Rakip taksi peşinde! Güvenli bölge: ${sz.name}`, 'red');
+    this.pushHudSnapshot();
   }
 
   private isRushHour(): boolean {
@@ -3502,8 +3784,8 @@ export class GameSimulation {
       }
     }
 
-    // Preserve minimal, breezy traffic across ALL hours of the day (never flood streets during rush hour!)
-    const baseTraffic = this.difficulty === 'easy' ? 3 : this.difficulty === 'hard' ? 7 : 5;
+    // Balanced NPC traffic (5/7/9 vehicles) across all hours — smooth flow with zero congestion!
+    const baseTraffic = this.difficulty === 'easy' ? 5 : this.difficulty === 'hard' ? 9 : 7;
     if (curHr === 6 && this.lastRushAnnounced !== 'morning') {
       this.lastRushAnnounced = 'morning';
       this.syncTrafficPool(baseTraffic + 1);
