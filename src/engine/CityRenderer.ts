@@ -79,13 +79,26 @@ export interface WorldRenderInput {
   routeColor: string;
   rivalCar: { x: number; z: number; angle: number; isTagRival?: boolean } | null;
   safeZone: { x: number; z: number; radius: number } | null;
+  paused?: boolean;
 }
+
+export type GraphicsQualityTier = 'high' | 'medium' | 'low';
 
 interface TrafficLightMeshGroup {
   node: TrafficLightNode;
   nsBulb: THREE.MeshBasicMaterial;
   ewBulb: THREE.MeshBasicMaterial;
+  lastNsGreen?: boolean;
 }
+
+const TL_GREEN_COLOR = new THREE.Color('#28e865');
+const TL_RED_COLOR = new THREE.Color('#ff3b30');
+const POLICE_BLUE_ON = new THREE.Color('#38b6ff');
+const POLICE_BLUE_OFF = new THREE.Color('#123e8a');
+const POLICE_RED_ON = new THREE.Color('#ff3344');
+const POLICE_RED_OFF = new THREE.Color('#7a1622');
+const RIVAL_TAG_COLOR = new THREE.Color('#22c55e');
+const RIVAL_TAXI_COLOR = new THREE.Color('#ff3b30');
 
 interface PassengerVisual {
   group: THREE.Group;
@@ -1121,6 +1134,7 @@ export class CityRenderer {
   // Dynamic Open-World Chunk Streaming + 20 Landmark Handles
   private worldRoot = new THREE.Group();
   private loadedChunks = new Map<string, LoadedChunk>();
+  private pendingChunkQueue: Array<{ key: string; cx: number; cz: number; lod: 'high' | 'low'; dist2: number }> = [];
   private lastChunkKey = '';
   private loadedLandmarks = new Map<string, LandmarkRenderHandle>();
   private lastLandmarkCheckX = 99999;
@@ -1170,31 +1184,50 @@ export class CityRenderer {
 
   // Mobile Adaptive Performance & Zero-GC Scratch Pool
   private readonly isMobileTouch: boolean;
+  private readonly nativeDpr: number;
+  private readonly minDpr: number;
   private readonly maxDpr: number;
   private currentDpr: number;
+  private qualityTier: GraphicsQualityTier = 'high';
   private frameTimeEmaMs = 16.6;
+  private p95FrameMs = 16.6;
+  private readonly frameTimeRing = new Float32Array(60);
+  private frameRingIdx = 0;
+  private frameRingFilled = 0;
   private adaptiveFrameCount = 0;
+  private slowWindowStreak = 0;
+  private fastWindowStreak = 0;
+  private lastDprChangeMs = 0;
   private lowPerfMode = false;
   private contextLost = false;
   private lastViewportW = 390;
   private lastViewportH = 780;
   private lastLightingMinutes = -999;
   private lastLightingWeather: WeatherMood | null = null;
+  private lastTrafficLightUpdateSec = -1;
+  private lastDestColor = '';
+  private smoothedCamDt = 1 / 60;
   private readonly tmpVecA = new THREE.Vector3();
   private readonly tmpVecB = new THREE.Vector3();
   private readonly tmpBgColor = new THREE.Color();
+  private readonly tmpTrafficIds = new Set<number>();
+  private readonly tmpPassengerUids = new Set<string>();
 
   constructor(container: HTMLElement) {
     this.textures = getComicTextureLibrary();
     this.isMobileTouch =
       typeof window !== 'undefined' &&
       (('ontouchstart' in window) || (navigator.maxTouchPoints ?? 0) > 0);
-    const nativeDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    this.maxDpr = Math.min(nativeDpr, this.isMobileTouch ? 1.65 : 2.0);
-    this.currentDpr = Math.min(nativeDpr, this.isMobileTouch ? 1.35 : 1.75);
+    const nativeDpr = typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1;
+    this.nativeDpr = nativeDpr;
+    // Preserve crisp visuals on high-DPI phones: cap at 2.0x and never drop below 1.25x on HiDPI (1.0x on 1x displays)
+    this.maxDpr = Math.min(nativeDpr, 2.0);
+    this.minDpr = nativeDpr >= 1.5 ? Math.min(nativeDpr, 1.25) : 1.0;
+    this.currentDpr = Math.min(this.maxDpr, this.isMobileTouch ? Math.max(this.minDpr, 1.75) : 2.0);
+    this.qualityTier = this.currentDpr >= Math.min(nativeDpr, 1.65) ? 'high' : 'medium';
 
     this.renderer = new THREE.WebGLRenderer({
-      antialias: !this.isMobileTouch || nativeDpr <= 1.5,
+      antialias: true,
       powerPreference: 'high-performance',
       alpha: false,
       stencil: false,
@@ -1204,6 +1237,22 @@ export class CityRenderer {
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.domElement.style.imageRendering = 'auto';
+
+    // Boost anisotropic filtering within GPU hardware limits so oblique 2.5D roads & facades stay razor sharp
+    const maxAniso = Math.min(8, Math.max(4, this.renderer.capabilities.getMaxAnisotropy()));
+    for (const tex of [
+      this.textures.roadAsphalt,
+      this.textures.roadIntersection,
+      this.textures.sidewalk,
+      this.textures.urbanGroundTile,
+      this.textures.parkTile,
+    ]) {
+      tex.anisotropy = maxAniso;
+    }
+    for (const bset of this.textures.buildingSets) {
+      if (bset.wall.map) bset.wall.map.anisotropy = maxAniso;
+      if (bset.roof.map) bset.roof.map.anisotropy = maxAniso;
+    }
     this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.contextLost = true;
@@ -1483,23 +1532,76 @@ export class CityRenderer {
     this.renderer.setSize(w, h, false);
   }
 
-  private updateAdaptiveResolution(dtSec: number): void {
-    const frameMs = Math.min(80, Math.max(4, dtSec * 1000));
-    this.frameTimeEmaMs = this.frameTimeEmaMs * 0.92 + frameMs * 0.08;
+  private getTargetDprForTier(tier: GraphicsQualityTier): number {
+    if (tier === 'high') {
+      return Number(Math.min(this.maxDpr, this.isMobileTouch ? Math.max(this.minDpr, 1.85) : 2.0).toFixed(2));
+    }
+    if (tier === 'medium') {
+      return Number(Math.max(this.minDpr, Math.min(this.maxDpr, 1.5)).toFixed(2));
+    }
+    return Number(this.minDpr.toFixed(2));
+  }
+
+  private updateAdaptiveResolution(dtSec: number, paused?: boolean): void {
+    if (paused) return;
+    const rawMs = dtSec * 1000;
+    // Ignore tab-resume or modal-transition outlier frames so they never trigger unnecessary quality drops
+    if (rawMs > 90 || rawMs < 2) return;
+
+    this.frameTimeEmaMs = this.frameTimeEmaMs * 0.94 + rawMs * 0.06;
+    this.frameTimeRing[this.frameRingIdx] = rawMs;
+    this.frameRingIdx = (this.frameRingIdx + 1) % this.frameTimeRing.length;
+    if (this.frameRingFilled < this.frameTimeRing.length) this.frameRingFilled++;
+
     this.adaptiveFrameCount++;
-    if (this.adaptiveFrameCount < 45) return;
+    if (this.adaptiveFrameCount < 90) return;
     this.adaptiveFrameCount = 0;
 
-    let nextDpr = this.currentDpr;
-    if (this.frameTimeEmaMs > 26 && this.currentDpr > 0.85) {
-      nextDpr = Math.max(0.85, Number((this.currentDpr - 0.15).toFixed(2)));
-      this.lowPerfMode = true;
-    } else if (this.frameTimeEmaMs < 18.5 && this.currentDpr < this.maxDpr) {
-      nextDpr = Math.min(this.maxDpr, Number((this.currentDpr + 0.1).toFixed(2)));
-      if (nextDpr >= 1.15) this.lowPerfMode = false;
+    // Compute P95 frame time over the last 60 frames
+    const sampleCount = this.frameRingFilled;
+    if (sampleCount > 0) {
+      const sorted = Array.from(this.frameTimeRing.subarray(0, sampleCount)).sort((a, b) => a - b);
+      this.p95FrameMs = sorted[Math.min(sampleCount - 1, Math.floor(sampleCount * 0.95))];
     }
 
+    // Hysteresis: require sustained frame pressure before stepping down, and sustained smoothness before stepping up
+    const isSlow = this.frameTimeEmaMs > (this.qualityTier === 'high' ? 22.5 : 31.0);
+    const isFast = this.frameTimeEmaMs < (this.qualityTier === 'low' ? 21.0 : 17.8);
+
+    if (isSlow) {
+      this.slowWindowStreak++;
+      this.fastWindowStreak = 0;
+    } else if (isFast) {
+      this.fastWindowStreak++;
+      this.slowWindowStreak = 0;
+    } else {
+      this.slowWindowStreak = 0;
+      this.fastWindowStreak = 0;
+    }
+
+    let nextTier: GraphicsQualityTier = this.qualityTier;
+    if (this.slowWindowStreak >= 2) {
+      this.slowWindowStreak = 0;
+      if (this.qualityTier === 'high') nextTier = 'medium';
+      else if (this.qualityTier === 'medium') nextTier = 'low';
+    } else if (this.fastWindowStreak >= 4) {
+      this.fastWindowStreak = 0;
+      if (this.qualityTier === 'low') nextTier = 'medium';
+      else if (this.qualityTier === 'medium') nextTier = 'high';
+    }
+
+    if (nextTier === this.qualityTier) return;
+    const nowMs = performance.now();
+    // Enforce >= 6s cooldown between WebGL framebuffer reallocations to prevent resize stutter
+    if (nowMs - this.lastDprChangeMs < 6000) return;
+
+    this.qualityTier = nextTier;
+    this.lowPerfMode = nextTier === 'low';
+    this.lastLightingMinutes = -999; // Refresh fog distance for new quality tier
+
+    const nextDpr = this.getTargetDprForTier(nextTier);
     if (Math.abs(nextDpr - this.currentDpr) >= 0.04) {
+      this.lastDprChangeMs = nowMs;
       this.currentDpr = nextDpr;
       this.renderer.setPixelRatio(this.currentDpr);
       this.renderer.setSize(this.lastViewportW, this.lastViewportH, false);
@@ -1539,38 +1641,71 @@ export class CityRenderer {
   // ==================== DYNAMIC CHUNK STREAMING & LOD ====================
   private updateStreamedChunks(playerX: number, playerZ: number): void {
     const { cx: pcx, cz: pcz, key } = getChunkCoords(playerX, playerZ);
-    if (key === this.lastChunkKey) return;
-    this.lastChunkKey = key;
+    const isInitialBootstrap = this.loadedChunks.size === 0;
 
-    const needed = new Map<string, { cx: number; cz: number; lod: 'high' | 'low' }>();
-    const pruneCorners = this.isMobileTouch || this.lowPerfMode;
-    for (let dx = -2; dx <= 2; dx++) {
-      for (let dz = -2; dz <= 2; dz++) {
-        // Skip 4 far beyond-fog diagonal corner chunks on mobile/low-perf devices (-16% chunk RAM & draw calls!)
-        if (pruneCorners && Math.abs(dx) === 2 && Math.abs(dz) === 2) continue;
-        const cheb = Math.max(Math.abs(dx), Math.abs(dz));
-        const cx = pcx + dx;
-        const cz = pcz + dz;
-        needed.set(`${cx},${cz}`, { cx, cz, lod: cheb <= 1 ? 'high' : 'low' });
+    if (key !== this.lastChunkKey) {
+      this.lastChunkKey = key;
+
+      const needed = new Map<string, { cx: number; cz: number; lod: 'high' | 'low'; dist2: number }>();
+      const pruneCorners = this.isMobileTouch || this.qualityTier !== 'high';
+      for (let dx = -2; dx <= 2; dx++) {
+        for (let dz = -2; dz <= 2; dz++) {
+          // Skip 4 far beyond-fog diagonal corner chunks on mobile or medium/low tiers (-16% chunk RAM & draw calls!)
+          if (pruneCorners && Math.abs(dx) === 2 && Math.abs(dz) === 2) continue;
+          const cheb = Math.max(Math.abs(dx), Math.abs(dz));
+          const cx = pcx + dx;
+          const cz = pcz + dz;
+          needed.set(`${cx},${cz}`, { cx, cz, lod: cheb <= 1 ? 'high' : 'low', dist2: dx * dx + dz * dz });
+        }
+      }
+
+      // Immediately unload chunks that left the streaming window (keep existing chunks with old LOD visible until replaced!)
+      for (const [k, chunk] of this.loadedChunks) {
+        if (!needed.has(k)) {
+          this.disposeChunk(chunk);
+          this.loadedChunks.delete(k);
+        }
+      }
+
+      // Build distance-sorted streaming queue (nearest chunks load first!)
+      this.pendingChunkQueue.length = 0;
+      for (const [k, req] of needed) {
+        const existing = this.loadedChunks.get(k);
+        if (existing && existing.lod === req.lod) continue;
+        this.pendingChunkQueue.push({ key: k, cx: req.cx, cz: req.cz, lod: req.lod, dist2: req.dist2 });
+      }
+      this.pendingChunkQueue.sort((a, b) => a.dist2 - b.dist2);
+
+      // On first frame only, synchronously load immediate 3x3 high-detail core so initial view is instant & complete
+      if (isInitialBootstrap) {
+        while (this.pendingChunkQueue.length > 0 && this.pendingChunkQueue[0].dist2 <= 2) {
+          const item = this.pendingChunkQueue.shift()!;
+          const data = getChunkData(item.cx, item.cz);
+          const built = this.buildChunkMesh(item.cx, item.cz, item.lod, data);
+          this.worldRoot.add(built.group);
+          this.loadedChunks.set(item.key, built);
+        }
+        return;
       }
     }
 
-    // Unload distant or outdated-LOD chunks
-    for (const [k, chunk] of this.loadedChunks) {
-      const req = needed.get(k);
-      if (!req || req.lod !== chunk.lod) {
-        this.disposeChunk(chunk);
-        this.loadedChunks.delete(k);
+    // Time-budgeted incremental streaming: build at most 1 chunk per frame (<= 4ms budget) to eliminate frame hitches!
+    if (this.pendingChunkQueue.length === 0) return;
+    const t0 = performance.now();
+    let builtThisFrame = 0;
+    while (this.pendingChunkQueue.length > 0 && builtThisFrame < 1) {
+      const item = this.pendingChunkQueue.shift()!;
+      const existing = this.loadedChunks.get(item.key);
+      if (existing && existing.lod === item.lod) continue;
+      const data = getChunkData(item.cx, item.cz);
+      const built = this.buildChunkMesh(item.cx, item.cz, item.lod, data);
+      if (existing) {
+        this.disposeChunk(existing);
       }
-    }
-
-    // Load missing chunks
-    for (const [k, req] of needed) {
-      if (this.loadedChunks.has(k)) continue;
-      const data = getChunkData(req.cx, req.cz);
-      const built = this.buildChunkMesh(req.cx, req.cz, req.lod, data);
       this.worldRoot.add(built.group);
-      this.loadedChunks.set(k, built);
+      this.loadedChunks.set(item.key, built);
+      builtThisFrame++;
+      if (performance.now() - t0 > 4.0) break;
     }
   }
 
@@ -1772,6 +1907,10 @@ export class CityRenderer {
       this.createInstancedBatch(LAMP_ARM_GEO, LAMP_POST_MAT, lampArmMats, group, disposableInstanced);
       this.createInstancedBatch(LAMP_BULB_GEO, LAMP_BULB_MAT, lampBulbMats, group, disposableInstanced);
 
+      const tlPoleMats: THREE.Matrix4[] = [];
+      const tlArmMats: THREE.Matrix4[] = [];
+      const tlHousingMats: THREE.Matrix4[] = [];
+
       for (const tl of data.trafficLights) {
         const adj = OSM_ADJ[tl.nodeId] ?? [];
         const hubR = getNodeHubRadius(tl.nodeId);
@@ -1825,27 +1964,30 @@ export class CityRenderer {
           }
           if (!validSpot) return;
           const py = getAnkaraElevation(px, pz);
-          const rig = new THREE.Group();
-          rig.position.set(px, py, pz);
           // Orient cantilevered arm & signal head cleanly facing inward toward the intersection road center!
-          rig.rotation.y = Math.atan2(tl.x - px, tl.z - pz);
+          const rotY = Math.atan2(tl.x - px, tl.z - pz);
+          const sinY = Math.sin(rotY);
+          const cosY = Math.cos(rotY);
 
-          const pole = new THREE.Mesh(TL_POLE_GEO, POLE_MAT);
-          pole.position.y = 2.9;
-          const arm = new THREE.Mesh(LAMP_ARM_GEO, POLE_MAT);
-          arm.position.set(0, 5.55, 0.65);
-          const housing = new THREE.Mesh(TL_BOX_GEO, INK_MAT);
-          housing.position.set(0, 5.25, 1.25);
+          // GPU-instance static pole, arm, and housing to cut traffic light draw calls by 75%
+          pushMatrix(tlPoleMats, px, py + 2.9, pz, rotY, 1, 1, 1);
+          pushMatrix(tlArmMats, px + sinY * 0.65, py + 5.55, pz + cosY * 0.65, rotY, 1, 1, 1);
+          pushMatrix(tlHousingMats, px + sinY * 1.25, py + 5.25, pz + cosY * 1.25, rotY, 1, 1, 1);
+
           const bulb = new THREE.Mesh(TL_BULB_GEO, bulbMat);
-          bulb.position.set(0, 5.25, 1.52);
-          rig.add(pole, arm, housing, bulb);
-          group.add(rig);
+          bulb.position.set(px + sinY * 1.52, py + 5.25, pz + cosY * 1.52);
+          bulb.rotation.y = rotY;
+          group.add(bulb);
         };
 
         placeSidewalkSignal(cornerA, nsBulb);
         placeSidewalkSignal(cornerB, ewBulb);
         trafficLights.push({ node: tl, nsBulb, ewBulb });
       }
+
+      this.createInstancedBatch(TL_POLE_GEO, POLE_MAT, tlPoleMats, group, disposableInstanced);
+      this.createInstancedBatch(LAMP_ARM_GEO, POLE_MAT, tlArmMats, group, disposableInstanced);
+      this.createInstancedBatch(TL_BOX_GEO, INK_MAT, tlHousingMats, group, disposableInstanced);
 
       for (const e of data.streetSignEdges) {
         const nx = Math.cos(e.angle);
@@ -2496,7 +2638,7 @@ export class CityRenderer {
     }
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.copy(this.tmpBgColor);
-      const perfScale = this.lowPerfMode ? 0.84 : 1.0;
+      const perfScale = this.qualityTier === 'low' ? 0.84 : this.qualityTier === 'medium' ? 0.93 : 1.0;
       this.scene.fog.near = (weather === 'ayaz' ? 145 : weather === 'rain' ? 150 : 185) * perfScale;
       this.scene.fog.far = (weather === 'ayaz' ? 360 : weather === 'rain' ? 370 : 460) * perfScale;
     }
@@ -2509,19 +2651,29 @@ export class CityRenderer {
     LAMP_BULB_MAT.emissiveIntensity = Math.max(0.18, nightFactor * 1.4);
     const beamOpacity = Math.max(0.08, Math.min(0.75, nightFactor * 0.82));
     if (this.playerCarMesh) {
-      const b = this.playerCarMesh.getObjectByName('headlightBeam') as THREE.Mesh | undefined;
+      let b = this.playerCarMesh.userData.headlightBeam as THREE.Mesh | null | undefined;
+      if (b === undefined) {
+        b = (this.playerCarMesh.getObjectByName('headlightBeam') as THREE.Mesh | undefined) ?? null;
+        this.playerCarMesh.userData.headlightBeam = b;
+      }
       if (b && b.material instanceof THREE.MeshBasicMaterial) b.material.opacity = beamOpacity;
     }
     for (const mesh of this.trafficMeshes.values()) {
-      const b = mesh.getObjectByName('headlightBeam') as THREE.Mesh | undefined;
+      let b = mesh.userData.headlightBeam as THREE.Mesh | null | undefined;
+      if (b === undefined) {
+        b = (mesh.getObjectByName('headlightBeam') as THREE.Mesh | undefined) ?? null;
+        mesh.userData.headlightBeam = b;
+      }
       if (b && b.material instanceof THREE.MeshBasicMaterial) b.material.opacity = beamOpacity * 0.75;
     }
   }
 
   private syncTraffic(cars: TrafficCarRenderState[], elapsedSec: number): void {
-    const activeIds = new Set<number>();
+    const activeIds = this.tmpTrafficIds;
+    activeIds.clear();
     const flashOn = Math.floor(elapsedSec * 7.5) % 2 === 0;
-    for (const car of cars) {
+    for (let i = 0; i < cars.length; i++) {
+      const car = cars[i];
       activeIds.add(car.id);
       let mesh = this.trafficMeshes.get(car.id);
       if (!mesh) {
@@ -2533,6 +2685,11 @@ export class CityRenderer {
           this.textures,
           Boolean(car.isPolice)
         );
+        mesh.userData.headlightBeam = (mesh.getObjectByName('headlightBeam') as THREE.Mesh | undefined) ?? null;
+        if (car.isPolice) {
+          mesh.userData.policeBlue = (mesh.getObjectByName('policeBlueBeacon') as THREE.Mesh | undefined) ?? null;
+          mesh.userData.policeRed = (mesh.getObjectByName('policeRedBeacon') as THREE.Mesh | undefined) ?? null;
+        }
         if (car.familiarLabel) {
           const nameplate = new THREE.Sprite(
             new THREE.SpriteMaterial({
@@ -2550,13 +2707,13 @@ export class CityRenderer {
         this.trafficMeshes.set(car.id, mesh);
       }
       if (car.isPolice) {
-        const b = mesh.getObjectByName('policeBlueBeacon') as THREE.Mesh | undefined;
-        const r = mesh.getObjectByName('policeRedBeacon') as THREE.Mesh | undefined;
+        const b = mesh.userData.policeBlue as THREE.Mesh | null | undefined;
+        const r = mesh.userData.policeRed as THREE.Mesh | null | undefined;
         if (b && b.material instanceof THREE.MeshBasicMaterial) {
-          b.material.color.set(flashOn ? '#38b6ff' : '#123e8a');
+          b.material.color.copy(flashOn ? POLICE_BLUE_ON : POLICE_BLUE_OFF);
         }
         if (r && r.material instanceof THREE.MeshBasicMaterial) {
-          r.material.color.set(flashOn ? '#7a1622' : '#ff3344');
+          r.material.color.copy(flashOn ? POLICE_RED_OFF : POLICE_RED_ON);
         }
       }
       const y = getAnkaraElevation(car.x, car.z) + 0.14;
@@ -2572,6 +2729,7 @@ export class CityRenderer {
   }
 
   private syncPedestrians(peds: PedestrianRenderState[]): void {
+    if (peds.length === 0 && this.pedMeshes.size === 0) return;
     const active = new Set<number>();
     for (const p of peds) {
       active.add(p.id);
@@ -2596,8 +2754,10 @@ export class CityRenderer {
   }
 
   private syncWaitingPassengers(passengers: WaitingPassenger[], elapsedSec: number): void {
-    const active = new Set<string>();
-    for (const wp of passengers) {
+    const active = this.tmpPassengerUids;
+    active.clear();
+    for (let i = 0; i < passengers.length; i++) {
+      const wp = passengers[i];
       active.add(wp.uid);
       let vis = this.passengerVisuals.get(wp.uid);
       if (!vis) {
@@ -2742,7 +2902,7 @@ export class CityRenderer {
 
   render(input: WorldRenderInput): void {
     if (this.contextLost) return;
-    this.updateAdaptiveResolution(input.dt || 0.016);
+    this.updateAdaptiveResolution(input.dt || 0.016, input.paused);
     this.ensurePlayerMesh(input.vehicle, input.career, input.customization);
     this.updateLighting(input.timeMinutes, input.weather);
 
@@ -2785,7 +2945,11 @@ export class CityRenderer {
       const reach = 0.78 + flash * 0.34;
       this.headlightFlashGroup.scale.set(0.92 + flash * 0.14, 1, reach);
       if (this.playerCarMesh) {
-        const b = this.playerCarMesh.getObjectByName('headlightBeam') as THREE.Mesh | undefined;
+        let b = this.playerCarMesh.userData.headlightBeam as THREE.Mesh | null | undefined;
+        if (b === undefined) {
+          b = (this.playerCarMesh.getObjectByName('headlightBeam') as THREE.Mesh | undefined) ?? null;
+          this.playerCarMesh.userData.headlightBeam = b;
+        }
         if (b && b.material instanceof THREE.MeshBasicMaterial) {
           b.material.opacity = Math.max(b.material.opacity, flash * 0.95);
         }
@@ -2794,12 +2958,19 @@ export class CityRenderer {
       this.headlightFlashGroup.visible = false;
     }
 
-    // 3. Animate loaded chunk traffic lights
-    for (const ch of this.loadedChunks.values()) {
-      for (const tl of ch.trafficLights) {
-        const st = getTrafficLightState(tl.node, input.elapsedSec);
-        tl.nsBulb.color.set(st.nsGreen ? '#28e865' : '#ff3b30');
-        tl.ewBulb.color.set(st.ewGreen ? '#28e865' : '#ff3b30');
+    // 3. Animate loaded chunk traffic lights at 5 Hz (only update GPU color uniform on actual phase flip!)
+    if (input.elapsedSec - this.lastTrafficLightUpdateSec >= 0.2 || this.lastTrafficLightUpdateSec < 0) {
+      this.lastTrafficLightUpdateSec = input.elapsedSec;
+      for (const ch of this.loadedChunks.values()) {
+        for (let i = 0; i < ch.trafficLights.length; i++) {
+          const tl = ch.trafficLights[i];
+          const st = getTrafficLightState(tl.node, input.elapsedSec);
+          if (tl.lastNsGreen !== st.nsGreen) {
+            tl.lastNsGreen = st.nsGreen;
+            tl.nsBulb.color.copy(st.nsGreen ? TL_GREEN_COLOR : TL_RED_COLOR);
+            tl.ewBulb.color.copy(st.ewGreen ? TL_GREEN_COLOR : TL_RED_COLOR);
+          }
+        }
       }
     }
 
@@ -2827,10 +2998,14 @@ export class CityRenderer {
       this.rivalTaxiMesh.visible = !isTagRival;
       this.rivalTagMesh.visible = isTagRival;
       if (this.rivalRing.material instanceof THREE.MeshBasicMaterial) {
-        this.rivalRing.material.color.set(isTagRival ? '#22c55e' : '#ff3b30');
+        this.rivalRing.material.color.copy(isTagRival ? RIVAL_TAG_COLOR : RIVAL_TAXI_COLOR);
       }
       if (isTagRival) {
-        const badge = this.rivalTagMesh.getObjectByName('tagOverheadBadge');
+        let badge = this.rivalTagMesh.userData.tagOverheadBadge as THREE.Object3D | null | undefined;
+        if (badge === undefined) {
+          badge = this.rivalTagMesh.getObjectByName('tagOverheadBadge') ?? null;
+          this.rivalTagMesh.userData.tagOverheadBadge = badge;
+        }
         if (badge) badge.position.y = 3.35 + Math.sin(input.elapsedSec * 5.2) * 0.22;
       }
       const ry = getAnkaraElevation(input.rivalCar.x, input.rivalCar.z) + 0.16;
@@ -2846,8 +3021,11 @@ export class CityRenderer {
       const dy = getAnkaraElevation(input.destination.x, input.destination.z);
       this.destBeacon.visible = true;
       this.destBeacon.position.set(input.destination.x, dy, input.destination.z);
-      this.destRingMat.color.set(input.destination.color);
-      this.destPillarMat.color.set(input.destination.color);
+      if (this.lastDestColor !== input.destination.color) {
+        this.lastDestColor = input.destination.color;
+        this.destRingMat.color.set(input.destination.color);
+        this.destPillarMat.color.set(input.destination.color);
+      }
       const dp = 1 + Math.sin(input.elapsedSec * 5) * 0.1;
       this.destBeacon.scale.set(dp, 1, dp);
     } else {
@@ -2864,9 +3042,10 @@ export class CityRenderer {
       this.safeZoneBeacon.visible = false;
     }
 
-    // Route-guided roof navigation arrow: points where the player should drive NEXT along the active GPS route,
-    // and hides completely whenever no journey / GPS destination / safe-zone route is active!
-    const dt = Math.min(0.05, Math.max(0.001, input.dt || 0.016));
+    // Smooth frame-paced dt for jitter-free 2.5D camera & roof arrow tracking on mobile 30/60/120Hz displays
+    const rawDt = Math.min(0.05, Math.max(0.004, input.dt || 0.016));
+    this.smoothedCamDt = this.smoothedCamDt * 0.72 + rawDt * 0.28;
+    const dt = this.smoothedCamDt;
     const guideTarget = this.computeNextRouteGuidePoint(input);
     if (guideTarget) {
       const dx = guideTarget.x - input.playerX;
@@ -2975,12 +3154,40 @@ export class CityRenderer {
     };
   }
 
-  getPerformanceStats(): { dpr: number; emaFrameMs: number; lowPerfMode: boolean; drawCalls: number } {
+  getPerformanceStats(): {
+    fps: number;
+    emaFrameMs: number;
+    p95FrameMs: number;
+    dpr: number;
+    nativeDpr: number;
+    minDpr: number;
+    maxDpr: number;
+    qualityTier: GraphicsQualityTier;
+    lowPerfMode: boolean;
+    drawCalls: number;
+    triangles: number;
+    renderWidth: number;
+    renderHeight: number;
+    loadedChunks: number;
+    pendingChunks: number;
+  } {
+    const ema = Math.max(1, this.frameTimeEmaMs);
     return {
+      fps: Number((1000 / ema).toFixed(1)),
+      emaFrameMs: Number(ema.toFixed(1)),
+      p95FrameMs: Number(this.p95FrameMs.toFixed(1)),
       dpr: this.currentDpr,
-      emaFrameMs: Number(this.frameTimeEmaMs.toFixed(1)),
+      nativeDpr: this.nativeDpr,
+      minDpr: this.minDpr,
+      maxDpr: this.maxDpr,
+      qualityTier: this.qualityTier,
       lowPerfMode: this.lowPerfMode,
       drawCalls: this.renderer.info.render.calls,
+      triangles: this.renderer.info.render.triangles,
+      renderWidth: this.renderer.domElement.width,
+      renderHeight: this.renderer.domElement.height,
+      loadedChunks: this.loadedChunks.size,
+      pendingChunks: this.pendingChunkQueue.length,
     };
   }
 

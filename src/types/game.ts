@@ -435,6 +435,8 @@ export interface ActiveRide {
   estimatedArrivalSec?: number;
   elapsedRideSec?: number;
   delayWarningShown?: boolean;
+  greetingDialogShown?: boolean;
+  completed?: boolean;
 }
 
 export interface TagRideOffer {

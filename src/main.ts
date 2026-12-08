@@ -492,6 +492,10 @@ function bootstrap(): void {
     if (inGame) sim.saveCurrentProgress();
   });
 
+  // Lightweight read-only performance diagnostic helper for mobile/desktop profiling
+  (window as unknown as { __angaraPerf?: () => ReturnType<typeof sim.renderer.getPerformanceStats> }).__angaraPerf =
+    () => sim.renderer.getPerformanceStats();
+
   // Render initial Ankara 2.5D backdrop & smoothly dismiss loading screen
   sim.renderer.render({
     dt: 0.016,
