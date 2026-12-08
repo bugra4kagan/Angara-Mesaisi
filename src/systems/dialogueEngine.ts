@@ -764,72 +764,8 @@ export function evaluateFreeConversation(
     return finish(pickFresh(pool, seed, used), 'chat', 'rude', 'annoyed', -16);
   }
 
-  // 5. Direct follow-up answers to the passenger's previous question (yes / no / short replies!)
-  const isShortAffirm =
-    norm.length <= 28 &&
-    hasAny(norm, ['evet', 'aynen', 'tabi', 'tabii', 'kesinlikle', 'dogru', 'olur', 'valla', 'he', 'bence de', 'haklisin', 'aynen oyle', 'katiliyorum', 'yes', 'sure']);
-  const isShortDeny =
-    norm.length <= 28 &&
-    hasAny(norm, ['hayir', 'yok', 'degil', 'sanmam', 'bilmem', 'pek degil', 'fark etmez', 'hic', 'no']);
-  const isTurnBackQuestion =
-    norm.length <= 32 && hasAny(norm, ['ya sen', 'peki sen', 'sen?', 'senin', 'sende', 'hangisi', 'nerede', 'neden']);
-
-  if (context.pendingQuestionTopic && (isShortAffirm || isShortDeny || isTurnBackQuestion)) {
-    const t = context.pendingQuestionTopic;
-    const followUps: Record<string, CandidateReply[]> = {
-      food: isShortDeny
-        ? [
-            { key: 'fu_fd_no1', text: 'Haha tok musun kaptan? Benim midem kazındı valla, inince bir simit kapayım bari! Çayı şekerli mi içersin şekersiz mi?', followUpTopic: 'food' },
-            { key: 'fu_fd_no2', text: 'İyi irade varmış sende! Ben Aspava kokusu duyunca dayanamıyorum. Peki Kızılay’da favori bir çay ocağın var mı?', followUpTopic: 'ankara' },
-          ]
-        : [
-            { key: 'fu_fd_yes1', text: 'İşte aradığım damak tadı! Esat’ta gece dumanı tüten soslu dürüm üstüne irmik helvası... Şimdi sen de acıktın değil mi?', followUpTopic: 'food' },
-            { key: 'fu_fd_yes2', text: 'Ağzının tadını biliyorsun kaptan! Bir gün mesai çıkışında denk gelirsek çaylar benden olsun. Peki yolda müzik açar mısın genelde?', followUpTopic: 'music' },
-          ],
-      football: isShortDeny
-        ? [
-            { key: 'fu_fb_no1', text: 'Anladım kaptan, kafa rahat o zaman! Maç akşamı kalabalıktan kaçmak en iyisi. Peki müzik dinler misin yolda?', followUpTopic: 'music' },
-          ]
-        : [
-            { key: 'fu_fb_yes1', text: 'Harikasın be! Başkent tribünü gibisi yok gerçekten. Bu sezon sence şampiyonluk gelir mi yoksa yine kalp krizi mi?', followUpTopic: 'football' },
-            { key: 'fu_fb_yes2', text: 'Helal sana kaptan! Maç çıkışı stadyum önü tam bayram yeri oluyor. Sen hiç stada yolcu yetiştirdin mi son dakikada?', followUpTopic: 'traffic' },
-          ],
-      weather: isShortDeny
-        ? [
-            { key: 'fu_wt_no1', text: 'Alışmışsın artık Ankara havasına! Zaten 06 plakalı şoförü ayaz yıkmaz. Peki bu mevsimde en keyifli semt hangisi sence?', followUpTopic: 'ankara' },
-          ]
-        : [
-            { key: 'fu_wt_yes1', text: 'Kesinlikle! Ankara’da evden çıkarken hem güneş gözlüğü hem hırka şart. Araban maşallah sıcacık, hiç inesim yok!', followUpTopic: 'ankara' },
-          ],
-      traffic: isShortDeny
-        ? [
-            { key: 'fu_tr_no1', text: 'Olsun kaptan, acele işe şeytan karışır zaten. Sağ salim varalım yeter! Sen genelde hangi saatlerde çıkıyorsun mesaiye?', followUpTopic: 'work' },
-          ]
-        : [
-            { key: 'fu_tr_yes1', text: 'Süpersin! Zaten bugün yollar bayağı ferah, ${destName} yaklaştı bile. Direksiyonun bayağı yumuşak, helal olsun!'.replace('${destName}', destName), followUpTopic: 'ankara' },
-          ],
-      music: isShortDeny
-        ? [
-            { key: 'fu_mu_no1', text: 'Bazen motor sesiyle sohbet etmek daha güzel haklısın! Peki en çok hangi semte gitmeyi seviyorsun Ankara’da?', followUpTopic: 'ankara' },
-          ]
-        : [
-            { key: 'fu_mu_yes1', text: 'Oh be, aç gitsin kaptan! Hafif bir Angara havası çalınca kırmızı ışık bile dert olmuyor! Ne zamandır şoförlük yapıyorsun?', followUpTopic: 'work' },
-          ],
-      work: [
-        { key: 'fu_wk_1', text: `Valla benim de günüm yoğun geçti ama seninle sohbet edince yorgunluk uçtu! ${destName}'e varınca biraz nefes alacağım. Akşama planın var mı kaptan?`, followUpTopic: 'food' },
-        { key: 'fu_wk_2', text: 'Emeğine sağlık reis, direksiyon başında saatlerce insan taşımak sabır işi. Bugün ilginç bir yolcu denk geldi mi?', followUpTopic: 'ankara' },
-      ],
-      money: [
-        { key: 'fu_mn_1', text: 'Haklısın valla, her şey pahalandı ama güzel hizmetin hakkını veririm ben. Bu sohbetin üstüne bahşişi hak ettin!', followUpTopic: 'ankara' },
-      ],
-      ankara: [
-        { key: 'fu_ak_1', text: `Bence de! Benim favorim Kuğulu Park ve eski Tunalı sokakları — bir de ${destName} havası başka. Sen Ankara’nın yerlisi misin kaptan?`, followUpTopic: 'ankara' },
-        { key: 'fu_ak_2', text: 'Ankara’nın kıymetini bilmek lazım gerçekten! Dışarıdan gelen ilk gün şaşırır, ikinci hafta aşık olur. Favori yemeğin ne bu şehirde?', followUpTopic: 'food' },
-      ],
-    };
-    const pool = followUps[t] ?? followUps.ankara;
-    return finish(pickFresh(pool, seed, used), 'chat', t, 'happy', isShortDeny ? 5 : 10);
-  }
+  // 5. Explicit topic matchers run FIRST so a new player message is ALWAYS answered immediately (never overridden by an older pending topic!)
+  // (Short affirm/deny follow-ups on pendingQuestionTopic run in Section 19B ONLY when no explicit topic was raised.)
 
   // 6. Asking about the passenger personally (name, job, hometown, destination)
   if (hasAny(norm, ['adin ne', 'ismin ne', 'kimsin', 'nerelisin', 'memleket', 'ne is', 'meslegin', 'nereye', 'ne yapiyorsun', 'ogrenci misin'])) {
@@ -1074,6 +1010,74 @@ export function evaluateFreeConversation(
           { key: 'th_2', text: 'Eyvallah abi, neşemiz bol olsun! Böyle şoförler çoğalsa Ankara trafiği bile keyifli olur!', followUpTopic: 'music' },
         ];
     return finish(pick(pool), 'chat', 'thanks', 'happy', 12);
+  }
+
+  // 19B. Pure short Turkish follow-ups (evet / hayır / aynen / ya sen?) on the passenger's previous question
+  // Runs ONLY after all explicit topic matchers (6–19) so a new player topic is NEVER ignored or answered late!
+  const isShortAffirm =
+    norm.length <= 24 &&
+    hasAny(norm, ['evet', 'aynen', 'tabi', 'tabii', 'kesinlikle', 'dogru', 'olur', 'valla', 'he', 'bence de', 'haklisin', 'aynen oyle', 'katiliyorum']);
+  const isShortDeny =
+    norm.length <= 24 &&
+    hasAny(norm, ['hayir', 'yok', 'degil', 'sanmam', 'bilmem', 'pek degil', 'fark etmez', 'hic']);
+  const isTurnBackQuestion =
+    norm.length <= 28 && hasAny(norm, ['ya sen', 'peki sen', 'sen?', 'senin', 'sende', 'hangisi', 'nerede', 'neden']);
+
+  if (context.pendingQuestionTopic && (isShortAffirm || isShortDeny || isTurnBackQuestion)) {
+    const t = context.pendingQuestionTopic;
+    const followUps: Record<string, CandidateReply[]> = {
+      food: isShortDeny
+        ? [
+            { key: 'fu_fd_no1', text: 'Haha tok musun kaptan? Benim midem kazındı valla, inince bir simit kapayım bari! Çayı şekerli mi içersin şekersiz mi?', followUpTopic: 'food' },
+            { key: 'fu_fd_no2', text: 'İyi irade varmış sende! Ben Aspava kokusu duyunca dayanamıyorum. Peki Kızılay’da favori bir çay ocağın var mı?', followUpTopic: 'ankara' },
+          ]
+        : [
+            { key: 'fu_fd_yes1', text: 'İşte aradığım damak tadı! Esat’ta gece dumanı tüten soslu dürüm üstüne irmik helvası... Şimdi sen de acıktın değil mi?', followUpTopic: 'food' },
+            { key: 'fu_fd_yes2', text: 'Ağzının tadını biliyorsun kaptan! Bir gün mesai çıkışında denk gelirsek çaylar benden olsun. Peki yolda müzik açar mısın genelde?', followUpTopic: 'music' },
+          ],
+      football: isShortDeny
+        ? [
+            { key: 'fu_fb_no1', text: 'Anladım kaptan, kafa rahat o zaman! Maç akşamı kalabalıktan kaçmak en iyisi. Peki müzik dinler misin yolda?', followUpTopic: 'music' },
+          ]
+        : [
+            { key: 'fu_fb_yes1', text: 'Harikasın be! Başkent tribünü gibisi yok gerçekten. Bu sezon sence şampiyonluk gelir mi yoksa yine kalp krizi mi?', followUpTopic: 'football' },
+            { key: 'fu_fb_yes2', text: 'Helal sana kaptan! Maç çıkışı stadyum önü tam bayram yeri oluyor. Sen hiç stada yolcu yetiştirdin mi son dakikada?', followUpTopic: 'traffic' },
+          ],
+      weather: isShortDeny
+        ? [
+            { key: 'fu_wt_no1', text: 'Alışmışsın artık Ankara havasına! Zaten 06 plakalı şoförü ayaz yıkmaz. Peki bu mevsimde en keyifli semt hangisi sence?', followUpTopic: 'ankara' },
+          ]
+        : [
+            { key: 'fu_wt_yes1', text: 'Kesinlikle! Ankara’da evden çıkarken hem güneş gözlüğü hem hırka şart. Araban maşallah sıcacık, hiç inesim yok!', followUpTopic: 'ankara' },
+          ],
+      traffic: isShortDeny
+        ? [
+            { key: 'fu_tr_no1', text: 'Olsun kaptan, acele işe şeytan karışır zaten. Sağ salim varalım yeter! Sen genelde hangi saatlerde çıkıyorsun mesaiye?', followUpTopic: 'work' },
+          ]
+        : [
+            { key: 'fu_tr_yes1', text: `Süpersin! Zaten bugün yollar bayağı ferah, ${destName} yaklaştı bile. Direksiyonun bayağı yumuşak, helal olsun!`, followUpTopic: 'ankara' },
+          ],
+      music: isShortDeny
+        ? [
+            { key: 'fu_mu_no1', text: 'Bazen motor sesiyle sohbet etmek daha güzel haklısın! Peki en çok hangi semte gitmeyi seviyorsun Ankara’da?', followUpTopic: 'ankara' },
+          ]
+        : [
+            { key: 'fu_mu_yes1', text: 'Oh be, aç gitsin kaptan! Hafif bir Angara havası çalınca kırmızı ışık bile dert olmuyor! Ne zamandır şoförlük yapıyorsun?', followUpTopic: 'work' },
+          ],
+      work: [
+        { key: 'fu_wk_1', text: `Valla benim de günüm yoğun geçti ama seninle sohbet edince yorgunluk uçtu! ${destName}'e varınca biraz nefes alacağım. Akşama planın var mı kaptan?`, followUpTopic: 'food' },
+        { key: 'fu_wk_2', text: 'Emeğine sağlık reis, direksiyon başında saatlerce insan taşımak sabır işi. Bugün ilginç bir yolcu denk geldi mi?', followUpTopic: 'ankara' },
+      ],
+      money: [
+        { key: 'fu_mn_1', text: 'Haklısın valla, her şey pahalandı ama güzel hizmetin hakkını veririm ben. Bu sohbetin üstüne bahşişi hak ettin!', followUpTopic: 'ankara' },
+      ],
+      ankara: [
+        { key: 'fu_ak_1', text: `Bence de! Benim favorim Kuğulu Park ve eski Tunalı sokakları — bir de ${destName} havası başka. Sen Ankara’nın yerlisi misin kaptan?`, followUpTopic: 'ankara' },
+        { key: 'fu_ak_2', text: 'Ankara’nın kıymetini bilmek lazım gerçekten! Dışarıdan gelen ilk gün şaşırır, ikinci hafta aşık olur. Favori yemeğin ne bu şehirde?', followUpTopic: 'food' },
+      ],
+    };
+    const pool = followUps[t] ?? followUps.ankara;
+    return finish(pickFresh(pool, seed, used), 'chat', t, 'happy', isShortDeny ? 5 : 10);
   }
 
   // 20. Context-aware & question-aware 100% Turkish personality fallback (NEVER empty, NEVER repetitive!)

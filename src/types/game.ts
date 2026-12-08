@@ -145,6 +145,8 @@ export interface VoiceSettings {
   sfxVolume: number; // 0..1
 }
 
+export type GraphicsQuality = 'low' | 'medium' | 'high';
+
 export interface DrivingSettings {
   steeringSensitivity: number; // 0.45 (very gentle) .. 1.50 (responsive), default 0.85
   drivingAssist: boolean; // gentle lane-following + stop/collision assist, default true
@@ -250,6 +252,7 @@ export interface PlayerProfile {
   camera: CameraSettings;
   voice: VoiceSettings;
   driving: DrivingSettings;
+  graphicsQuality?: GraphicsQuality;
   learnedResponses: LearnedResponse[];
 }
 

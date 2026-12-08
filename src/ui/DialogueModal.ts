@@ -28,6 +28,7 @@ export class DialogueModal {
   private currentCareer: CareerMode = 'taxi';
   private activeMic: MicSession | null = null;
   private viewportHandler: (() => void) | null = null;
+  private isSubmittingFreeMsg = false;
 
   constructor() {
     this.root = document.createElement('div');
@@ -146,11 +147,17 @@ export class DialogueModal {
     this.freeChatForm.append(this.freeChatInput, this.micBtn, sendBtn);
     this.freeChatForm.addEventListener('submit', (e) => {
       e.preventDefault();
+      if (this.isSubmittingFreeMsg) return;
       const val = this.freeChatInput.value.trim();
       if (!val || !this.currentSession?.onFreeMessage) return;
-      sound.playClick();
-      this.freeChatInput.value = '';
-      this.currentSession.onFreeMessage(val);
+      this.isSubmittingFreeMsg = true;
+      try {
+        sound.playClick();
+        this.freeChatInput.value = '';
+        this.currentSession.onFreeMessage(val);
+      } finally {
+        this.isSubmittingFreeMsg = false;
+      }
     });
 
     this.continueBtn = document.createElement('button');
@@ -268,13 +275,13 @@ export class DialogueModal {
     this.bubbleSubEl.textContent = session.subInfo ?? '';
     this.bubbleSubEl.style.display = session.subInfo ? 'block' : 'none';
 
-    // Render prior conversation turns cleanly in multi-turn chat sessions
+    // Render prior conversation turns cleanly in multi-turn chat sessions (strict chronological order!)
     const history = session.chatHistory ?? [];
     this.chatHistoryEl.replaceChildren();
-    if (session.allowMultiTurn && history.length > 1) {
+    if (history.length > 1) {
       this.chatHistoryEl.classList.remove('is-hidden');
       // Show previous turns (excluding the latest passenger line which is highlighted in the main bubble)
-      const prior = history.slice(Math.max(0, history.length - 5), history.length - 1);
+      const prior = history.slice(Math.max(0, history.length - 6), history.length - 1);
       for (const item of prior) {
         const row = document.createElement('div');
         row.className = `chat-history-item ${item.sender === 'driver' ? 'is-driver' : 'is-passenger'}`;
@@ -286,6 +293,7 @@ export class DialogueModal {
         row.append(who, msg);
         this.chatHistoryEl.appendChild(row);
       }
+      this.chatHistoryEl.scrollTop = this.chatHistoryEl.scrollHeight;
       requestAnimationFrame(() => {
         this.chatHistoryEl.scrollTop = this.chatHistoryEl.scrollHeight;
       });

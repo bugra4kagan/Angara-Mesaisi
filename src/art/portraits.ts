@@ -1,37 +1,37 @@
 import { CareerMode, PortraitMood, PortraitSpec } from '../types/game';
 
 export const DRIVER_TAXI_PORTRAIT: PortraitSpec = {
-  skin: '#ebb58a',
-  hairColor: '#261d18',
-  hairStyle: 'short',
-  shirtColor: '#f4b41a',
-  accentColor: '#1b253b',
-  hat: 'cap',
+  skin: '#e4ac80',
+  hairColor: '#2d231d',
+  hairStyle: 'receding',
+  shirtColor: '#c97b28',
+  accentColor: '#1b263b',
+  hat: 'flatcap',
   glasses: 'none',
   facialHair: 'handlebar',
   accessory: 'none',
   age: 'adult',
   gender: 'm',
-  bgColor: '#f5e1b8',
+  bgColor: '#f6dfa8',
   noseStyle: 'big',
   jawStyle: 'square',
 };
 
 export const DRIVER_TAG_PORTRAIT: PortraitSpec = {
-  skin: '#ebb58a',
-  hairColor: '#261d18',
+  skin: '#efc09b',
+  hairColor: '#241c17',
   hairStyle: 'spiky',
   shirtColor: '#17994c',
-  accentColor: '#d9fce7',
+  accentColor: '#f2fff7',
   hat: 'none',
-  glasses: 'sunglasses',
+  glasses: 'none',
   facialHair: 'stubble',
   accessory: 'none',
-  age: 'adult',
+  age: 'young',
   gender: 'm',
-  bgColor: '#cef2dc',
+  bgColor: '#cbf0da',
   noseStyle: 'normal',
-  jawStyle: 'normal',
+  jawStyle: 'thin',
 };
 
 export interface DriverPortraitPreset {
@@ -43,13 +43,33 @@ export interface DriverPortraitPreset {
 export const DRIVER_PORTRAIT_PRESETS: DriverPortraitPreset[] = [
   {
     id: 'driver_usta',
-    label: 'Kızılaylı Usta',
+    label: 'Ankaralı Usta',
     spec: DRIVER_TAXI_PORTRAIT,
   },
   {
     id: 'driver_genc',
-    label: 'Genç Kaptan',
+    label: 'Modern TAG Kaptanı',
     spec: DRIVER_TAG_PORTRAIT,
+  },
+  {
+    id: 'driver_kasket',
+    label: 'Kızılaylı Reis',
+    spec: {
+      skin: '#e3aa7e',
+      hairColor: '#362a23',
+      hairStyle: 'short',
+      shirtColor: '#f4b41a',
+      accentColor: '#1d2b44',
+      hat: 'cap',
+      glasses: 'none',
+      facialHair: 'mustache',
+      accessory: 'none',
+      age: 'adult',
+      gender: 'm',
+      bgColor: '#f7e1b0',
+      noseStyle: 'big',
+      jawStyle: 'square',
+    },
   },
   {
     id: 'driver_abla',
@@ -73,54 +93,54 @@ export const DRIVER_PORTRAIT_PRESETS: DriverPortraitPreset[] = [
   },
   {
     id: 'driver_gozluk',
-    label: 'Gözlüklü Reis',
+    label: 'Gözlüklü Şoför',
     spec: {
       skin: '#e8b087',
-      hairColor: '#362720',
+      hairColor: '#2e221b',
       hairStyle: 'curly',
-      shirtColor: '#2563eb',
-      accentColor: '#f4b41a',
+      shirtColor: '#17994c',
+      accentColor: '#e8fff1',
       hat: 'none',
       glasses: 'round',
       facialHair: 'beard',
       accessory: 'none',
-      age: 'adult',
+      age: 'young',
       gender: 'm',
-      bgColor: '#d9e8fa',
+      bgColor: '#d4f2e1',
       noseStyle: 'normal',
-      jawStyle: 'square',
+      jawStyle: 'normal',
     },
   },
   {
     id: 'driver_dayi',
     label: 'Emektar Dayı',
     spec: {
-      skin: '#e6ae84',
-      hairColor: '#a3a8b0',
+      skin: '#e2a77c',
+      hairColor: '#989da6',
       hairStyle: 'receding',
-      shirtColor: '#8f5232',
+      shirtColor: '#8c4c2b',
       accentColor: '#f4b41a',
       hat: 'flatcap',
       glasses: 'square',
-      facialHair: 'mustache',
+      facialHair: 'handlebar',
       accessory: 'scarf_yellow',
       age: 'senior',
       gender: 'm',
-      bgColor: '#f2dec2',
+      bgColor: '#f2d9b6',
       noseStyle: 'hook',
       jawStyle: 'square',
     },
   },
   {
     id: 'driver_modern',
-    label: 'Gece Kaptanı',
+    label: 'Genç Sürücü',
     spec: {
       skin: '#f0c4a0',
       hairColor: '#231b18',
       hairStyle: 'ponytail',
       shirtColor: '#17994c',
       accentColor: '#e6fff0',
-      hat: 'beanie',
+      hat: 'none',
       glasses: 'sunglasses',
       facialHair: 'none',
       accessory: 'none',
@@ -139,7 +159,8 @@ export function getDriverPortrait(career: CareerMode, portraitId?: string): Port
     if (found) {
       return {
         ...found.spec,
-        shirtColor: career === 'taxi' ? '#f4b41a' : '#17994c',
+        shirtColor: career === 'taxi' ? '#e59f1a' : '#17994c',
+        accentColor: career === 'taxi' ? '#1b263b' : '#ecfff4',
       };
     }
   }
@@ -251,8 +272,9 @@ export function buildComicPortraitSvg(spec: PortraitSpec, mood: PortraitMood = '
       <path d="M46 98 L40 178 M134 98 L140 178" stroke="#cbd5e1" stroke-width="3" stroke-linecap="round"/>`;
   }
 
-  // Shoulders, jacket, shirt & collar (traditional white thobe omits dark jacket lapels)
+  // Shoulders, casual Ankara jacket / knit vest / collared polo / modern TAG hoodie!
   const isThobe = spec.hat === 'ghutra';
+  const isYoungModern = spec.age === 'young' && spec.hat === 'none' && spec.facialHair !== 'handlebar';
   const shoulders = isThobe
     ? `
     <g>
@@ -265,17 +287,38 @@ export function buildComicPortraitSvg(spec: PortraitSpec, mood: PortraitMood = '
       <path d="M76 118 H104 V131 C96 136 84 136 76 131 Z" fill="${INK}" opacity="0.16"/>
     </g>
   `
+    : isYoungModern
+    ? `
+    <g>
+      <!-- Modern casual hoodie / bomber jacket for younger TAG & student characters -->
+      <path d="M18 182 C22 142 46 131 90 131 C134 131 158 142 162 182 Z" fill="${spec.shirtColor}" stroke="${INK}" stroke-width="4.5" stroke-linejoin="round"/>
+      <path d="M114 134 C142 140 156 154 160 182 H124 C124 164 120 148 114 134 Z" fill="${shirtShade}"/>
+      <path d="M36 146 C44 138 56 134 68 133 L58 154 Z" fill="${shirtLight}" opacity="0.5"/>
+      <!-- Clean hoodie collar & drawstrings -->
+      <path d="M62 132 Q90 156 118 132" fill="none" stroke="${INK}" stroke-width="3.6" stroke-linecap="round"/>
+      <path d="M78 148 V173 M102 148 V173" stroke="${spec.accentColor}" stroke-width="3.2" stroke-linecap="round"/>
+      <circle cx="78" cy="174" r="2.2" fill="${INK}"/><circle cx="102" cy="174" r="2.2" fill="${INK}"/>
+      <!-- Neck -->
+      <path d="M75 116 H105 V141 C105 148 75 148 75 141 Z" fill="${skinShade}" stroke="${INK}" stroke-width="4"/>
+      <path d="M77 118 H103 V130 C96 135 84 135 77 130 Z" fill="${INK}" opacity="0.16"/>
+    </g>
+  `
     : `
     <g>
-      <path d="M18 182 C22 142 46 130 90 130 C134 130 158 142 162 182 Z" fill="${spec.shirtColor}" stroke="${INK}" stroke-width="4.4" stroke-linejoin="round"/>
-      <path d="M112 133 C142 138 156 152 160 182 H122 C122 162 118 146 112 133 Z" fill="${shirtShade}"/>
-      <path d="M36 146 C44 138 56 134 68 133 L58 154 Z" fill="${shirtLight}" opacity="0.55"/>
-      <!-- Jacket lapels -->
-      <path d="M68 131 L84 162 L70 166 L54 136 Z" fill="${spec.accentColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>
-      <path d="M112 131 L96 162 L110 166 L126 136 Z" fill="${spec.accentColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>
+      <!-- Classic Ankara casual jacket / vest over open-collar shirt -->
+      <path d="M16 182 C20 141 44 129 90 129 C136 129 160 141 164 182 Z" fill="${spec.shirtColor}" stroke="${INK}" stroke-width="4.5" stroke-linejoin="round"/>
+      <path d="M114 133 C143 139 157 153 161 182 H124 C124 162 120 146 114 133 Z" fill="${shirtShade}"/>
+      <path d="M34 146 C43 138 56 133 68 132 L58 154 Z" fill="${shirtLight}" opacity="0.52"/>
+      <!-- Inner undershirt V & button placket -->
+      <path d="M72 131 L90 166 L108 131 Z" fill="#f7f1e3" stroke="${INK}" stroke-width="3"/>
+      <line x1="90" y1="146" x2="90" y2="179" stroke="${INK}" stroke-width="2.4"/>
+      <circle cx="90" cy="156" r="2.2" fill="${INK}"/><circle cx="90" cy="168" r="2.2" fill="${INK}"/>
+      <!-- Casual jacket/vest lapels -->
+      <path d="M68 130 L85 162 L71 167 L54 136 Z" fill="${spec.accentColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>
+      <path d="M112 130 L95 162 L109 167 L126 136 Z" fill="${spec.accentColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>
       <!-- Neck -->
-      <path d="M74 116 H106 V142 C106 150 74 150 74 142 Z" fill="${skinShade}" stroke="${INK}" stroke-width="4"/>
-      <path d="M76 118 H104 V131 C96 136 84 136 76 131 Z" fill="${INK}" opacity="0.16"/>
+      <path d="M73 116 H107 V142 C107 150 73 150 73 142 Z" fill="${skinShade}" stroke="${INK}" stroke-width="4"/>
+      <path d="M75 118 H105 V131 C96 136 84 136 75 131 Z" fill="${INK}" opacity="0.18"/>
     </g>
   `;
 
@@ -341,12 +384,13 @@ export function buildComicPortraitSvg(spec: PortraitSpec, mood: PortraitMood = '
       <!-- Cel-shaded right contour shadow & warm forehead highlight -->
       <path d="M114 48 C126 58 130 74 128 96 C126 113 114 124 96 126 C110 116 118 98 118 76 C118 64 116 55 114 48 Z" fill="${skinShade}" opacity="0.65"/>
       <ellipse cx="72" cy="58" rx="14" ry="7" fill="${skinHighlight}" opacity="0.5"/>
-      <!-- Expressive warm cheeks -->
-      <ellipse cx="64" cy="96" rx="9" ry="5.5" fill="${blush}" opacity="${mood === 'happy' ? '0.45' : '0.26'}"/>
-      <ellipse cx="116" cy="96" rx="9" ry="5.5" fill="${blush}" opacity="${mood === 'happy' ? '0.45' : '0.26'}"/>
+      <!-- Expressive warm cheeks & caricature character lines (laugh lines + chin dimple) -->
+      <ellipse cx="64" cy="96" rx="9.5" ry="5.5" fill="${blush}" opacity="${mood === 'happy' ? '0.48' : '0.28'}"/>
+      <ellipse cx="116" cy="96" rx="9.5" ry="5.5" fill="${blush}" opacity="${mood === 'happy' ? '0.48' : '0.28'}"/>
+      <path d="M84 120 Q90 123 96 120" fill="none" stroke="${skinShade}" stroke-width="2.4" stroke-linecap="round"/>
       ${
-        spec.age === 'senior'
-          ? `<path d="M60 98 Q56 106 62 112 M120 98 Q124 106 118 112 M72 56 Q90 52 108 56" fill="none" stroke="${skinShade}" stroke-width="2.4" stroke-linecap="round"/>`
+        spec.age === 'senior' || (spec.age === 'adult' && spec.gender === 'm' && (spec.facialHair === 'handlebar' || spec.facialHair === 'mustache'))
+          ? `<path d="M63 97 Q59 105 64 111 M117 97 Q121 105 116 111 M71 57 Q90 53 109 57" fill="none" stroke="${skinShade}" stroke-width="2.3" stroke-linecap="round" opacity="0.88"/>`
           : ''
       }
     </g>
@@ -448,12 +492,18 @@ export function buildComicPortraitSvg(spec: PortraitSpec, mood: PortraitMood = '
     mouth = `<path d="M76 110 Q90 117 104 109" fill="none" stroke="${INK}" stroke-width="3.8" stroke-linecap="round"/>`;
   }
 
-  // Iconic Turkish mustaches (drawn crisply above mouth)
+  // Expressive classic Turkish moustaches (thick Ankara bıyık with bold ink contour & highlight!)
   let mustache = '';
   if (spec.facialHair === 'handlebar') {
-    mustache = `<path d="M90 101 C80 97 64 100 58 110 C67 111 78 109 90 107 C102 109 113 111 122 110 C116 100 100 97 90 101 Z" fill="${spec.hairColor}" stroke="${INK}" stroke-width="3.4" stroke-linejoin="round"/>`;
+    mustache = `<g>
+      <path d="M90 99 C77 95 60 99 54 112 C62 115 76 112 90 109 C104 112 118 115 126 112 C120 99 103 95 90 99 Z" fill="${spec.hairColor}" stroke="${INK}" stroke-width="3.6" stroke-linejoin="round"/>
+      <path d="M68 104 Q78 101 87 104 M93 104 Q102 101 112 104" fill="none" stroke="${hairHighlight}" stroke-width="2.2" stroke-linecap="round" opacity="0.55"/>
+    </g>`;
   } else if (spec.facialHair === 'mustache') {
-    mustache = `<path d="M90 101 C80 99 68 102 65 108 C75 109 84 107 90 106 C96 107 105 109 115 108 C112 102 100 99 90 101 Z" fill="${spec.hairColor}" stroke="${INK}" stroke-width="3.2" stroke-linejoin="round"/>`;
+    mustache = `<g>
+      <path d="M90 100 C78 97 64 101 61 110 C72 112 83 109 90 108 C97 109 108 112 119 110 C116 101 102 97 90 100 Z" fill="${spec.hairColor}" stroke="${INK}" stroke-width="3.5" stroke-linejoin="round"/>
+      <path d="M72 104 Q82 102 89 104 M91 104 Q98 102 108 104" fill="none" stroke="${hairHighlight}" stroke-width="2" stroke-linecap="round" opacity="0.5"/>
+    </g>`;
   }
 
   // Front hair layer
@@ -506,12 +556,21 @@ export function buildComicPortraitSvg(spec: PortraitSpec, mood: PortraitMood = '
       <rect x="82" y="21" width="16" height="36" rx="4" fill="#ffe678" stroke="${INK}" stroke-width="3"/>
       <rect x="38" y="55" width="104" height="11" rx="5" fill="#d9960c" stroke="${INK}" stroke-width="3.8"/>`;
   } else if (spec.hat === 'cap') {
-    hat = `<path d="M48 60 C50 32 68 24 90 24 C112 24 130 32 132 60 Z" fill="#1b263d" stroke="${INK}" stroke-width="4.2"/>
-      <rect x="76" y="37" width="28" height="11" rx="3" fill="#f4b41a" stroke="${INK}" stroke-width="2.6"/>
-      <path d="M45 58 H144 C146 66 138 69 124 68 H48 Z" fill="#f4b41a" stroke="${INK}" stroke-width="3.8" stroke-linejoin="round"/>`;
+    hat = `<g>
+      <path d="M47 60 C49 30 68 22 90 22 C112 22 131 30 133 60 Z" fill="#1b263d" stroke="${INK}" stroke-width="4.2"/>
+      <path d="M62 29 Q90 22 118 29" fill="none" stroke="#314266" stroke-width="3" stroke-linecap="round"/>
+      <rect x="74" y="34" width="32" height="15" rx="3.5" fill="#f4b41a" stroke="${INK}" stroke-width="2.8"/>
+      <text x="90" y="45" text-anchor="middle" font-family="sans-serif" font-weight="900" font-size="11" fill="${INK}">06</text>
+      <path d="M44 58 H145 C147 67 139 70 124 68 H48 Z" fill="#f4b41a" stroke="${INK}" stroke-width="3.8" stroke-linejoin="round"/>
+    </g>`;
   } else if (spec.hat === 'flatcap') {
-    hat = `<path d="M44 58 C46 38 72 30 100 32 C124 34 138 44 136 58 Z" fill="#7a6856" stroke="${INK}" stroke-width="4"/>
-      <path d="M48 56 H142 C142 63 130 65 114 63 H52 Z" fill="#524539" stroke="${INK}" stroke-width="3.6"/>`;
+    // Authentic classic Ankara tweed flat cap ("kasket") with crown seam & visor!
+    hat = `<g>
+      <path d="M41 59 C43 34 70 26 102 29 C128 31 141 42 138 58 Z" fill="#7d644d" stroke="${INK}" stroke-width="4.2" stroke-linejoin="round"/>
+      <path d="M52 46 Q92 34 132 48" fill="none" stroke="#a68a6e" stroke-width="2.6" stroke-linecap="round"/>
+      <circle cx="90" cy="30" r="3.2" fill="#4f3e2f" stroke="${INK}" stroke-width="2"/>
+      <path d="M46 56 H143 C143 64 130 66 113 64 H50 Z" fill="#4d3d30" stroke="${INK}" stroke-width="3.8" stroke-linejoin="round"/>
+    </g>`;
   } else if (spec.hat === 'beanie') {
     hat = `<path d="M48 62 C48 30 68 20 90 20 C112 20 132 30 132 62 Z" fill="${spec.accentColor}" stroke="${INK}" stroke-width="4.2"/>
       <rect x="44" y="50" width="92" height="16" rx="6" fill="${shiftColor(spec.accentColor, -22, -20, -16)}" stroke="${INK}" stroke-width="3.8"/>`;

@@ -294,12 +294,12 @@ function bootstrap(): void {
 
   let cachedStageW = canvasHost.clientWidth || 390;
   let cachedStageH = canvasHost.clientHeight || 780;
+  let cachedShellRect = shell.getBoundingClientRect();
 
   const sim = new GameSimulation(canvasHost, profile, {
     onHudUpdate: (snap) => {
       latestHudSnap = snap;
       hud.update(snap);
-      pushMinimapFrame(performance.now() * 0.001);
       if (hud.hasFloatingTexts()) {
         hud.updateFloatingTexts((wx, wy, wz) => sim.renderer.projectToScreen(wx, wy, wz, cachedStageW, cachedStageH));
       }
@@ -365,28 +365,39 @@ function bootstrap(): void {
   const resizeObserver = new ResizeObserver(() => {
     cachedStageW = canvasHost.clientWidth || 390;
     cachedStageH = canvasHost.clientHeight || 780;
+    cachedShellRect = shell.getBoundingClientRect();
     sim.renderer.resize(cachedStageW, cachedStageH);
   });
   resizeObserver.observe(canvasHost);
 
-  // ==================== TOUCH & POINTER SWIPE DRIVING ====================
+  // ==================== TOUCH & POINTER SWIPE DRIVING (Android-first zero-reflow!) ====================
   let dragPointerId: number | null = null;
   let dragOriginX = 0;
   let dragOriginY = 0;
   const maxStickRadius = 76;
 
+  // Prevent Android Chrome pull-to-refresh / pinch-zoom gestures from interrupting touch steering
+  canvasHost.addEventListener(
+    'touchmove',
+    (e) => {
+      if (inGame && !dialogueModal.isOpen()) e.preventDefault();
+    },
+    { passive: false }
+  );
+
   canvasHost.addEventListener('pointerdown', (e) => {
     if (!inGame || dialogueModal.isOpen()) return;
     if (dragPointerId !== null) return;
+    if (e.pointerType === 'touch') e.preventDefault();
     dragPointerId = e.pointerId;
     try {
       canvasHost.setPointerCapture(e.pointerId);
     } catch {
       // Ignore pointer capture rejection on interrupted touches
     }
-    const rect = shell.getBoundingClientRect();
-    dragOriginX = e.clientX - rect.left;
-    dragOriginY = e.clientY - rect.top;
+    cachedShellRect = shell.getBoundingClientRect();
+    dragOriginX = e.clientX - cachedShellRect.left;
+    dragOriginY = e.clientY - cachedShellRect.top;
     // Start neutral at 0,0 so touching the screen never causes an accidental forward jolt
     sim.setTouchInput(true, 0, 0);
     hud.updateTouchStick(true, dragOriginX, dragOriginY, 0, 0);
@@ -394,9 +405,10 @@ function bootstrap(): void {
 
   canvasHost.addEventListener('pointermove', (e) => {
     if (e.pointerId !== dragPointerId) return;
-    const rect = shell.getBoundingClientRect();
-    const curX = e.clientX - rect.left;
-    const curY = e.clientY - rect.top;
+    if (e.pointerType === 'touch') e.preventDefault();
+    // Use cachedShellRect instead of calling getBoundingClientRect() at 120Hz (eliminates Android layout reflow stutter!)
+    const curX = e.clientX - cachedShellRect.left;
+    const curY = e.clientY - cachedShellRect.top;
     let dx = (curX - dragOriginX) / maxStickRadius;
     let dy = (curY - dragOriginY) / maxStickRadius;
     const mag = Math.hypot(dx, dy);

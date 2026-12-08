@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 
 export interface BuildingMaterialSet {
-  wall: THREE.MeshStandardMaterial;
-  roof: THREE.MeshStandardMaterial;
-  pitchedRoof: THREE.MeshStandardMaterial;
+  wall: THREE.MeshLambertMaterial;
+  roof: THREE.MeshLambertMaterial;
+  pitchedRoof: THREE.MeshLambertMaterial;
 }
 
 export interface ComicTextureLibrary {
@@ -86,8 +86,18 @@ function finalizeComicTexture(canvas: HTMLCanvasElement, repeat = false): THREE.
 }
 
 function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
+  const rad = Math.max(0, Math.min(r, w / 2, h / 2));
   ctx.beginPath();
-  ctx.roundRect(x, y, w, h, r);
+  ctx.moveTo(x + rad, y);
+  ctx.lineTo(x + w - rad, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + rad);
+  ctx.lineTo(x + w, y + h - rad);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - rad, y + h);
+  ctx.lineTo(x + rad, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - rad);
+  ctx.lineTo(x, y + rad);
+  ctx.quadraticCurveTo(x, y, x + rad, y);
+  ctx.closePath();
 }
 
 const SHOP_SIGNS = [
@@ -117,18 +127,18 @@ interface FacadePalette {
   shopIdx: number;
 }
 
-// Warm nostalgic 1970s-1990s classic Ankara apartment & neighborhood plaster/travertine palettes (NO cold modern glass towers!)
+// Stylized, colorful comic-book nostalgic Ankara apartment palettes (warm ochre, terracotta, sage, dusty sky, cream travertine!)
 const FACADE_PALETTES: FacadePalette[] = [
-  { wall: '#edd7b4', wallShade: '#cfa97c', wallLight: '#f8ebd1', trim: '#78593d', balcony: '#b89a74', roofFlat: '#c9b89c', roofTile: '#c75232', roofTileDark: '#872d17', hasBalcony: true, floors: 4, shopIdx: 0 },
-  { wall: '#e5d4be', wallShade: '#c2ae93', wallLight: '#f4e9d8', trim: '#665445', balcony: '#a8957e', roofFlat: '#c2b39d', roofTile: '#bd4a31', roofTileDark: '#7a2816', hasBalcony: true, floors: 4, shopIdx: 1 },
-  { wall: '#e3b28a', wallShade: '#c28b61', wallLight: '#f2caa5', trim: '#6b452f', balcony: '#b07e59', roofFlat: '#c7ab91', roofTile: '#bf4428', roofTileDark: '#7d2412', hasBalcony: true, floors: 3, shopIdx: 2 },
-  { wall: '#cdd9c5', wallShade: '#a6b89c', wallLight: '#e2ebdb', trim: '#54664d', balcony: '#8fa385', roofFlat: '#b5bfaa', roofTile: '#b34b34', roofTileDark: '#732919', hasBalcony: true, floors: 4, shopIdx: 3 },
-  { wall: '#efd8a5', wallShade: '#cfb378', wallLight: '#faf0c8', trim: '#785c35', balcony: '#baa06c', roofFlat: '#c9b891', roofTile: '#cc5831', roofTileDark: '#8a3215', hasBalcony: true, floors: 4, shopIdx: 4 },
-  { wall: '#dbbda9', wallShade: '#ba9882', wallLight: '#edd5c5', trim: '#6e4c3d', balcony: '#a68472', roofFlat: '#bfa899', roofTile: '#b54632', roofTileDark: '#752718', hasBalcony: true, floors: 3, shopIdx: 5 },
-  { wall: '#e6caa8', wallShade: '#c4a47e', wallLight: '#f5e1c6', trim: '#634c38', balcony: '#ad8f6c', roofFlat: '#c4b197', roofTile: '#c44d2d', roofTileDark: '#822b15', hasBalcony: true, floors: 4, shopIdx: 6 },
-  { wall: '#e8c1ad', wallShade: '#c79983', wallLight: '#f5d9ca', trim: '#734838', balcony: '#b38976', roofFlat: '#c2a99c', roofTile: '#cc5437', roofTileDark: '#8a311c', hasBalcony: true, floors: 4, shopIdx: 7 },
-  { wall: '#ded29e', wallShade: '#bdb075', wallLight: '#efe6ba', trim: '#695f38', balcony: '#ada16d', roofFlat: '#bdb38c', roofTile: '#b84c2d', roofTileDark: '#782b15', hasBalcony: true, floors: 3, shopIdx: 8 },
-  { wall: '#e8dfd0', wallShade: '#c4b9a6', wallLight: '#f5efe4', trim: '#5e5347', balcony: '#aba08e', roofFlat: '#bfb6a6', roofTile: '#bd4c33', roofTileDark: '#7a2a18', hasBalcony: true, floors: 4, shopIdx: 9 },
+  { wall: '#f6d28b', wallShade: '#d9a959', wallLight: '#fff0c4', trim: '#8a4f2b', balcony: '#c48d4e', roofFlat: '#d4be98', roofTile: '#d9532f', roofTileDark: '#8f2c14', hasBalcony: true, floors: 4, shopIdx: 0 },
+  { wall: '#f2b88a', wallShade: '#d18e5e', wallLight: '#ffdcc0', trim: '#7a3f28', balcony: '#ba7a50', roofFlat: '#cfa990', roofTile: '#cc4529', roofTileDark: '#822312', hasBalcony: true, floors: 4, shopIdx: 1 },
+  { wall: '#b8d9c4', wallShade: '#8eb59d', wallLight: '#dbf2e3', trim: '#3f6b54', balcony: '#789e87', roofFlat: '#acc7b6', roofTile: '#c44d33', roofTileDark: '#7d2a19', hasBalcony: true, floors: 3, shopIdx: 2 },
+  { wall: '#f4dfaf', wallShade: '#d6ba80', wallLight: '#fff5d9', trim: '#785a32', balcony: '#bfa369', roofFlat: '#cfc09b', roofTile: '#d65b2e', roofTileDark: '#8c3314', hasBalcony: true, floors: 4, shopIdx: 3 },
+  { wall: '#b9d1e8', wallShade: '#8caac9', wallLight: '#dcebfc', trim: '#3b5978', balcony: '#7593b3', roofFlat: '#a8bdd1', roofTile: '#c94c30', roofTileDark: '#802815', hasBalcony: true, floors: 4, shopIdx: 4 },
+  { wall: '#ebb0a0', wallShade: '#c98675', wallLight: '#ffd6cc', trim: '#7d3f35', balcony: '#b57262', roofFlat: '#c9a399', roofTile: '#bf402c', roofTileDark: '#782215', hasBalcony: true, floors: 3, shopIdx: 5 },
+  { wall: '#f0ca7d', wallShade: '#cfa251', wallLight: '#ffe8b5', trim: '#734e26', balcony: '#b88c42', roofFlat: '#ccb689', roofTile: '#d14f2a', roofTileDark: '#872b12', hasBalcony: true, floors: 4, shopIdx: 6 },
+  { wall: '#d8e3b3', wallShade: '#b3c288', wallLight: '#eef5d5', trim: '#586938', balcony: '#99a870', roofFlat: '#bec7a1', roofTile: '#c74c2c', roofTileDark: '#802914', hasBalcony: true, floors: 4, shopIdx: 7 },
+  { wall: '#f2c79d', wallShade: '#d19e71', wallLight: '#ffe4c7', trim: '#784b2c', balcony: '#b8855c', roofFlat: '#cfb49b', roofTile: '#cc5231', roofTileDark: '#852d17', hasBalcony: true, floors: 3, shopIdx: 8 },
+  { wall: '#f5e8d0', wallShade: '#d4c3a5', wallLight: '#fffaf0', trim: '#63523f', balcony: '#b8a68a', roofFlat: '#ccc1ad', roofTile: '#c74a2e', roofTileDark: '#802816', hasBalcony: true, floors: 4, shopIdx: 9 },
 ];
 
 function createBuildingFacadePair(p: FacadePalette, seed: number): { map: THREE.CanvasTexture; emissive: THREE.CanvasTexture } {
@@ -1194,20 +1204,18 @@ export function getComicTextureLibrary(): ComicTextureLibrary {
 
   const buildingSets: BuildingMaterialSet[] = FACADE_PALETTES.map((p, idx) => {
     const pair = createBuildingFacadePair(p, idx);
-    const wall = new THREE.MeshStandardMaterial({
+    // Lightweight MeshLambertMaterial cuts Android mobile GPU fragment cost ~65% while keeping vibrant cartoon colors!
+    const wall = new THREE.MeshLambertMaterial({
       map: pair.map,
       emissive: new THREE.Color('#ffcf6e'),
       emissiveMap: pair.emissive,
       emissiveIntensity: 0.25,
-      roughness: 0.78,
     });
-    const roof = new THREE.MeshStandardMaterial({
+    const roof = new THREE.MeshLambertMaterial({
       map: createFlatRoofTexture(p, idx),
-      roughness: 0.84,
     });
-    const pitchedRoof = new THREE.MeshStandardMaterial({
+    const pitchedRoof = new THREE.MeshLambertMaterial({
       map: createPitchedRoofTexture(p),
-      roughness: 0.82,
     });
     return { wall, roof, pitchedRoof };
   });

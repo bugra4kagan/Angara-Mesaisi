@@ -305,7 +305,7 @@ export class GameSimulation {
     this.callbacks = callbacks;
     this.trafficLights = TRAFFIC_LIGHTS;
     this.anchors = generateSidewalkAnchors();
-    this.renderer = new CityRenderer(canvasHost);
+    this.renderer = new CityRenderer(canvasHost, profile.graphicsQuality);
 
     this.initPedestrians();
     this.syncTrafficPool(28);
@@ -348,6 +348,9 @@ export class GameSimulation {
   updateProfile(profile: PlayerProfile): void {
     this.profile = profile;
     sound.configure(profile.voice.sfxEnabled, profile.voice.sfxVolume);
+    if (profile.graphicsQuality) {
+      this.renderer.setGraphicsQuality(profile.graphicsQuality, true);
+    }
     saveProfile(profile);
     this.callbacks.onProfileChanged(profile);
   }
@@ -1590,6 +1593,9 @@ export class GameSimulation {
     let accepted = false;
     let initialSatisfaction = 75;
     const pickedTopics: string[] = [];
+    const pickupHistory: Array<{ sender: 'driver' | 'passenger'; text: string }> = [
+      { sender: 'passenger', text: greeting },
+    ];
 
     const finalizeRideAccept = () => {
       this.removeStreetPassengerImmediately(wp.uid, wp.x, wp.z);
@@ -1658,6 +1664,7 @@ export class GameSimulation {
       text: greeting,
       subInfo: `${storyHint}Mesafe: ${wp.distanceKm.toFixed(1).replace('.', ',')} km · Tahmini ₺${wp.estimatedFare} (${this.getTrafficLabel()})${memoryHint}`,
       choices,
+      chatHistory: [...pickupHistory],
       allowFreeChat: true,
       awaitingContinue: false,
       passengerArchetype: arch,
@@ -1678,6 +1685,7 @@ export class GameSimulation {
       },
       onFreeMessage: (msg) => {
         this.currentDialogueTurn++;
+        pickupHistory.push({ sender: 'driver', text: msg });
         const res = evaluateFreeConversation(msg, arch, {
           phase: 'pickup',
           career: this.career,
@@ -1689,6 +1697,7 @@ export class GameSimulation {
           turnCount: this.currentDialogueTurn,
           memory,
           sessionTopics: pickedTopics,
+          history: pickupHistory,
         });
         if (res.topicTag && !pickedTopics.includes(res.topicTag)) pickedTopics.push(res.topicTag);
         if (res.intent === 'accept') {
@@ -1700,7 +1709,9 @@ export class GameSimulation {
           accepted = false;
           session.awaitingContinue = true;
         }
+        pickupHistory.push({ sender: 'passenger', text: res.reply });
         session.text = res.reply;
+        session.chatHistory = [...pickupHistory];
         session.speakerMood = res.mood;
         session.driverMood = res.satisfactionDelta >= 0 ? 'happy' : 'annoyed';
         if (res.matchedLearned) {
@@ -1777,8 +1788,9 @@ export class GameSimulation {
       });
     }
 
-    const minimapInterval = ('ontouchstart' in window) ? 55 : 33;
-    if (nowMs - this.lastMinimapPush > minimapInterval) {
+    const gfxTier = this.renderer.getGraphicsQuality();
+    const minimapInterval = gfxTier === 'low' ? 125 : gfxTier === 'medium' ? 90 : 55;
+    if (!simFrozen && nowMs - this.lastMinimapPush > minimapInterval) {
       this.lastMinimapPush = nowMs;
       this.callbacks.onMinimapTick?.(this.elapsedSec);
     }
@@ -3263,7 +3275,28 @@ export class GameSimulation {
         if (stage === 'greeting') {
           stage = 'verify';
           ride.chatHistory!.push({ sender: 'driver', text: msg });
-          const reply = `Eyvallah kaptan, sağ olasın! Uygulamadaki 4 haneli TAG kodum: ${passengerCode}.`;
+          const lower = msg.toLocaleLowerCase('tr-TR');
+          const askedCodeDirectly = lower.includes('kod') || lower.includes('şifre') || lower.includes('sifre') || digits.length === 4;
+          let reply: string;
+          if (askedCodeDirectly) {
+            reply = `Tabii kaptan, hemen söylüyorum — uygulamadaki 4 haneli TAG kodum: ${passengerCode}.`;
+          } else {
+            const directRes = evaluateFreeConversation(msg, arch, {
+              phase: 'in_ride',
+              career: 'tag',
+              currentDistrictName: pickupName,
+              destinationId: ride.dropoffDistrict,
+              weather: this.weather,
+              trafficLabel: this.getTrafficLabel(),
+              satisfaction: ride.satisfaction,
+              learnedResponses: this.profile.learnedResponses,
+              turnCount: 1,
+              memory,
+              history: ride.chatHistory,
+            });
+            reply = `${directRes.reply} Bu arada 4 haneli TAG kodum da: ${passengerCode}.`;
+            session.speakerMood = directRes.mood;
+          }
           ride.chatHistory!.push({ sender: 'passenger', text: reply });
           session.text = reply;
           session.subInfo = verifyTagRideCode(expectedCode, passengerCode)

@@ -469,6 +469,61 @@ export class ModalManager {
     nameInput.value = draft.username === 'MİSAFİR' ? '' : draft.username;
     nameWrap.append(nameLbl, nameInput);
 
+    // GRAFİK KALİTESİ (Düşük / Orta / Yüksek — Android & iOS akıcı performans, pikselleşme olmadan net görüntü)
+    const gfxBox = document.createElement('div');
+    gfxBox.className = 'settings-box';
+    const gfxTitle = document.createElement('div');
+    gfxTitle.className = 'settings-box-title';
+    gfxTitle.textContent = 'GRAFİK KALİTESİ';
+
+    const gfxRow = document.createElement('div');
+    gfxRow.style.display = 'grid';
+    gfxRow.style.gridTemplateColumns = 'repeat(3, 1fr)';
+    gfxRow.style.gap = '6px';
+    gfxRow.style.marginTop = '6px';
+
+    const gfxHint = document.createElement('div');
+    gfxHint.style.fontSize = '11px';
+    gfxHint.style.marginTop = '6px';
+    gfxHint.style.opacity = '0.85';
+
+    const qualityMeta: Array<{ id: 'low' | 'medium' | 'high'; label: string; desc: string }> = [
+      { id: 'low', label: 'DÜŞÜK', desc: 'Zayıf telefonlar için sabit 30+ FPS · Net çözünürlük korunur, görüş mesafesi optimize edilir.' },
+      { id: 'medium', label: 'ORTA', desc: 'Android & iPhone için dengeli 45–60 FPS · Canlı ve keskin çizgi roman şehir grafikleri.' },
+      { id: 'high', label: 'YÜKSEK', desc: 'Güçlü cihazlar için tam 60 FPS · Maksimum çözünürlük ve tam şehir görüş mesafesi.' },
+    ];
+    if (!draft.graphicsQuality) {
+      draft.graphicsQuality =
+        typeof window !== 'undefined' && (('ontouchstart' in window) || (navigator.maxTouchPoints ?? 0) > 0)
+          ? 'medium'
+          : 'high';
+    }
+    const gfxButtons: Array<{ id: 'low' | 'medium' | 'high'; btn: HTMLButtonElement }> = [];
+    const syncGfxButtons = () => {
+      for (const item of gfxButtons) {
+        const active = draft.graphicsQuality === item.id;
+        item.btn.className = active ? 'comic-btn comic-btn--yellow' : 'comic-btn comic-btn--dark';
+        item.btn.style.padding = '8px 4px';
+        item.btn.style.fontSize = '12px';
+      }
+      const cur = qualityMeta.find((q) => q.id === draft.graphicsQuality) ?? qualityMeta[1];
+      gfxHint.textContent = cur.desc;
+    };
+    for (const q of qualityMeta) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = q.label;
+      b.addEventListener('click', () => {
+        sound.playClick();
+        draft.graphicsQuality = q.id;
+        syncGfxButtons();
+      });
+      gfxButtons.push({ id: q.id, btn: b });
+      gfxRow.appendChild(b);
+    }
+    syncGfxButtons();
+    gfxBox.append(gfxTitle, gfxRow, gfxHint);
+
     // GÖRÜNÜM — Yalnızca 2.5D eğik kamera (açı, eğim ve yakınlık ayarları korunur!)
     const viewBox = document.createElement('div');
     viewBox.className = 'settings-box';
@@ -600,7 +655,7 @@ export class ModalManager {
 
     voiceBox.append(voiceTitle, freeLabel, ttsLabel, sfxLabel, volSlider);
 
-    body.append(offlineNotice, nameWrap, viewBox, drivingBox, voiceBox);
+    body.append(offlineNotice, nameWrap, gfxBox, viewBox, drivingBox, voiceBox);
 
     const saveBtn = document.createElement('button');
     saveBtn.type = 'button';

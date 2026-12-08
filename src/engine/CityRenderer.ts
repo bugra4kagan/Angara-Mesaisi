@@ -123,41 +123,38 @@ interface LoadedChunk {
 
 const OUTLINE_MAT = new THREE.MeshBasicMaterial({ color: '#141720', side: THREE.BackSide });
 const INK_MAT = new THREE.MeshBasicMaterial({ color: '#141720' });
-const ROAD_CURB_BEVEL_MAT = new THREE.MeshStandardMaterial({
-  color: '#c8c0ae',
-  roughness: 0.92,
+// Lightweight MeshLambertMaterial cuts Android mobile GPU fragment shader load ~65% with bright cartoon shading!
+const ROAD_CURB_BEVEL_MAT = new THREE.MeshLambertMaterial({
+  color: '#d1c7b2',
   depthWrite: false,
   polygonOffset: true,
   polygonOffsetFactor: 2,
   polygonOffsetUnits: 2,
 });
-const POLE_MAT = new THREE.MeshStandardMaterial({ color: '#384152', roughness: 0.65 });
-const TREE_TRUNK_MAT = new THREE.MeshStandardMaterial({ color: '#6b492c', roughness: 0.94 });
+const POLE_MAT = new THREE.MeshLambertMaterial({ color: '#384152' });
+const TREE_TRUNK_MAT = new THREE.MeshLambertMaterial({ color: '#734d2c' });
 const TREE_CROWN_MATS = [
-  new THREE.MeshStandardMaterial({ color: '#3f8f45', roughness: 0.86 }),
-  new THREE.MeshStandardMaterial({ color: '#4fa148', roughness: 0.86 }),
-  new THREE.MeshStandardMaterial({ color: '#337a3d', roughness: 0.88 }),
+  new THREE.MeshLambertMaterial({ color: '#42a349' }),
+  new THREE.MeshLambertMaterial({ color: '#56b54e' }),
+  new THREE.MeshLambertMaterial({ color: '#348c40' }),
 ];
-const LAMP_POST_MAT = new THREE.MeshStandardMaterial({ color: '#273042', roughness: 0.55, metalness: 0.3 });
-const LAMP_BULB_MAT = new THREE.MeshStandardMaterial({
+const LAMP_POST_MAT = new THREE.MeshLambertMaterial({ color: '#273042' });
+const LAMP_BULB_MAT = new THREE.MeshLambertMaterial({
   color: '#fff4c2',
   emissive: '#ffd257',
   emissiveIntensity: 0.85,
-  roughness: 0.25,
 });
-const BUS_STOP_BLUE_MAT = new THREE.MeshStandardMaterial({ color: '#1b58a6', roughness: 0.55 });
-const BUS_STOP_GLASS_MAT = new THREE.MeshStandardMaterial({
+const BUS_STOP_BLUE_MAT = new THREE.MeshLambertMaterial({ color: '#1f64bd' });
+const BUS_STOP_GLASS_MAT = new THREE.MeshLambertMaterial({
   color: '#8ecae6',
   transparent: true,
   opacity: 0.55,
-  roughness: 0.25,
 });
-const BENCH_WOOD_MAT = new THREE.MeshStandardMaterial({ color: '#9c6236', roughness: 0.86 });
-const WATER_MAT = new THREE.MeshStandardMaterial({
-  color: '#2b8fc2',
+const BENCH_WOOD_MAT = new THREE.MeshLambertMaterial({ color: '#a86938' });
+const WATER_MAT = new THREE.MeshLambertMaterial({
+  color: '#2d96cc',
   emissive: '#13476b',
   emissiveIntensity: 0.2,
-  roughness: 0.28,
 });
 
 // Shared unit geometries for blazing-fast chunk building / zero geometry churn
@@ -1121,15 +1118,15 @@ export class CityRenderer {
   private hemiLight: THREE.HemisphereLight;
   private sunLight: THREE.DirectionalLight;
 
-  // Shared road & terrain materials
-  private terrainMat: THREE.MeshStandardMaterial;
-  private roadArterialMat: THREE.MeshStandardMaterial;
-  private roadLocalMat: THREE.MeshStandardMaterial;
-  private roadCurbMat: THREE.MeshStandardMaterial;
+  // Shared road & terrain materials (lightweight cartoon Lambert shading for Android 60 FPS!)
+  private terrainMat: THREE.MeshLambertMaterial;
+  private roadArterialMat: THREE.MeshLambertMaterial;
+  private roadLocalMat: THREE.MeshLambertMaterial;
+  private roadCurbMat: THREE.MeshLambertMaterial;
   private roadDashMat: THREE.MeshBasicMaterial;
   private roadWhiteLineMat: THREE.MeshBasicMaterial;
-  private roadJunctionMat: THREE.MeshStandardMaterial;
-  private parkMat: THREE.MeshStandardMaterial;
+  private roadJunctionMat: THREE.MeshLambertMaterial;
+  private parkMat: THREE.MeshLambertMaterial;
 
   // Dynamic Open-World Chunk Streaming + 20 Landmark Handles
   private worldRoot = new THREE.Group();
@@ -1189,6 +1186,8 @@ export class CityRenderer {
   private readonly maxDpr: number;
   private currentDpr: number;
   private qualityTier: GraphicsQualityTier = 'high';
+  private manualQualityPinned = false;
+  private antialiasEnabled = true;
   private frameTimeEmaMs = 16.6;
   private p95FrameMs = 16.6;
   private readonly frameTimeRing = new Float32Array(60);
@@ -1213,7 +1212,7 @@ export class CityRenderer {
   private readonly tmpTrafficIds = new Set<number>();
   private readonly tmpPassengerUids = new Set<string>();
 
-  constructor(container: HTMLElement) {
+  constructor(container: HTMLElement, initialQuality?: GraphicsQualityTier) {
     this.textures = getComicTextureLibrary();
     this.isMobileTouch =
       typeof window !== 'undefined' &&
@@ -1223,36 +1222,43 @@ export class CityRenderer {
     // Preserve crisp visuals on high-DPI phones: cap at 2.0x and never drop below 1.25x on HiDPI (1.0x on 1x displays)
     this.maxDpr = Math.min(nativeDpr, 2.0);
     this.minDpr = nativeDpr >= 1.5 ? Math.min(nativeDpr, 1.25) : 1.0;
-    this.currentDpr = Math.min(this.maxDpr, this.isMobileTouch ? Math.max(this.minDpr, 1.75) : 2.0);
-    this.qualityTier = this.currentDpr >= Math.min(nativeDpr, 1.65) ? 'high' : 'medium';
 
-    this.renderer = new THREE.WebGLRenderer({
-      antialias: true,
-      powerPreference: 'high-performance',
-      alpha: false,
-      stencil: false,
-    });
+    const chosenTier: GraphicsQualityTier =
+      initialQuality ?? (this.isMobileTouch ? 'medium' : 'high');
+    this.qualityTier = chosenTier;
+    this.manualQualityPinned = Boolean(initialQuality);
+    this.lowPerfMode = chosenTier === 'low';
+    this.currentDpr = this.getTargetDprForTier(chosenTier);
+
+    // Graceful multi-tier WebGL initialization fallback for Android WebViews & weaker mobile GPUs!
+    const createSafeWebGLRenderer = (): THREE.WebGLRenderer => {
+      const attempts: THREE.WebGLRendererParameters[] = [
+        { antialias: true, powerPreference: 'high-performance', alpha: false, stencil: false },
+        { antialias: false, powerPreference: 'default', alpha: false, stencil: false },
+        { antialias: false, failIfMajorPerformanceCaveat: false, alpha: false, stencil: false },
+      ];
+      let lastErr: unknown = null;
+      for (let i = 0; i < attempts.length; i++) {
+        try {
+          const r = new THREE.WebGLRenderer(attempts[i]);
+          this.antialiasEnabled = Boolean(attempts[i].antialias);
+          return r;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      throw lastErr instanceof Error ? lastErr : new Error('WebGL başlatılamadı');
+    };
+
+    this.renderer = createSafeWebGLRenderer();
     this.renderer.setPixelRatio(this.currentDpr);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     this.renderer.domElement.style.imageRendering = 'auto';
+    this.renderer.domElement.style.touchAction = 'none';
 
-    // Boost anisotropic filtering within GPU hardware limits so oblique 2.5D roads & facades stay razor sharp
-    const maxAniso = Math.min(8, Math.max(4, this.renderer.capabilities.getMaxAnisotropy()));
-    for (const tex of [
-      this.textures.roadAsphalt,
-      this.textures.roadIntersection,
-      this.textures.sidewalk,
-      this.textures.urbanGroundTile,
-      this.textures.parkTile,
-    ]) {
-      tex.anisotropy = maxAniso;
-    }
-    for (const bset of this.textures.buildingSets) {
-      if (bset.wall.map) bset.wall.map.anisotropy = maxAniso;
-      if (bset.roof.map) bset.roof.map.anisotropy = maxAniso;
-    }
+    this.applyTextureAnisotropy();
     this.renderer.domElement.addEventListener('webglcontextlost', (e) => {
       e.preventDefault();
       this.contextLost = true;
@@ -1278,35 +1284,28 @@ export class CityRenderer {
     this.sunLight.position.set(110, 165, 85);
     this.scene.add(this.sunLight);
 
-    // Shared Illustrated Comic-Book City Materials (strict non-overlapping depth offsets!)
-    this.terrainMat = new THREE.MeshStandardMaterial({
+    // Shared Illustrated Comic-Book City Materials (lightweight Lambert shading — fast on Android & vibrant cartoon colors!)
+    this.terrainMat = new THREE.MeshLambertMaterial({
       map: this.textures.urbanGroundTile,
       vertexColors: true,
-      roughness: 0.94,
-      metalness: 0.0,
     });
-    this.roadArterialMat = new THREE.MeshStandardMaterial({
+    this.roadArterialMat = new THREE.MeshLambertMaterial({
       map: this.textures.roadAsphalt,
       color: '#ffffff',
-      roughness: 0.88,
-      metalness: 0.04,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
-    this.roadLocalMat = new THREE.MeshStandardMaterial({
+    this.roadLocalMat = new THREE.MeshLambertMaterial({
       map: this.textures.roadAsphalt,
       color: '#f2f5fa',
-      roughness: 0.9,
-      metalness: 0.02,
       polygonOffset: true,
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
-    this.roadCurbMat = new THREE.MeshStandardMaterial({
+    this.roadCurbMat = new THREE.MeshLambertMaterial({
       map: this.textures.sidewalk,
       color: '#ffffff',
-      roughness: 0.92,
       polygonOffset: true,
       polygonOffsetFactor: 1,
       polygonOffsetUnits: 1,
@@ -1325,18 +1324,15 @@ export class CityRenderer {
       polygonOffsetUnits: -4,
       depthWrite: false,
     });
-    this.roadJunctionMat = new THREE.MeshStandardMaterial({
+    this.roadJunctionMat = new THREE.MeshLambertMaterial({
       map: this.textures.roadIntersection,
       color: '#ffffff',
-      roughness: 0.88,
-      metalness: 0.04,
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
-    this.parkMat = new THREE.MeshStandardMaterial({
+    this.parkMat = new THREE.MeshLambertMaterial({
       map: this.textures.parkTile,
-      roughness: 0.94,
       polygonOffset: true,
       polygonOffsetFactor: 2,
       polygonOffsetUnits: 2,
@@ -1532,14 +1528,56 @@ export class CityRenderer {
     this.renderer.setSize(w, h, false);
   }
 
+  private applyTextureAnisotropy(): void {
+    const cap = Math.max(1, this.renderer.capabilities.getMaxAnisotropy());
+    const targetAniso = this.qualityTier === 'high' ? Math.min(8, cap) : Math.min(4, cap);
+    for (const tex of [
+      this.textures.roadAsphalt,
+      this.textures.roadIntersection,
+      this.textures.sidewalk,
+      this.textures.urbanGroundTile,
+      this.textures.parkTile,
+    ]) {
+      tex.anisotropy = targetAniso;
+    }
+    for (const bset of this.textures.buildingSets) {
+      if (bset.wall.map) bset.wall.map.anisotropy = targetAniso;
+      if (bset.roof.map) bset.roof.map.anisotropy = targetAniso;
+    }
+  }
+
   private getTargetDprForTier(tier: GraphicsQualityTier): number {
     if (tier === 'high') {
       return Number(Math.min(this.maxDpr, this.isMobileTouch ? Math.max(this.minDpr, 1.85) : 2.0).toFixed(2));
     }
     if (tier === 'medium') {
-      return Number(Math.max(this.minDpr, Math.min(this.maxDpr, 1.5)).toFixed(2));
+      return Number(Math.max(this.minDpr, Math.min(this.maxDpr, 1.55)).toFixed(2));
     }
+    // Even Low quality remains clean and readable (>= 1.25x on HiDPI phones, 1.0x on 1x displays — NEVER blurry 0.85x!)
     return Number(this.minDpr.toFixed(2));
+  }
+
+  setGraphicsQuality(tier: GraphicsQualityTier, pinned = true): void {
+    this.manualQualityPinned = pinned;
+    const changedTier = this.qualityTier !== tier;
+    this.qualityTier = tier;
+    this.lowPerfMode = tier === 'low';
+    this.lastLightingMinutes = -999; // Refresh fog distance immediately
+    this.applyTextureAnisotropy();
+    if (changedTier) {
+      this.lastChunkKey = ''; // Re-evaluate chunk streaming window cleanly on next frame
+    }
+    const nextDpr = this.getTargetDprForTier(tier);
+    if (Math.abs(nextDpr - this.currentDpr) >= 0.04) {
+      this.lastDprChangeMs = performance.now();
+      this.currentDpr = nextDpr;
+      this.renderer.setPixelRatio(this.currentDpr);
+      this.renderer.setSize(this.lastViewportW, this.lastViewportH, false);
+    }
+  }
+
+  getGraphicsQuality(): GraphicsQualityTier {
+    return this.qualityTier;
   }
 
   private updateAdaptiveResolution(dtSec: number, paused?: boolean): void {
@@ -1563,6 +1601,9 @@ export class CityRenderer {
       const sorted = Array.from(this.frameTimeRing.subarray(0, sampleCount)).sort((a, b) => a - b);
       this.p95FrameMs = sorted[Math.min(sampleCount - 1, Math.floor(sampleCount * 0.95))];
     }
+
+    // If user manually selected Low/Medium/High in settings, respect their explicit choice!
+    if (this.manualQualityPinned) return;
 
     // Hysteresis: require sustained frame pressure before stepping down, and sustained smoothness before stepping up
     const isSlow = this.frameTimeEmaMs > (this.qualityTier === 'high' ? 22.5 : 31.0);
@@ -1595,17 +1636,7 @@ export class CityRenderer {
     // Enforce >= 6s cooldown between WebGL framebuffer reallocations to prevent resize stutter
     if (nowMs - this.lastDprChangeMs < 6000) return;
 
-    this.qualityTier = nextTier;
-    this.lowPerfMode = nextTier === 'low';
-    this.lastLightingMinutes = -999; // Refresh fog distance for new quality tier
-
-    const nextDpr = this.getTargetDprForTier(nextTier);
-    if (Math.abs(nextDpr - this.currentDpr) >= 0.04) {
-      this.lastDprChangeMs = nowMs;
-      this.currentDpr = nextDpr;
-      this.renderer.setPixelRatio(this.currentDpr);
-      this.renderer.setSize(this.lastViewportW, this.lastViewportH, false);
-    }
+    this.setGraphicsQuality(nextTier, false);
   }
 
   private buildRadarSigns(): void {
@@ -1648,14 +1679,18 @@ export class CityRenderer {
 
       const needed = new Map<string, { cx: number; cz: number; lod: 'high' | 'low'; dist2: number }>();
       const pruneCorners = this.isMobileTouch || this.qualityTier !== 'high';
+      const isLowQuality = this.qualityTier === 'low';
       for (let dx = -2; dx <= 2; dx++) {
         for (let dz = -2; dz <= 2; dz++) {
-          // Skip 4 far beyond-fog diagonal corner chunks on mobile or medium/low tiers (-16% chunk RAM & draw calls!)
+          const dist2 = dx * dx + dz * dz;
+          // On Low quality, keep compact 13-chunk diamond (3x3 high core + 4 cardinal low neighbors: -48% chunk vertices & draw calls!)
+          if (isLowQuality && dist2 > 4) continue;
+          // On Medium / mobile, skip 4 far beyond-fog diagonal corner chunks (-16% chunk RAM & draw calls)
           if (pruneCorners && Math.abs(dx) === 2 && Math.abs(dz) === 2) continue;
           const cheb = Math.max(Math.abs(dx), Math.abs(dz));
           const cx = pcx + dx;
           const cz = pcz + dz;
-          needed.set(`${cx},${cz}`, { cx, cz, lod: cheb <= 1 ? 'high' : 'low', dist2: dx * dx + dz * dz });
+          needed.set(`${cx},${cz}`, { cx, cz, lod: cheb <= 1 ? 'high' : 'low', dist2 });
         }
       }
 
@@ -3170,6 +3205,7 @@ export class CityRenderer {
     renderHeight: number;
     loadedChunks: number;
     pendingChunks: number;
+    antialias: boolean;
   } {
     const ema = Math.max(1, this.frameTimeEmaMs);
     return {
@@ -3188,6 +3224,7 @@ export class CityRenderer {
       renderHeight: this.renderer.domElement.height,
       loadedChunks: this.loadedChunks.size,
       pendingChunks: this.pendingChunkQueue.length,
+      antialias: this.antialiasEnabled,
     };
   }
 

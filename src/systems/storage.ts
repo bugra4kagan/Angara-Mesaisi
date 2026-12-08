@@ -274,6 +274,10 @@ export function createDefaultProfile(): PlayerProfile {
       steeringSensitivity: 0.85,
       drivingAssist: true,
     },
+    graphicsQuality:
+      typeof window !== 'undefined' && (('ontouchstart' in window) || (navigator.maxTouchPoints ?? 0) > 0)
+        ? 'medium'
+        : 'high',
     learnedResponses: [],
   };
   return base;
@@ -375,6 +379,10 @@ export function loadProfile(): PlayerProfile {
       camera: { ...defaults.camera, ...(parsed.camera ?? {}), mode: '2.5d' },
       voice: { ...defaults.voice, ...(parsed.voice ?? {}) },
       driving: { ...defaults.driving, ...(parsed.driving ?? {}) },
+      graphicsQuality:
+        parsed.graphicsQuality === 'low' || parsed.graphicsQuality === 'medium' || parsed.graphicsQuality === 'high'
+          ? parsed.graphicsQuality
+          : defaults.graphicsQuality,
       learnedResponses: Array.isArray(parsed.learnedResponses)
         ? parsed.learnedResponses.filter(
             (item) =>
