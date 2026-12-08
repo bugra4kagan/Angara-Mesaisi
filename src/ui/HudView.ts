@@ -82,6 +82,8 @@ export class HudView {
   private minimapZoomInBtn: HTMLButtonElement;
   private minimapZoomOutBtn: HTMLButtonElement;
   private smoothMapHeading: number | null = null;
+  private smoothMapX: number | null = null;
+  private smoothMapZ: number | null = null;
   private lastMinimapFrameMs = 0;
   private lastMinimapParams: {
     playerX: number;
@@ -522,6 +524,8 @@ export class HudView {
       this.weatherOverlay.classList.remove('is-raining');
       this.lastDistrictShown = '';
       this.smoothMapHeading = null;
+      this.smoothMapX = null;
+      this.smoothMapZ = null;
       this.lastMinimapFrameMs = 0;
     }
   }
@@ -800,10 +804,23 @@ export class HudView {
     this.minimapWrap.classList.toggle('is-taxi', !isTag);
     this.minimapCareerLabel.textContent = isTag ? 'TAG · GPS' : '06 TAKSİ · GPS';
 
-    // Smooth heading-up rotation filter (prevents jitter and sudden snaps while turning!)
+    // Smooth delta-time position & heading interpolation decoupled from base-map tile rebuilds!
     const nowMs = performance.now();
     const frameDt = this.lastMinimapFrameMs > 0 ? Math.max(0.001, Math.min(0.08, (nowMs - this.lastMinimapFrameMs) / 1000)) : 0.016;
     this.lastMinimapFrameMs = nowMs;
+
+    if (
+      this.smoothMapX === null ||
+      this.smoothMapZ === null ||
+      Math.hypot(params.playerX - this.smoothMapX, params.playerZ - this.smoothMapZ) > 90
+    ) {
+      this.smoothMapX = params.playerX;
+      this.smoothMapZ = params.playerZ;
+    } else {
+      const posLerp = 1 - Math.exp(-14.0 * frameDt);
+      this.smoothMapX += (params.playerX - this.smoothMapX) * posLerp;
+      this.smoothMapZ += (params.playerZ - this.smoothMapZ) * posLerp;
+    }
 
     if (this.smoothMapHeading === null) {
       this.smoothMapHeading = params.playerAngle;
@@ -811,9 +828,8 @@ export class HudView {
       let diff = params.playerAngle - this.smoothMapHeading;
       while (diff > Math.PI) diff -= Math.PI * 2;
       while (diff < -Math.PI) diff += Math.PI * 2;
-      // Ignore microscopic sub-degree noise to keep straight-line driving rock steady
-      if (Math.abs(diff) > 0.0025) {
-        this.smoothMapHeading += diff * (1 - Math.exp(-8.5 * frameDt));
+      if (Math.abs(diff) > 0.002) {
+        this.smoothMapHeading += diff * (1 - Math.exp(-9.5 * frameDt));
       }
     }
 
@@ -830,16 +846,16 @@ export class HudView {
       ctx,
       width: logicalW,
       height: logicalH,
-      viewX: params.playerX,
-      viewZ: params.playerZ,
+      viewX: this.smoothMapX,
+      viewZ: this.smoothMapZ,
       zoom: this.minimapZoomLevels[this.minimapZoomIndex] ?? 0.4,
       mode: 'minimap',
       headingUp: true,
       mapHeading: this.smoothMapHeading,
       career: params.career,
-      playerX: params.playerX,
-      playerZ: params.playerZ,
-      playerAngle: params.playerAngle,
+      playerX: this.smoothMapX,
+      playerZ: this.smoothMapZ,
+      playerAngle: this.smoothMapHeading,
       waitingPassengers: params.waitingPassengers,
       activeRide: params.activeRide,
       activeRoute: params.activeRoute,

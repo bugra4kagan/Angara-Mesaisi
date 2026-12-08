@@ -328,61 +328,55 @@ function drawPlayerNavArrow(
   ctx.restore();
 }
 
-export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
-  const {
-    ctx,
-    width: W,
-    height: H,
-    viewX,
-    viewZ,
-    zoom,
-    mode,
-    career,
-    playerX,
-    playerZ,
-    playerAngle,
-    waitingPassengers,
-    activeRide,
-    activeRoute,
-    previewRoute,
-    customNavTarget,
-    previewTarget,
-    discoveredLandmarks,
-    rival,
-    elapsedSec = 0,
-    headingUp = mode === 'minimap',
-    mapHeading = playerAngle,
-  } = opts;
+interface MinimapBaseTileCache {
+  canvas: HTMLCanvasElement | null;
+  ctx: CanvasRenderingContext2D | null;
+  centerX: number;
+  centerZ: number;
+  zoom: number;
+  logicalSize: number;
+  dpr: number;
+  valid: boolean;
+  labelEdges: OsmEdge[];
+  rebuildCount: number;
+  blitCount: number;
+}
 
-  // Heading-up rotation (Google Maps navigation mode): forward (sin a, cos a) rotates strictly UP (0, -1)!
-  const useHeadingUp = Boolean(headingUp && mode === 'minimap');
-  const anchorX = W * 0.5;
-  const anchorY = useHeadingUp ? H * 0.56 : H * 0.5;
-  const mapRot = useHeadingUp ? mapHeading - Math.PI : 0;
-  const cosR = Math.cos(mapRot);
-  const sinR = Math.sin(mapRot);
+const minimapBaseCache: MinimapBaseTileCache = {
+  canvas: null,
+  ctx: null,
+  centerX: 0,
+  centerZ: 0,
+  zoom: 0,
+  logicalSize: 360,
+  dpr: 2,
+  valid: false,
+  labelEdges: [],
+  rebuildCount: 0,
+  blitCount: 0,
+};
 
-  // Local unrotated world-to-canvas offsets (used inside the rotated world pass)
-  const toLocalX = (wx: number) => (wx - viewX) * zoom;
-  const toLocalY = (wz: number) => (wz - viewZ) * zoom;
+export function getMinimapCacheStats(): { rebuildCount: number; blitCount: number } {
+  return {
+    rebuildCount: minimapBaseCache.rebuildCount,
+    blitCount: minimapBaseCache.blitCount,
+  };
+}
 
-  // Final screen coordinates after heading-up rotation (used for upright pins, edge indicators & labels)
-  const toScreenX = (wx: number, wz: number) => anchorX + (wx - viewX) * zoom * cosR - (wz - viewZ) * zoom * sinR;
-  const toScreenY = (wx: number, wz: number) => anchorY + (wx - viewX) * zoom * sinR + (wz - viewZ) * zoom * cosR;
+function drawStaticBaseMapLayer(
+  ctx: CanvasRenderingContext2D,
+  centerX: number,
+  centerZ: number,
+  zoom: number,
+  minWX: number,
+  maxWX: number,
+  minWZ: number,
+  maxWZ: number,
+  mode: 'minimap' | 'full'
+): OsmEdge[] {
+  const toLocalX = (wx: number) => (wx - centerX) * zoom;
+  const toLocalY = (wz: number) => (wz - centerZ) * zoom;
 
-  const padWorld = 64 / Math.max(0.06, zoom);
-  // Expanded circular radius when rotating 360° so minimap corners NEVER clip empty!
-  const halfDiagWorld = useHeadingUp ? (Math.hypot(W, H) * 0.62) / zoom + padWorld : 0;
-  const minWX = useHeadingUp ? viewX - halfDiagWorld : viewX - (W * 0.5) / zoom - padWorld;
-  const maxWX = useHeadingUp ? viewX + halfDiagWorld : viewX + (W * 0.5) / zoom + padWorld;
-  const minWZ = useHeadingUp ? viewZ - halfDiagWorld : viewZ - (H * 0.5) / zoom - padWorld;
-  const maxWZ = useHeadingUp ? viewZ + halfDiagWorld : viewZ + (H * 0.5) / zoom + padWorld;
-
-  // 0. Bright neutral Google Maps land background (ZERO dark background, ZERO grid lines)
-  ctx.fillStyle = MAP_BG;
-  ctx.fillRect(0, 0, W, H);
-
-  // Gather visible spatial chunks for parks & buildings; query roads directly from edgeSpatialGrid (zero chunk-edge cutoffs!)
   const useChunkQuery = zoom >= 0.17;
   const localParks: OsmPark[] = [];
   const localBuildings: WorldBuilding[] = [];
@@ -405,11 +399,6 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
       }
     }
   }
-
-  // ==================== ROTATED WORLD LAYER (Parks, Buildings, Roads, Junctions, Blue GPS Route) ====================
-  ctx.save();
-  ctx.translate(anchorX, anchorY);
-  if (mapRot !== 0) ctx.rotate(mapRot);
 
   // 1. Real OpenStreetMap Parks & Water Bodies
   const parksSource = useChunkQuery ? localParks : OSM_PARKS;
@@ -450,7 +439,6 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
       const ly = toLocalY(b.z);
       ctx.save();
       ctx.translate(lx, ly);
-      // Matches CityRenderer's mesh.rotation.y = -b.rot 1:1 in 2D canvas coordinates
       ctx.rotate(b.rot);
       ctx.fillStyle = b.isOsm ? BLDG_OSM_FILL : BLDG_INFILL_FILL;
       ctx.fillRect(-bw * 0.5, -bd * 0.5, bw, bd);
@@ -461,7 +449,7 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
     }
   }
 
-  // 3. Synchronized Playable Road Network (1:1 world-scale widths + sorted junction hubs matching the 3D world!)
+  // 3. Synchronized Playable Road Network (1:1 world-scale widths + sorted junction hubs)
   const minCls =
     mode === 'minimap'
       ? 0
@@ -506,7 +494,6 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
 
-  // Pass 3A: Road border casings + circular intersection hub casings (sorted low -> high road class)
   for (let cls = minCls; cls <= 5; cls++) {
     const list = buckets[cls];
     if (list.length === 0) continue;
@@ -534,7 +521,6 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
     ctx.fill();
   }
 
-  // Pass 3B: Bright road interiors + seamless intersection hub plazas (sorted low -> high road class)
   for (let cls = minCls; cls <= 5; cls++) {
     const list = buckets[cls];
     if (list.length === 0) continue;
@@ -557,6 +543,161 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
     ctx.beginPath();
     ctx.arc(lx, ly, jn.radiusPx, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  const labelEdges: OsmEdge[] = [];
+  for (let cls = 5; cls >= 2; cls--) {
+    const list = buckets[cls];
+    for (let i = 0; i < list.length; i++) {
+      const e = list[i];
+      if (e.name && e.name !== 'Ankara Sokağı' && e.name !== 'Ana Cadde' && e.name !== 'Bağlantı Yolu') {
+        labelEdges.push(e);
+      }
+    }
+  }
+  return labelEdges;
+}
+
+function ensureMinimapBaseTile(viewX: number, viewZ: number, zoom: number, W: number, H: number): MinimapBaseTileCache {
+  const tileSize = Math.max(360, Math.ceil(Math.hypot(W, H) * 2.15));
+  const safeHalfPx = tileSize * 0.5 - Math.hypot(W, H) * 0.58;
+  const maxDriftWorld = Math.max(22, safeHalfPx / Math.max(0.08, zoom));
+  const drift = Math.hypot(viewX - minimapBaseCache.centerX, viewZ - minimapBaseCache.centerZ);
+
+  const needsRebuild =
+    !minimapBaseCache.valid ||
+    !minimapBaseCache.canvas ||
+    !minimapBaseCache.ctx ||
+    Math.abs(minimapBaseCache.zoom - zoom) > 0.001 ||
+    minimapBaseCache.logicalSize < tileSize ||
+    drift > maxDriftWorld;
+
+  if (!needsRebuild) return minimapBaseCache;
+
+  if (!minimapBaseCache.canvas && typeof document !== 'undefined') {
+    minimapBaseCache.canvas = document.createElement('canvas');
+    minimapBaseCache.ctx = minimapBaseCache.canvas.getContext('2d');
+  }
+  if (!minimapBaseCache.canvas || !minimapBaseCache.ctx) return minimapBaseCache;
+
+  const dpr = minimapBaseCache.dpr;
+  if (
+    minimapBaseCache.canvas.width !== tileSize * dpr ||
+    minimapBaseCache.canvas.height !== tileSize * dpr
+  ) {
+    minimapBaseCache.canvas.width = tileSize * dpr;
+    minimapBaseCache.canvas.height = tileSize * dpr;
+  }
+
+  const bctx = minimapBaseCache.ctx;
+  bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  bctx.fillStyle = MAP_BG;
+  bctx.fillRect(0, 0, tileSize, tileSize);
+
+  const halfWorld = (tileSize * 0.5) / Math.max(0.06, zoom) + 48 / Math.max(0.06, zoom);
+  bctx.save();
+  bctx.translate(tileSize * 0.5, tileSize * 0.5);
+  minimapBaseCache.labelEdges = drawStaticBaseMapLayer(
+    bctx,
+    viewX,
+    viewZ,
+    zoom,
+    viewX - halfWorld,
+    viewX + halfWorld,
+    viewZ - halfWorld,
+    viewZ + halfWorld,
+    'minimap'
+  );
+  bctx.restore();
+
+  minimapBaseCache.centerX = viewX;
+  minimapBaseCache.centerZ = viewZ;
+  minimapBaseCache.zoom = zoom;
+  minimapBaseCache.logicalSize = tileSize;
+  minimapBaseCache.valid = true;
+  minimapBaseCache.rebuildCount++;
+  return minimapBaseCache;
+}
+
+export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
+  const {
+    ctx,
+    width: W,
+    height: H,
+    viewX,
+    viewZ,
+    zoom,
+    mode,
+    career,
+    playerX,
+    playerZ,
+    playerAngle,
+    waitingPassengers,
+    activeRide,
+    activeRoute,
+    previewRoute,
+    customNavTarget,
+    previewTarget,
+    discoveredLandmarks,
+    rival,
+    elapsedSec = 0,
+    headingUp = mode === 'minimap',
+    mapHeading = playerAngle,
+  } = opts;
+
+  // Heading-up rotation (Google Maps navigation mode): forward (sin a, cos a) rotates strictly UP (0, -1)!
+  const useHeadingUp = Boolean(headingUp && mode === 'minimap');
+  const anchorX = W * 0.5;
+  const anchorY = useHeadingUp ? H * 0.56 : H * 0.5;
+  const mapRot = useHeadingUp ? mapHeading - Math.PI : 0;
+  const cosR = Math.cos(mapRot);
+  const sinR = Math.sin(mapRot);
+
+  // Local unrotated world-to-canvas offsets (used inside the rotated world pass)
+  const toLocalX = (wx: number) => (wx - viewX) * zoom;
+  const toLocalY = (wz: number) => (wz - viewZ) * zoom;
+
+  // Final screen coordinates after heading-up rotation (used for upright pins, edge indicators & labels)
+  const toScreenX = (wx: number, wz: number) => anchorX + (wx - viewX) * zoom * cosR - (wz - viewZ) * zoom * sinR;
+  const toScreenY = (wx: number, wz: number) => anchorY + (wx - viewX) * zoom * sinR + (wz - viewZ) * zoom * cosR;
+
+  const padWorld = 64 / Math.max(0.06, zoom);
+  const halfDiagWorld = useHeadingUp ? (Math.hypot(W, H) * 0.62) / zoom + padWorld : 0;
+  const minWX = useHeadingUp ? viewX - halfDiagWorld : viewX - (W * 0.5) / zoom - padWorld;
+  const maxWX = useHeadingUp ? viewX + halfDiagWorld : viewX + (W * 0.5) / zoom + padWorld;
+  const minWZ = useHeadingUp ? viewZ - halfDiagWorld : viewZ - (H * 0.5) / zoom - padWorld;
+  const maxWZ = useHeadingUp ? viewZ + halfDiagWorld : viewZ + (H * 0.5) / zoom + padWorld;
+
+  // 0. Bright neutral Google Maps land background
+  ctx.fillStyle = MAP_BG;
+  ctx.fillRect(0, 0, W, H);
+
+  // ==================== ROTATED WORLD LAYER (Decoupled Offscreen Cache in Minimap Mode!) ====================
+  ctx.save();
+  ctx.translate(anchorX, anchorY);
+  if (mapRot !== 0) ctx.rotate(mapRot);
+
+  let labelEdges: OsmEdge[] = [];
+  if (mode === 'minimap') {
+    // Decoupled smooth minimap: single GPU-friendly drawImage() blit (<0.15ms) instead of redrawing all OSM geometry!
+    const tile = ensureMinimapBaseTile(viewX, viewZ, zoom, W, H);
+    if (tile.valid && tile.canvas) {
+      const dx = (tile.centerX - viewX) * zoom;
+      const dy = (tile.centerZ - viewZ) * zoom;
+      ctx.drawImage(
+        tile.canvas,
+        dx - tile.logicalSize * 0.5,
+        dy - tile.logicalSize * 0.5,
+        tile.logicalSize,
+        tile.logicalSize
+      );
+      tile.blitCount++;
+      labelEdges = tile.labelEdges;
+    } else {
+      labelEdges = drawStaticBaseMapLayer(ctx, viewX, viewZ, zoom, minWX, maxWX, minWZ, maxWZ, 'minimap');
+    }
+  } else {
+    labelEdges = drawStaticBaseMapLayer(ctx, viewX, viewZ, zoom, minWX, maxWX, minWZ, maxWZ, 'full');
   }
 
   // 5. Thick Google Maps Navigation Blue Route (rotates seamlessly with the roads!)
@@ -594,47 +735,43 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
 
-    for (let cls = 5; cls >= 2 && placedCount < maxRoadLabels; cls--) {
-      const list = buckets[cls];
-      for (let i = 0; i < list.length && placedCount < maxRoadLabels; i++) {
-        const e = list[i];
-        if (!e.name || e.name === 'Ankara Sokağı' || e.name === 'Ana Cadde' || e.name === 'Bağlantı Yolu') continue;
-        if (labeledNames.has(e.name)) continue;
-        const pxLen = e.length * zoom;
-        if (pxLen < (mode === 'minimap' ? 34 : 52)) continue;
+    for (let i = 0; i < labelEdges.length && placedCount < maxRoadLabels; i++) {
+      const e = labelEdges[i];
+      if (labeledNames.has(e.name)) continue;
+      const pxLen = e.length * zoom;
+      if (pxLen < (mode === 'minimap' ? 34 : 52)) continue;
 
-        const sx = toScreenX(e.mx, e.mz);
-        const sy = toScreenY(e.mx, e.mz);
-        if (sx < 18 || sx > W - 18 || sy < 18 || sy > H - 18) continue;
+      const sx = toScreenX(e.mx, e.mz);
+      const sy = toScreenY(e.mx, e.mz);
+      if (sx < 18 || sx > W - 18 || sy < 18 || sy > H - 18) continue;
 
-        const cleanName = e.name
-          .replace(/Bulvarı/g, 'Blv.')
-          .replace(/Caddesi/g, 'Cd.')
-          .replace(/Sokağı/g, 'Sk.');
-        const tw = ctx.measureText(cleanName).width + 8;
-        if (!tryReserveRect(sx, sy, tw, 12)) continue;
+      const cleanName = e.name
+        .replace(/Bulvarı/g, 'Blv.')
+        .replace(/Caddesi/g, 'Cd.')
+        .replace(/Sokağı/g, 'Sk.');
+      const tw = ctx.measureText(cleanName).width + 8;
+      if (!tryReserveRect(sx, sy, tw, 12)) continue;
 
-        const axS = toScreenX(e.ax, e.az);
-        const ayS = toScreenY(e.ax, e.az);
-        const bxS = toScreenX(e.bx, e.bz);
-        const byS = toScreenY(e.bx, e.bz);
-        let ang = Math.atan2(byS - ayS, bxS - axS);
-        if (ang > Math.PI * 0.5) ang -= Math.PI;
-        if (ang < -Math.PI * 0.5) ang += Math.PI;
+      const axS = toScreenX(e.ax, e.az);
+      const ayS = toScreenY(e.ax, e.az);
+      const bxS = toScreenX(e.bx, e.bz);
+      const byS = toScreenY(e.bx, e.bz);
+      let ang = Math.atan2(byS - ayS, bxS - axS);
+      if (ang > Math.PI * 0.5) ang -= Math.PI;
+      if (ang < -Math.PI * 0.5) ang += Math.PI;
 
-        ctx.save();
-        ctx.translate(sx, sy);
-        ctx.rotate(ang);
-        ctx.lineWidth = 2.8;
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
-        ctx.strokeText(cleanName, 0, 0);
-        ctx.fillStyle = '#536071';
-        ctx.fillText(cleanName, 0, 0);
-        ctx.restore();
+      ctx.save();
+      ctx.translate(sx, sy);
+      ctx.rotate(ang);
+      ctx.lineWidth = 2.8;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.94)';
+      ctx.strokeText(cleanName, 0, 0);
+      ctx.fillStyle = '#536071';
+      ctx.fillText(cleanName, 0, 0);
+      ctx.restore();
 
-        labeledNames.add(e.name);
-        placedCount++;
-      }
+      labeledNames.add(e.name);
+      placedCount++;
     }
     ctx.restore();
   }

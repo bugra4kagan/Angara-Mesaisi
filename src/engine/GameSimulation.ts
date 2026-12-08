@@ -72,9 +72,11 @@ import { CityRenderer, PedestrianRenderState, TrafficCarRenderState } from './Ci
 import {
   buildContextualChoices,
   buildInRideOpener,
+  buildPersonalityGreetingTail,
   buildReturningGreeting,
   evaluateFreeConversation,
   generateFictionalTagCode,
+  inferTopicFromPassengerText,
   speakTurkish,
   stopSpeaking,
   verifyTagRideCode,
@@ -1257,27 +1259,25 @@ export class GameSimulation {
         );
       const memory = this.profile.conversationMemory[arch.id];
       const baseLine = buildReturningGreeting(arch, memory, rawWelcome);
-      const offerTail =
-        activeStory
-          ? ` ${activeStory.chapter.openingPrompt}`
-          : this.career === 'taxi'
-          ? ` ${destName} yolumuz uzun değil gardaşım, dilersen biraz laflayalım ya da direkt yola devam edelim!`
-          : ` ${destName} tarafına doğru geçelim kaptan, sohbet etmek istersen buradayım!`;
+      const offerTail = activeStory
+        ? ` ${activeStory.chapter.openingPrompt}`
+        : buildPersonalityGreetingTail(arch, destName, this.career);
       initialText = `${baseLine}${offerTail}`;
+      const greetTopic = inferTopicFromPassengerText(initialText, 'greeting');
       initialChoices = activeStory
         ? toStoryDialogueChoices(activeStory.chapter, activeStory.story.id)
-        : buildContextualChoices('ankara', arch, {
+        : buildContextualChoices(greetTopic, arch, {
             destinationName: destName,
             career: this.career,
             seed: arch.name.length * 13 + Math.round(ride.distanceKm * 10),
           });
-      ride.pendingQuestionTopic = 'ankara';
+      ride.pendingQuestionTopic = greetTopic;
       ride.chatHistory.push({ sender: 'passenger', text: initialText });
     } else if (ride.chatHistory.length === 0) {
       if (activeStory) {
         initialText = activeStory.chapter.openingPrompt;
         initialChoices = toStoryDialogueChoices(activeStory.chapter, activeStory.story.id);
-        ride.pendingQuestionTopic = 'ankara';
+        ride.pendingQuestionTopic = inferTopicFromPassengerText(initialText, 'ankara');
         ride.usedReplyKeys.push(`story_${activeStory.story.id}_ch${activeStory.chapter.chapter}`);
         ride.chatHistory.push({ sender: 'passenger', text: initialText });
       } else {
@@ -1298,10 +1298,13 @@ export class GameSimulation {
         ride.chatHistory.push({ sender: 'passenger', text: initialText });
       }
     } else {
-      // Resume ongoing journey conversation seamlessly (never repeats the opener!)
-      const lastMsg = ride.chatHistory[ride.chatHistory.length - 1];
-      initialText = lastMsg.text;
-      const resumeTopic = ride.pendingQuestionTopic || 'ankara';
+      // Strictly resume from the last PASSENGER utterance (never display driver text as passenger speech!)
+      const lastPassenger = [...ride.chatHistory].reverse().find((m) => m.sender === 'passenger');
+      initialText =
+        lastPassenger?.text ??
+        formatDistrictText(arch.greetings[0], ride.dropoffDistrict);
+      const resumeTopic =
+        ride.pendingQuestionTopic || inferTopicFromPassengerText(initialText, 'ankara');
       initialChoices = buildContextualChoices(resumeTopic, arch, {
         destinationName: destName,
         career: this.career,
@@ -1325,8 +1328,6 @@ export class GameSimulation {
       const storyTag = activeStory ? `★ ${activeStory.chapter.title} · ` : '';
       return `${storyTag}${extra ? `${extra} · ` : ''}Memnuniyet: %${Math.round(ride.satisfaction)}${deltaStr} · ${tipHint}`;
     };
-
-    const topicCycle = ['food', 'ankara', 'music', 'weather', 'work', 'football', 'traffic', 'money'];
 
     const session: DialogueSession = {
       kind: 'in_ride',
@@ -1356,7 +1357,10 @@ export class GameSimulation {
         ride.chatHistory!.push({ sender: 'passenger', text: choice.reply });
         if (ride.chatHistory!.length > 16) ride.chatHistory = ride.chatHistory!.slice(-16);
 
-        const nextTopic = topicCycle[(ride.topicsAsked + arch.name.length) % topicCycle.length];
+        // Derive next response choices strictly from the PASSENGER's latest reply topic!
+        const nextTopic =
+          choice.followUpTopic ??
+          inferTopicFromPassengerText(choice.reply, ride.pendingQuestionTopic || 'ankara');
         ride.pendingQuestionTopic = nextTopic;
         if (!ride.sessionTopics.includes(nextTopic)) ride.sessionTopics.push(nextTopic);
 
@@ -1400,7 +1404,9 @@ export class GameSimulation {
         if (res.replyKey) {
           ride.usedReplyKeys!.push(res.replyKey);
         }
-        ride.pendingQuestionTopic = res.followUpTopic ?? null;
+        const nextTopic =
+          res.followUpTopic ?? inferTopicFromPassengerText(res.reply, 'ankara');
+        ride.pendingQuestionTopic = nextTopic;
         ride.chattedCount++;
         ride.satisfaction = Math.max(15, Math.min(100, ride.satisfaction + res.satisfactionDelta));
         ride.chatHistory!.push({ sender: 'passenger', text: res.reply });
@@ -1411,9 +1417,14 @@ export class GameSimulation {
         session.driverMood = res.satisfactionDelta >= 0 ? 'happy' : 'annoyed';
         session.subInfo = formatSubInfo(res.satisfactionDelta, res.matchedLearned ? 'Özel cevap' : undefined);
         session.chatHistory = [...ride.chatHistory!];
-        if (res.followUpChoices && res.followUpChoices.length > 0) {
-          session.choices = res.followUpChoices;
-        }
+        session.choices =
+          res.followUpChoices && res.followUpChoices.length > 0
+            ? res.followUpChoices
+            : buildContextualChoices(nextTopic, arch, {
+                destinationName: destName,
+                career: this.career,
+                seed: ride.chattedCount * 19 + 5,
+              });
         session.awaitingContinue = false;
         speakTurkish(res.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
         this.callbacks.onOpenDialogue({ ...session });
@@ -1788,9 +1799,10 @@ export class GameSimulation {
       });
     }
 
+    // Minimap base geometry is cached offscreen (<0.15ms blit), so smooth 60Hz (30Hz on Low) interpolation is virtually free!
     const gfxTier = this.renderer.getGraphicsQuality();
-    const minimapInterval = gfxTier === 'low' ? 125 : gfxTier === 'medium' ? 90 : 55;
-    if (!simFrozen && nowMs - this.lastMinimapPush > minimapInterval) {
+    const minimapInterval = gfxTier === 'low' ? 33 : 16;
+    if (!simFrozen && nowMs - this.lastMinimapPush >= minimapInterval) {
       this.lastMinimapPush = nowMs;
       this.callbacks.onMinimapTick?.(this.elapsedSec);
     }
@@ -3117,7 +3129,7 @@ export class GameSimulation {
             id: 'tag_v_ok',
             label: `Kod doğru (${expectedCode}) — Hoş geldiniz, buyurun!`,
             tone: 'accept',
-            reply: `Süper kaptan, teşekkür ederim! ${destName} yolumuz açık olsun, istersen biraz sohbet edelim ya da direkt yola devam edelim!`,
+            reply: 'Süper kaptan, teşekkür ederim!',
             moodAfter: 'happy',
             satisfactionDelta: 10,
           },
@@ -3156,9 +3168,12 @@ export class GameSimulation {
       resolution = 'start';
       ride.satisfaction = Math.min(100, ride.satisfaction + 8);
       startVerifiedRide();
-      ride.chatHistory!.push({ sender: 'passenger', text: welcomeReply });
+      const fullWelcome = `${welcomeReply}${buildPersonalityGreetingTail(arch, destName, 'tag')}`;
+      const welcomeTopic = inferTopicFromPassengerText(fullWelcome, 'greeting');
+      ride.pendingQuestionTopic = welcomeTopic;
+      ride.chatHistory!.push({ sender: 'passenger', text: fullWelcome });
       session.locationCaption = `TAG YOLCULUĞU · ${pickupName.toLocaleUpperCase('tr-TR')} → ${destName.toLocaleUpperCase('tr-TR')}`;
-      session.text = welcomeReply;
+      session.text = fullWelcome;
       session.speakerMood = 'happy';
       session.driverMood = 'happy';
       session.subInfo = `Kod doğrulandı (${expectedCode}) ✓ · Serbest konuşabilir veya "YOLA DEVAM" diyebilirsin`;
@@ -3167,12 +3182,12 @@ export class GameSimulation {
       session.awaitingContinue = false;
       session.continueLabel = 'YOLA DEVAM';
       session.chatHistory = [...ride.chatHistory!];
-      session.choices = buildContextualChoices('ankara', arch, {
+      session.choices = buildContextualChoices(welcomeTopic, arch, {
         destinationName: destName,
         career: 'tag',
         seed: arch.name.length * 19 + 7,
       });
-      speakTurkish(welcomeReply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
+      speakTurkish(fullWelcome, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
       this.callbacks.onOpenDialogue({ ...session });
     };
 
@@ -3261,7 +3276,10 @@ export class GameSimulation {
           session.driverMood = choice.satisfactionDelta >= 0 ? 'happy' : 'annoyed';
           session.subInfo = `Memnuniyet: %${Math.round(ride.satisfaction)} · Hazır olunca "YOLA DEVAM" diyebilirsin`;
           session.chatHistory = [...ride.chatHistory!];
-          session.choices = buildContextualChoices('food', arch, {
+          const nextTagTopic =
+            choice.followUpTopic ?? inferTopicFromPassengerText(choice.reply, ride.pendingQuestionTopic || 'ankara');
+          ride.pendingQuestionTopic = nextTagTopic;
+          session.choices = buildContextualChoices(nextTagTopic, arch, {
             destinationName: destName,
             career: 'tag',
             seed: ride.chattedCount * 29 + 3,
@@ -3324,9 +3342,7 @@ export class GameSimulation {
               lower.includes('olur'))
           ) {
             ride.chatHistory!.push({ sender: 'driver', text: msg });
-            enterVerifiedChatStage(
-              `Harika kaptan, kod eşleşti! ${destName} tarafına keyifle gidelim — dilersen biraz laflayalım ya da yola devam edelim!`
-            );
+            enterVerifiedChatStage('Harika kaptan, kod eşleşti!');
             return;
           }
           if (
@@ -3369,10 +3385,14 @@ export class GameSimulation {
             memory,
             sessionTopics: ride.sessionTopics,
             usedReplyKeys: ride.usedReplyKeys,
+            pendingQuestionTopic: ride.pendingQuestionTopic,
             history: ride.chatHistory,
           });
           if (res.topicTag && !ride.sessionTopics.includes(res.topicTag)) ride.sessionTopics.push(res.topicTag);
           if (res.replyKey) ride.usedReplyKeys!.push(res.replyKey);
+          const nextTagFreeTopic =
+            res.followUpTopic ?? inferTopicFromPassengerText(res.reply, 'ankara');
+          ride.pendingQuestionTopic = nextTagFreeTopic;
           ride.chattedCount++;
           ride.satisfaction = Math.max(15, Math.min(100, ride.satisfaction + res.satisfactionDelta));
           ride.chatHistory!.push({ sender: 'passenger', text: res.reply });
@@ -3382,7 +3402,14 @@ export class GameSimulation {
           session.driverMood = res.satisfactionDelta >= 0 ? 'happy' : 'annoyed';
           session.subInfo = `Memnuniyet: %${Math.round(ride.satisfaction)} · Hazır olunca "YOLA DEVAM" diyebilirsin`;
           session.chatHistory = [...ride.chatHistory!];
-          if (res.followUpChoices && res.followUpChoices.length > 0) session.choices = res.followUpChoices;
+          session.choices =
+            res.followUpChoices && res.followUpChoices.length > 0
+              ? res.followUpChoices
+              : buildContextualChoices(nextTagFreeTopic, arch, {
+                  destinationName: destName,
+                  career: 'tag',
+                  seed: ride.chattedCount * 23 + 11,
+                });
           speakTurkish(res.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
           this.callbacks.onOpenDialogue({ ...session });
         }

@@ -362,13 +362,16 @@ function bootstrap(): void {
   }
 
   // Floating labels now project inside sim's tick only when active (zero duplicate 60fps RAF or forced layout reflow!)
-  const resizeObserver = new ResizeObserver(() => {
-    cachedStageW = canvasHost.clientWidth || 390;
-    cachedStageH = canvasHost.clientHeight || 780;
+  const syncViewportSize = () => {
+    cachedStageW = canvasHost.clientWidth || window.innerWidth || 390;
+    cachedStageH = canvasHost.clientHeight || window.innerHeight || 780;
     cachedShellRect = shell.getBoundingClientRect();
     sim.renderer.resize(cachedStageW, cachedStageH);
-  });
+  };
+  const resizeObserver = new ResizeObserver(syncViewportSize);
   resizeObserver.observe(canvasHost);
+  window.addEventListener('resize', syncViewportSize, { passive: true });
+  window.visualViewport?.addEventListener('resize', syncViewportSize, { passive: true });
 
   // ==================== TOUCH & POINTER SWIPE DRIVING (Android-first zero-reflow!) ====================
   let dragPointerId: number | null = null;

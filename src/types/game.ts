@@ -340,6 +340,7 @@ export interface DialogueChoice {
   acceptsRide?: boolean;
   tensionDelta?: number;
   resolvesRival?: 'peaceful' | 'escape' | 'cancel_passenger';
+  followUpTopic?: string;
 }
 
 export interface PassengerArchetype {

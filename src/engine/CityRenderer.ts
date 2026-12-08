@@ -783,10 +783,10 @@ function createStylizedTagSedanMesh(
   group.add(chassisMesh);
 
   const outlineGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(width + 0.08, length + 0.08, 0.52), {
-    depth: bodyH * 0.88,
+    depth: bodyH * 0.80,
     bevelEnabled: true,
-    bevelThickness: 0.14,
-    bevelSize: 0.12,
+    bevelThickness: 0.10,
+    bevelSize: 0.11,
     bevelSegments: 2,
     curveSegments: 8,
   });
@@ -795,11 +795,11 @@ function createStylizedTagSedanMesh(
   chassisOutline.position.y = 0.24;
   group.add(chassisOutline);
 
-  // Subtle sculpted hood character lines
-  const hoodLineMat = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.3, metalness: 0.2 });
+  // Subtle sculpted hood character lines (seated cleanly above hood top with zero coplanar overlap)
+  const hoodLineMat = new THREE.MeshLambertMaterial({ color: '#dbe4f0' });
   for (const sx of [-0.42, 0.42]) {
-    const crease = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.03, length * 0.28), hoodLineMat);
-    crease.position.set(sx, bodyH + 0.27, length * 0.31);
+    const crease = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.03, length * 0.26), hoodLineMat);
+    crease.position.set(sx, bodyH + 0.295, length * 0.31);
     group.add(crease);
   }
 
@@ -823,63 +823,74 @@ function createStylizedTagSedanMesh(
   rearPlate.position.set(0, 0.34, -length * 0.5 - 0.15);
   group.add(frontLip, rearDiffuser, grille, grilleChrome, frontPlate, rearPlate);
 
-  // 4. Sleek panoramic tinted cabin greenhouse + dark panoramic glass sunroof
+  // 4. Sleek panoramic tinted cabin greenhouse + zero-z-fighting pearl-white roof & glass sunroof
   const cabinW = width * 0.82;
   const cabinLen = length * 0.55;
   const cabinH = 0.52;
   const cabinZ = -0.14;
 
+  // Strictly separated vertical planes eliminate all roof/sunroof/outline z-fighting on mobile 16-bit depth buffers!
   const glassGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(cabinW, cabinLen, 0.28), {
-    depth: cabinH * 0.86,
+    depth: cabinH * 0.76,
     bevelEnabled: true,
-    bevelThickness: 0.07,
-    bevelSize: 0.05,
+    bevelThickness: 0.045,
+    bevelSize: 0.045,
     bevelSegments: 2,
     curveSegments: 6,
   });
   glassGeo.rotateX(-Math.PI / 2);
-  const glassMat = new THREE.MeshStandardMaterial({ color: '#14263b', roughness: 0.12, metalness: 0.55 });
+  const glassMat = new THREE.MeshLambertMaterial({ color: '#18304a' });
   const cabinGlass = new THREE.Mesh(glassGeo, glassMat);
-  cabinGlass.position.set(0, bodyH + 0.24, cabinZ);
+  cabinGlass.position.set(0, bodyH + 0.25, cabinZ);
   group.add(cabinGlass);
 
+  // BackSide cabin outline ends strictly below roofCap bottom (top = bodyH + 0.675 < roofCap top = bodyH + 0.805)
   const cabinOutlineGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(cabinW + 0.07, cabinLen + 0.07, 0.31), {
-    depth: cabinH * 0.88,
+    depth: cabinH * 0.74,
     bevelEnabled: true,
-    bevelThickness: 0.09,
-    bevelSize: 0.08,
+    bevelThickness: 0.045,
+    bevelSize: 0.065,
     bevelSegments: 2,
     curveSegments: 6,
   });
   cabinOutlineGeo.rotateX(-Math.PI / 2);
   const cabinOutline = new THREE.Mesh(cabinOutlineGeo, OUTLINE_MAT);
-  cabinOutline.position.set(0, bodyH + 0.23, cabinZ);
+  cabinOutline.position.set(0, bodyH + 0.235, cabinZ);
   group.add(cabinOutline);
 
-  // Glossy windshield reflection + panoramic sunroof panel framed in pearl white
+  // Glossy windshield reflection seated cleanly in front of windshield
   const windHighlight = new THREE.Mesh(
-    new THREE.BoxGeometry(cabinW * 0.74, 0.035, 0.24),
-    new THREE.MeshBasicMaterial({ color: '#bae6fd', transparent: true, opacity: 0.62 })
+    new THREE.BoxGeometry(cabinW * 0.72, 0.03, 0.22),
+    new THREE.MeshBasicMaterial({ color: '#bae6fd', transparent: true, opacity: 0.6, depthWrite: false })
   );
-  windHighlight.position.set(-0.08, bodyH + cabinH * 0.72 + 0.23, cabinZ + cabinLen * 0.43);
+  windHighlight.position.set(-0.08, bodyH + cabinH * 0.66 + 0.26, cabinZ + cabinLen * 0.45);
   windHighlight.rotation.x = 0.45;
 
+  // Pearl-white roof cap: spans cleanly from bodyH + 0.695 to bodyH + 0.805 (completely clear of cabinGlass & outline!)
   const roofGeo = new THREE.ExtrudeGeometry(makeRoundedRectShape(cabinW * 0.88, cabinLen * 0.72, 0.24), {
-    depth: 0.07,
+    depth: 0.06,
     bevelEnabled: true,
-    bevelThickness: 0.04,
-    bevelSize: 0.035,
+    bevelThickness: 0.025,
+    bevelSize: 0.03,
     bevelSegments: 2,
     curveSegments: 6,
   });
   roofGeo.rotateX(-Math.PI / 2);
   const roofCap = new THREE.Mesh(roofGeo, paintMat);
-  roofCap.position.set(0, bodyH + cabinH + 0.24, cabinZ - 0.03);
+  roofCap.position.set(0, bodyH + 0.72, cabinZ - 0.03);
+
+  // Dark panoramic sunroof: bottom at bodyH + 0.815 > roofCap top (0.805) + polygonOffset => ZERO black flicker!
+  const sunroofMat = new THREE.MeshLambertMaterial({
+    color: '#112238',
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
   const sunroof = new THREE.Mesh(
-    new THREE.BoxGeometry(cabinW * 0.64, 0.04, cabinLen * 0.46),
-    new THREE.MeshStandardMaterial({ color: '#0f1c2e', roughness: 0.1, metalness: 0.65 })
+    new THREE.BoxGeometry(cabinW * 0.6, 0.028, cabinLen * 0.44),
+    sunroofMat
   );
-  sunroof.position.set(0, bodyH + cabinH + 0.33, cabinZ + 0.02);
+  sunroof.position.set(0, bodyH + 0.829, cabinZ + 0.01);
   group.add(windHighlight, roofCap, sunroof);
 
   // 5. Aerodynamic side mirrors + chrome window beltline trim
@@ -1176,6 +1187,8 @@ export class CityRenderer {
   private currentCamYaw = 0;
   private smoothLookAhead = 4.0;
   private smoothPlayerY = 1.0;
+  private smoothHillPitch = 0;
+  private smoothBodyRoll = 0;
   private currentCamPos = new THREE.Vector3(0, 65, 45);
   private currentLookAt = new THREE.Vector3(0, 1, 0);
 
@@ -2946,20 +2959,25 @@ export class CityRenderer {
     this.updateStreamedLandmarks(input.playerX, input.playerZ);
     this.syncNavigationRoute(input.activeRoute, input.routeColor);
 
-    // 2. Player elevation + gentle hill pitch
+    // 2. Smooth delta-time vehicle pitch & body roll + elevation
+    const animDt = Math.min(0.05, Math.max(0.004, input.dt || 0.016));
     const playerY = getAnkaraElevation(input.playerX, input.playerZ) + 0.16;
     const aheadY = getAnkaraElevation(
       input.playerX + Math.sin(input.playerAngle) * 3.5,
       input.playerZ + Math.cos(input.playerAngle) * 3.5
     ) + 0.16;
-    const hillPitch = Math.atan2(aheadY - playerY, 3.5);
+    const targetPitch = Math.atan2(aheadY - playerY, 3.5);
+    const targetRoll = -input.playerSteer * Math.min(1, Math.abs(input.playerSpeed) / 18) * 0.08;
+    const vehLerp = 1 - Math.exp(-10.5 * animDt);
+    this.smoothHillPitch += (targetPitch - this.smoothHillPitch) * vehLerp;
+    this.smoothBodyRoll += (targetRoll - this.smoothBodyRoll) * vehLerp;
 
     this.playerGroup.position.set(input.playerX, playerY, input.playerZ);
     this.playerGroup.rotation.order = 'YXZ';
     this.playerGroup.rotation.y = input.playerAngle;
-    this.playerGroup.rotation.x = -hillPitch;
+    this.playerGroup.rotation.x = -this.smoothHillPitch;
     if (this.playerCarMesh) {
-      this.playerCarMesh.rotation.z = -input.playerSteer * Math.min(1, Math.abs(input.playerSpeed) / 18) * 0.08;
+      this.playerCarMesh.rotation.z = this.smoothBodyRoll;
     }
 
     const ringPulse = 1 + Math.sin(input.elapsedSec * 5) * 0.04;
