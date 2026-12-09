@@ -5,7 +5,11 @@ import {
   LearnedResponse,
   PassengerArchetype,
   PassengerMemoryEntry,
+  PassengerRequestAction,
+  PassengerRequestState,
+  PassengerRequestType,
   PortraitMood,
+  RideCabinState,
   WeatherMood,
 } from '../types/game';
 import { getDistrictById } from '../data/ankaraMapData';
@@ -26,6 +30,8 @@ export interface FreeChatContext {
   usedReplyKeys?: string[];
   pendingQuestionTopic?: string | null;
   history?: ChatMessage[];
+  cabinState?: RideCabinState;
+  activeRequest?: PassengerRequestState | null;
 }
 
 export interface FreeChatResult {
@@ -38,6 +44,7 @@ export interface FreeChatResult {
   followUpTopic?: string | null;
   followUpChoices?: DialogueChoice[];
   matchedLearned?: boolean;
+  requestAction?: PassengerRequestAction;
 }
 
 interface CandidateReply {
@@ -340,8 +347,411 @@ export function buildInRideOpener(
  * Infers the exact active conversation topic directly from the passenger's latest message
  * so offered driver response choices ALWAYS match what the passenger just said or asked!
  */
+export function createDefaultCabinState(): RideCabinState {
+  return {
+    acOn: false,
+    windowOpen: false,
+    musicOn: false,
+    musicVolume: 'off',
+    quietRide: false,
+    smoothDriveRequested: false,
+  };
+}
+
+export function formatCabinStateLabel(type: PassengerRequestType, fulfilled: boolean): string {
+  if (!fulfilled) {
+    switch (type) {
+      case 'ac':
+        return 'Klima açılmadı';
+      case 'window':
+        return 'Cam açılmadı';
+      case 'music':
+        return 'Müzik açılmadı';
+      case 'volume_down':
+        return 'Ses kısılmadı';
+      case 'quiet':
+        return 'Sessiz istek reddedildi';
+      case 'smooth_drive':
+        return 'Sakin sürüş sözü verilmedi';
+    }
+  }
+  switch (type) {
+    case 'ac':
+      return 'Klima açık';
+    case 'window':
+      return 'Cam aralandı';
+    case 'music':
+      return 'Müzik açık';
+    case 'volume_down':
+      return 'Ses kısıldı';
+    case 'quiet':
+      return 'Sessiz sürüş aktif';
+    case 'smooth_drive':
+      return 'Rahat sürüş modu';
+  }
+}
+
+export function applyCabinRequestAction(
+  cabin: RideCabinState,
+  activeRequest: PassengerRequestState | null | undefined,
+  action: PassengerRequestAction
+): { cabin: RideCabinState; request: PassengerRequestState | null; statusLabel: string } {
+  const nextCabin: RideCabinState = { ...cabin };
+  const fulfilled = action.outcome === 'fulfill';
+
+  if (fulfilled) {
+    switch (action.type) {
+      case 'ac':
+        nextCabin.acOn = true;
+        break;
+      case 'window':
+        nextCabin.windowOpen = true;
+        break;
+      case 'music':
+        nextCabin.musicOn = true;
+        nextCabin.musicVolume = 'normal';
+        nextCabin.quietRide = false;
+        break;
+      case 'volume_down':
+        nextCabin.musicOn = true;
+        nextCabin.musicVolume = 'low';
+        break;
+      case 'quiet':
+        nextCabin.quietRide = true;
+        nextCabin.musicOn = false;
+        nextCabin.musicVolume = 'off';
+        break;
+      case 'smooth_drive':
+        nextCabin.smoothDriveRequested = true;
+        break;
+    }
+  }
+
+  let nextReq = activeRequest ? { ...activeRequest } : null;
+  if (nextReq && nextReq.type === action.type) {
+    nextReq.status = fulfilled ? 'fulfilled' : 'declined';
+  }
+
+  return {
+    cabin: nextCabin,
+    request: nextReq,
+    statusLabel: formatCabinStateLabel(action.type, fulfilled),
+  };
+}
+
+export function pickPassengerRequest(
+  passenger: PassengerArchetype,
+  ctx: {
+    weather: WeatherMood;
+    cabinState: RideCabinState;
+    recentRequestTypes?: PassengerRequestType[];
+    seed: number;
+  }
+): {
+  type: PassengerRequestType;
+  topic: string;
+  promptText: string;
+  choices: DialogueChoice[];
+  initMusicForVolumeDown?: boolean;
+} {
+  const recent = new Set(ctx.recentRequestTypes ?? []);
+  const byPersonality: Record<string, PassengerRequestType[]> = {
+    business: ['quiet', 'ac', 'volume_down', 'smooth_drive'],
+    civil_servant: ['quiet', 'smooth_drive', 'ac', 'volume_down'],
+    retiree: ['smooth_drive', 'window', 'quiet', 'ac'],
+    auntie: ['window', 'smooth_drive', 'ac', 'music'],
+    student: ['music', 'window', 'ac', 'volume_down'],
+    football_fan: ['music', 'window', 'ac', 'smooth_drive'],
+    night_owl: ['music', 'quiet', 'window', 'volume_down'],
+    impatient: ['ac', 'quiet', 'volume_down', 'window'],
+    tourist: ['ac', 'window', 'music', 'smooth_drive'],
+  };
+  let pool: PassengerRequestType[] = [
+    ...(byPersonality[passenger.personality] ?? ['ac', 'window', 'music', 'volume_down', 'quiet', 'smooth_drive']),
+  ];
+
+  // Weather-aware pruning so requests always feel grounded in Ankara's weather
+  if (ctx.weather === 'rain' || ctx.weather === 'ayaz') {
+    pool = pool.filter((t) => t !== 'window');
+    if (!pool.includes('ac')) pool.unshift('ac');
+  }
+
+  // Filter out features already fulfilled in cabin
+  pool = pool.filter((t) => {
+    if (t === 'ac' && ctx.cabinState.acOn) return false;
+    if (t === 'window' && ctx.cabinState.windowOpen) return false;
+    if (t === 'music' && ctx.cabinState.musicOn) return false;
+    if (t === 'quiet' && ctx.cabinState.quietRide) return false;
+    if (t === 'smooth_drive' && ctx.cabinState.smoothDriveRequested) return false;
+    return true;
+  });
+  if (pool.length === 0) pool = ['ac', 'music', 'quiet', 'smooth_drive'];
+
+  const nonRecent = pool.filter((t) => !recent.has(t));
+  const candidates = nonRecent.length > 0 ? nonRecent : pool;
+  const type = candidates[Math.abs(ctx.seed) % candidates.length];
+
+  const isCold = ctx.weather === 'ayaz' || ctx.weather === 'rain';
+  const promptPool: Record<PassengerRequestType, string[]> = {
+    ac: isCold
+      ? [
+          'Kaptan dışarıda tam Ankara ayazı var, klimayı hafif sıcağa açabilir misin zahmet olmazsa?',
+          'Gardaşım içerisi biraz serin olmuş, klimayı ılık açsan ellerimiz ısınsa olur mu?',
+        ]
+      : [
+          'Kaptan içerisi biraz sıcakladı sanki, klimayı açabilir misin zahmet olmazsa?',
+          'Pardon kaptan, hava bunaltıcı bugün — klimayı hafif serinliğe alabilir misin?',
+        ],
+    window: [
+      'Kaptan içerisi biraz havasız kalmış, camı hafifçe aralayabilir misin temiz Ankara havası gelsin?',
+      'Zahmet olmazsa camı biraz açabilir misin gardaşım, şöyle esinti gelsin?',
+    ],
+    music: [
+      'Kaptan yol akarken arkadan hafif bir müzik ya da Angara havası açar mısın?',
+      'Radyodan keyifli bir şarkı açabilir misin gardaşım, yol çabuk geçsin?',
+    ],
+    volume_down: [
+      'Kaptan müziğin sesi biraz yüksek kalmış, azıcık kısabilir misin başım ağrıdı da?',
+      'Gardaşım radyonun sesini biraz kısabilir misin, telefondan bir mesaj dinleyeceğim?',
+    ],
+    quiet: [
+      'Kaptan bugün kafam çok yorgun, mümkünse müziği kapatıp sessiz sakin gidebilir miyiz?',
+      'Kusura bakma gardaşım, biraz başım ağrıyor — yol boyunca sessiz bir yolculuk yapabilir miyiz?',
+    ],
+    smooth_drive: [
+      'Kaptan senden ricam biraz sakin ve rahat sürelim, ani fren ve sert dönüş olmasın olur mu?',
+      'Gardaşım hiç acelem yok, çukura tümseğe dikkat ederek pamuk gibi rahat gidelim olur mu?',
+    ],
+  };
+
+  const variants = promptPool[type];
+  const promptText = variants[Math.abs(ctx.seed + passenger.name.length) % variants.length];
+  return {
+    type,
+    topic: `req_${type}`,
+    promptText,
+    choices: buildRequestChoices(type, passenger, { seed: ctx.seed }),
+    initMusicForVolumeDown: type === 'volume_down' && !ctx.cabinState.musicOn,
+  };
+}
+
+export function buildRequestChoices(
+  type: PassengerRequestType,
+  passenger: PassengerArchetype,
+  opts: { seed: number }
+): DialogueChoice[] {
+  const { seed } = opts;
+  const map: Record<PassengerRequestType, DialogueChoice[]> = {
+    ac: [
+      {
+        id: `req_ac_yes1_${seed}`,
+        label: 'Tabii hemen klimayı açıyorum, içerisi mis gibi olsun!',
+        tone: 'friendly',
+        reply: 'Oh be, çok sağ ol kaptan! Hemen fark etti valla, eline sağlık!',
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'ankara',
+        requestAction: { type: 'ac', outcome: 'fulfill' },
+      },
+      {
+        id: `req_ac_yes2_${seed}`,
+        label: 'Baş üstüne gardaşım, klimayı tam kıvamına ayarlıyorum.',
+        tone: 'ankara',
+        reply: 'Eyvallah ustam, işte Ankara esnafı nezaketi budur!',
+        moodAfter: 'happy',
+        satisfactionDelta: 10,
+        followUpTopic: 'weather',
+        requestAction: { type: 'ac', outcome: 'fulfill' },
+      },
+      {
+        id: `req_ac_no_${seed}`,
+        label: 'Kusura bakma, yakıt yakıyor diye klimayı açmıyorum.',
+        tone: 'grumpy',
+        reply:
+          passenger.personality === 'impatient'
+            ? 'Yapma be kardeşim, bu havada klimasız gidilir mi!'
+            : 'Peki kaptan, yapacak bir şey yok ama biraz bunaldım doğrusu...',
+        moodAfter: 'annoyed',
+        satisfactionDelta: -10,
+        followUpTopic: 'comfort',
+        requestAction: { type: 'ac', outcome: 'decline' },
+      },
+    ],
+    window: [
+      {
+        id: `req_win_yes1_${seed}`,
+        label: 'Hemen camı aralıyorum, temiz Ankara havası dolsun içeri!',
+        tone: 'friendly',
+        reply: 'Oh dünya varmış kaptan! Temiz hava iyi geldi valla, çok teşekkürler!',
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'ankara',
+        requestAction: { type: 'window', outcome: 'fulfill' },
+      },
+      {
+        id: `req_win_yes2_${seed}`,
+        label: 'Tabii gardaşım, istediğin kadar açıyorum camı.',
+        tone: 'ankara',
+        reply: 'Eyvallah kaptan, eline sağlık — böyle ferah ferah gidelim!',
+        moodAfter: 'happy',
+        satisfactionDelta: 9,
+        followUpTopic: 'weather',
+        requestAction: { type: 'window', outcome: 'fulfill' },
+      },
+      {
+        id: `req_win_no_${seed}`,
+        label: 'Camı açmayalım şimdi, içeri toz ve gürültü doluyor.',
+        tone: 'grumpy',
+        reply: 'Peki kaptan, biraz havasız kaldım ama nasıl istersen...',
+        moodAfter: 'annoyed',
+        satisfactionDelta: -8,
+        followUpTopic: 'comfort',
+        requestAction: { type: 'window', outcome: 'decline' },
+      },
+    ],
+    music: [
+      {
+        id: `req_mus_yes1_${seed}`,
+        label: 'Hemen arkadan hafif bir Angara havası açıyorum, keyfimiz gelsin!',
+        tone: 'ankara',
+        reply: 'İşte bu be kaptan! Hafif müzikle Başkent yolları su gibi akıyor valla!',
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'ankara',
+        requestAction: { type: 'music', outcome: 'fulfill' },
+      },
+      {
+        id: `req_mus_yes2_${seed}`,
+        label: 'Tabii, radyodan güzel bir nostalji kanalı açıyorum hemen.',
+        tone: 'friendly',
+        reply: 'Bayılırım kaptan! Eski şarkılar Ankara sokaklarına acayip yakışıyor, sağ olasın!',
+        moodAfter: 'happy',
+        satisfactionDelta: 10,
+        followUpTopic: 'food',
+        requestAction: { type: 'music', outcome: 'fulfill' },
+      },
+      {
+        id: `req_mus_no_${seed}`,
+        label: 'Radyo açmıyorum, benim dikkatim dağılıyor.',
+        tone: 'grumpy',
+        reply: 'Anladım kaptan, sessiz gideriz o zaman ne yapalım...',
+        moodAfter: 'neutral',
+        satisfactionDelta: -6,
+        followUpTopic: 'comfort',
+        requestAction: { type: 'music', outcome: 'decline' },
+      },
+    ],
+    volume_down: [
+      {
+        id: `req_vol_yes1_${seed}`,
+        label: 'Kusura bakma kaptan, hemen sesi iyice kısıyorum!',
+        tone: 'friendly',
+        reply: 'Çok sağ olasın, tam kıvamında oldu şimdi — kafa dinledim valla!',
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'ankara',
+        requestAction: { type: 'volume_down', outcome: 'fulfill' },
+      },
+      {
+        id: `req_vol_yes2_${seed}`,
+        label: 'Tabii gardaşım, arkadan fısıltı gibi çalsın yeter.',
+        tone: 'ankara',
+        reply: 'Eyvallah ustam, ince düşüncen için teşekkürler!',
+        moodAfter: 'happy',
+        satisfactionDelta: 10,
+        followUpTopic: 'work',
+        requestAction: { type: 'volume_down', outcome: 'fulfill' },
+      },
+      {
+        id: `req_vol_no_${seed}`,
+        label: 'Şu şarkı çok güzel, bitene kadar böyle kalsın.',
+        tone: 'grumpy',
+        reply: 'Ya kaptan başım ağrıyor dedim ama... Neyse çabuk varalım bari.',
+        moodAfter: 'annoyed',
+        satisfactionDelta: -11,
+        followUpTopic: 'comfort',
+        requestAction: { type: 'volume_down', outcome: 'decline' },
+      },
+    ],
+    quiet: [
+      {
+        id: `req_qui_yes1_${seed}`,
+        label: 'Tabii, hiç merak etmeyin — müziği kapatıp sessiz sakin götürüyorum.',
+        tone: 'friendly',
+        reply: 'Çok teşekkürler kaptan, gerçekten ilaç gibi geldi bu anlayışın. Ben biraz dinleneyim, hayırlı sürüşler.',
+        moodAfter: 'happy',
+        satisfactionDelta: 13,
+        followUpTopic: 'quiet_ack',
+        requestAction: { type: 'quiet', outcome: 'fulfill' },
+      },
+      {
+        id: `req_qui_yes2_${seed}`,
+        label: 'Baş üstüne gardaşım, çıt çıkarmadan sakin sakin varalım.',
+        tone: 'ankara',
+        reply: 'Allah razı olsun kaptan, kafamı dinleyeyim biraz — inince helalleşiriz.',
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'quiet_ack',
+        requestAction: { type: 'quiet', outcome: 'fulfill' },
+      },
+      {
+        id: `req_qui_no_${seed}`,
+        label: 'Sessiz yol hiç geçmiyor ya, biraz muhabbet edelim işte!',
+        tone: 'grumpy',
+        reply: 'Keşke biraz dinlenebilseydim kaptan, gerçekten çok yorgundum...',
+        moodAfter: 'annoyed',
+        satisfactionDelta: -11,
+        followUpTopic: 'comfort',
+        requestAction: { type: 'quiet', outcome: 'decline' },
+      },
+    ],
+    smooth_drive: [
+      {
+        id: `req_smt_yes1_${seed}`,
+        label: 'Hiç merak etmeyin, pamuk gibi yumuşak ve güvenli sürüyorum.',
+        tone: 'friendly',
+        reply: 'Çok sağ olasın kaptan! Senin gibi dikkatli şoföre gönül rahatlığıyla biniliyor.',
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'ankara',
+        requestAction: { type: 'smooth_drive', outcome: 'fulfill' },
+      },
+      {
+        id: `req_smt_yes2_${seed}`,
+        label: 'Baş üstüne gardaşım, ani fren yok — sakin sakin ulaştırıyorum.',
+        tone: 'ankara',
+        reply: 'Eyvallah ustam! Sağ salim sarsılmadan varalım, bahşişin benden!',
+        moodAfter: 'happy',
+        satisfactionDelta: 10,
+        followUpTopic: 'work',
+        requestAction: { type: 'smooth_drive', outcome: 'fulfill' },
+      },
+      {
+        id: `req_smt_no_${seed}`,
+        label: 'Ankara trafiğinde öyle çok yavaş gidilmez, bildiğim gibi sürerim.',
+        tone: 'grumpy',
+        reply: 'Aman kaptan, yine de dikkat et lütfen — sarsılmaktan hiç hoşlanmıyorum.',
+        moodAfter: 'annoyed',
+        satisfactionDelta: -9,
+        followUpTopic: 'comfort',
+        requestAction: { type: 'smooth_drive', outcome: 'decline' },
+      },
+    ],
+  };
+  return map[type];
+}
+
+/**
+ * Infers the exact active conversation topic directly from the passenger's latest message
+ * so offered driver response choices ALWAYS match what the passenger just said or asked!
+ */
 export function inferTopicFromPassengerText(text: string, fallback = 'ankara'): string {
   const norm = normalizeTr(text);
+  if (hasAny(norm, ['klimayi', 'klima ac', 'serinlige al', 'sicaga ac', 'ilik ac'])) return 'req_ac';
+  if (hasAny(norm, ['cami hafif', 'cami biraz', 'cami ac', 'cami arala'])) return 'req_window';
+  if (hasAny(norm, ['sesini biraz kis', 'sesi biraz yuksek', 'azicik kis'])) return 'req_volume_down';
+  if (hasAny(norm, ['sessiz sakin gidebilir', 'sessiz bir yolculuk', 'dinleneyim'])) return 'req_quiet';
+  if (hasAny(norm, ['ani fren', 'pamuk gibi rahat', 'sakin ve rahat surelim'])) return 'req_smooth_drive';
   if (hasAny(norm, ['aspava', 'simit', 'cay', 'kahve', 'yemek', 'durum', 'helva', 'corba', 'lokanta', 'acik', 'tok', 'kahvalti', 'borek', 'pide'])) return 'food';
   if (hasAny(norm, ['futbol', 'mac', 'stad', 'tribun', 'sampiyon', 'derbi', 'gol', 'takim', 'skor'])) return 'football';
   if (hasAny(norm, ['muzik', 'sarki', 'radyo', 'turku', 'angara havasi', 'baglari', 'dinle', '90 lar'])) return 'music';
@@ -400,6 +810,27 @@ export function buildContextualChoices(
 ): DialogueChoice[] {
   const { destinationName, career, seed } = opts;
   const variant = Math.abs(seed) % 2;
+
+  // Handle active passenger cabin requests & quiet-ride acknowledgement FIRST (works for tourists & locals alike!)
+  if (topic.startsWith('req_')) {
+    const reqType = topic.slice(4) as PassengerRequestType;
+    if (['ac', 'window', 'music', 'volume_down', 'quiet', 'smooth_drive'].includes(reqType)) {
+      return buildRequestChoices(reqType, passenger, { seed });
+    }
+  }
+  if (topic === 'quiet_ack') {
+    return [
+      {
+        id: `ch_qack_${seed}`,
+        label: 'Tamamdır, hiç rahatsız etmiyorum — iyi dinlenmeler.',
+        tone: 'friendly',
+        reply: 'Sağ olasın kaptan, teşekkürler.',
+        moodAfter: 'happy',
+        satisfactionDelta: 2,
+        followUpTopic: 'quiet_ack',
+      },
+    ];
+  }
 
   if (passenger.isTourist) {
     if (topic === 'food') {
@@ -1009,8 +1440,164 @@ export function evaluateFreeConversation(
     };
   }
 
-  // 4. Rudeness / grumpy detection
-  if (hasAny(norm, ['sus', 'kes', 'salak', 'aptal', 'defol', 'in arabadan', 'terbiyesiz', 'gicik', 'kapa', 'bos yapma', 'sacma', 'sinir'])) {
+  // 3B. Pending Passenger Cabin Request resolution via natural free-text (accept / decline)
+  if (context.phase === 'in_ride' && context.activeRequest?.status === 'pending') {
+    const reqType = context.activeRequest.type;
+    const isAgree = hasAny(norm, [
+      'tamam', 'tabi', 'tabii', 'olur', 'hemen', 'evet', 'aynen', 'bas ustune', 'hay hay', 'rica',
+      'aciyorum', 'actim', 'acayim', 'kisiyorum', 'kistim', 'kisayim', 'kapatiyorum', 'kapattim',
+      'kapatayim', 'sessiz', 'merak etme', 'yavas', 'sakin', 'rahat', 'pamuk', 'ayarliyorum', 'ayarladim',
+      'araliyorum', 'araladim', 'peki', 'elbette', 'memnuniyetle',
+    ]);
+    const isDecline = hasAny(norm, [
+      'olmaz', 'hayir', 'acamam', 'kisamam', 'kapatamam', 'bozuk', 'arizali', 'calismiyor',
+      'yapamam', 'imkansiz', 'istemiyorum', 'acmiyorum', 'kismiyorum', 'kalsin', 'boyle iyi', 'yok olmaz',
+    ]);
+
+    if (isAgree && !isDecline) {
+      const agreeReplies: Record<PassengerRequestType, { text: string; next: string }> = {
+        ac: {
+          text: 'Oh be, çok sağ ol kaptan! Klima açılınca içerisi hemen ferahladı, eline sağlık!',
+          next: 'ankara',
+        },
+        window: {
+          text: 'Harika oldu kaptan, temiz Ankara havası iyi geldi valla! Çok teşekkürler.',
+          next: 'weather',
+        },
+        music: {
+          text: 'Süpersin kaptan! Hafif müzikle Başkent yolları acayip keyifli oluyor valla!',
+          next: 'ankara',
+        },
+        volume_down: {
+          text: 'Çok teşekkürler kaptan, tam kıvamında oldu şimdi — kafa dinledim!',
+          next: 'work',
+        },
+        quiet: {
+          text: 'Çok sağ olasın kaptan, anlayışın yeter. Ben biraz dinleneyim, sessiz sakin devam edelim.',
+          next: 'quiet_ack',
+        },
+        smooth_drive: {
+          text: 'Eyvallah kaptan, senden bunu duymak rahatlattı! Pamuk gibi gidelim, bahşişin benden.',
+          next: 'ankara',
+        },
+      };
+      const picked = agreeReplies[reqType];
+      const base = finish(
+        { key: `req_free_ok_${reqType}`, text: picked.text, followUpTopic: picked.next },
+        'chat',
+        `req_${reqType}`,
+        'happy',
+        12
+      );
+      return { ...base, requestAction: { type: reqType, outcome: 'fulfill' } };
+    }
+
+    if (isDecline) {
+      const declineReplies: Record<PassengerRequestType, string> = {
+        ac: 'Peki kaptan, yapacak bir şey yok ama içerisi biraz bunaltıcı oldu doğrusu...',
+        window: 'Anladım kaptan, biraz havasız kaldım ama sağlık olsun...',
+        music: 'Peki kaptan, sessiz gideriz o zaman sorun değil...',
+        volume_down: 'Ah be kaptan başım ağrıyor dedim ama... Neyse bir an önce varalım bari.',
+        quiet: 'Keşke biraz dinlenebilseydim kaptan, gerçekten çok yorgundum...',
+        smooth_drive: 'Aman kaptan, yine de dikkatli ol lütfen — sarsılmaktan hiç hoşlanmıyorum.',
+      };
+      const base = finish(
+        { key: `req_free_no_${reqType}`, text: declineReplies[reqType], followUpTopic: 'comfort' },
+        'chat',
+        `req_${reqType}`,
+        'annoyed',
+        -9
+      );
+      return { ...base, requestAction: { type: reqType, outcome: 'decline' } };
+    }
+  }
+
+  // 3C. Proactive free-text cabin actions anytime during ride (klima, cam, müzik, ses kıs, sessiz, sakin sürüş)
+  if (context.phase === 'in_ride') {
+    const mentionsAc = hasAny(norm, ['klima', 'klimayi', 'kalorifer', 'serinlet', 'isit']);
+    const mentionsWindow = hasAny(norm, ['cam ', 'cami ', 'camlari', 'camini', 'pencere', 'havalandir']) || norm === 'cam' || norm === 'cami ac';
+    const mentionsVolDown = hasAny(norm, ['sesi kis', 'sesini kis', 'muzigi kis', 'radyoyu kis', 'azaltayim', 'kistim', 'kisiyorum']);
+    const mentionsQuiet = hasAny(norm, ['sessiz gidelim', 'sessiz sur', 'muzigi kapattim', 'radyoyu kapattim', 'radyoyu kapatiyorum', 'muzigi kapatiyorum', 'rahatsiz etmeyeyim']);
+    const mentionsMusicOpen = hasAny(norm, ['muzik ac', 'radyo ac', 'sarki ac', 'angara havasi ac', 'muzigi actim', 'radyoyu actim']);
+    const mentionsSmooth = hasAny(norm, ['sakin suruyorum', 'yavas suruyorum', 'rahat suruyorum', 'pamuk gibi', 'sarsmadan']);
+
+    if (mentionsQuiet) {
+      const base = finish(
+        { key: 'pro_quiet', text: 'Çok düşüncelisin kaptan, teşekkür ederim. Sessiz sakin devam edelim.', followUpTopic: 'quiet_ack' },
+        'chat',
+        'req_quiet',
+        'happy',
+        8
+      );
+      return { ...base, requestAction: { type: 'quiet', outcome: 'fulfill' } };
+    }
+    if (mentionsVolDown) {
+      const base = finish(
+        { key: 'pro_vol', text: 'Çok iyi yaptın kaptan, bu ses seviyesi tam kıvamında oldu!', followUpTopic: 'ankara' },
+        'chat',
+        'req_volume_down',
+        'happy',
+        8
+      );
+      return { ...base, requestAction: { type: 'volume_down', outcome: 'fulfill' } };
+    }
+    if (mentionsAc && !hasAny(norm, ['kapattim', 'kapatayim', 'acmiyorum', 'bozuk'])) {
+      const base = finish(
+        { key: 'pro_ac', text: 'Oh ellerine sağlık kaptan, klima açılınca içerisi mis gibi oldu!', followUpTopic: 'weather' },
+        'chat',
+        'req_ac',
+        'happy',
+        8
+      );
+      return { ...base, requestAction: { type: 'ac', outcome: 'fulfill' } };
+    }
+    if (mentionsWindow && !hasAny(norm, ['kapattim', 'kapatayim', 'acmiyorum'])) {
+      const base = finish(
+        { key: 'pro_win', text: 'İyi düşündün kaptan, biraz temiz Ankara havası iyi geldi!', followUpTopic: 'weather' },
+        'chat',
+        'req_window',
+        'happy',
+        7
+      );
+      return { ...base, requestAction: { type: 'window', outcome: 'fulfill' } };
+    }
+    if (mentionsMusicOpen && !context.cabinState?.quietRide) {
+      const base = finish(
+        { key: 'pro_mus', text: 'Süper fikir kaptan, hafif müzikle yol daha keyifli oluyor!', followUpTopic: 'ankara' },
+        'chat',
+        'req_music',
+        'happy',
+        8
+      );
+      return { ...base, requestAction: { type: 'music', outcome: 'fulfill' } };
+    }
+    if (mentionsSmooth) {
+      const base = finish(
+        { key: 'pro_smt', text: 'Çok sağ ol kaptan, böyle sakin ve güvenli sürünce içim rahat ediyor!', followUpTopic: 'ankara' },
+        'chat',
+        'req_smooth_drive',
+        'happy',
+        8
+      );
+      return { ...base, requestAction: { type: 'smooth_drive', outcome: 'fulfill' } };
+    }
+
+    // 3D. Quiet-ride respect: keep replies brief & polite without starting new topics or questions!
+    if (context.cabinState?.quietRide) {
+      const quietReplies: CandidateReply[] = [
+        { key: 'q_resp_1', text: 'Sağ olasın kaptan, teşekkürler. Sessiz sakin devam edelim.', followUpTopic: 'quiet_ack' },
+        { key: 'q_resp_2', text: 'Tamamdır kaptan, eline sağlık. Ben biraz gözlerimi dinlendireyim.', followUpTopic: 'quiet_ack' },
+      ];
+      return finish(pick(quietReplies), 'chat', 'quiet_ack', 'happy', 3);
+    }
+  }
+
+  // 4. Rudeness / grumpy detection (exclude cabin words like "radyoyu/camı kapat")
+  const isCabinTogglePhrase = hasAny(norm, ['klima', 'radyo', 'muzik', 'cam', 'ses']);
+  if (
+    hasAny(norm, ['sus', 'kes', 'salak', 'aptal', 'defol', 'in arabadan', 'terbiyesiz', 'gicik', 'bos yapma', 'sacma', 'sinir']) ||
+    (!isCabinTogglePhrase && hasAny(norm, ['kapa']))
+  ) {
     const rudeReplies: Record<string, CandidateReply[]> = {
       tourist: [
         { key: 'rude_t1', text: 'Aa bu hiç nazik olmadı kaptan! Lütfen sakin olun, güzelce sohbet ediyorduk.' },

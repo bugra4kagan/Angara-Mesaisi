@@ -57,8 +57,11 @@ import {
   LandmarkDef,
   NavRoutePoint,
   PassengerArchetype,
+  PassengerRequestAction,
+  PassengerRequestType,
   PlayerProfile,
   PortraitMood,
+  RideCabinState,
   RivalEncounter,
   RoadEventState,
   SessionMode,
@@ -70,13 +73,16 @@ import {
 } from '../types/game';
 import { CityRenderer, PedestrianRenderState, TrafficCarRenderState } from './CityRenderer';
 import {
+  applyCabinRequestAction,
   buildContextualChoices,
   buildInRideOpener,
   buildPersonalityGreetingTail,
   buildReturningGreeting,
+  createDefaultCabinState,
   evaluateFreeConversation,
   generateFictionalTagCode,
   inferTopicFromPassengerText,
+  pickPassengerRequest,
   speakTurkish,
   stopSpeaking,
   verifyTagRideCode,
@@ -309,6 +315,7 @@ export class GameSimulation {
   private nextRivalCheckSec = 26;
   private nextEventSec = 48;
   private lastArchetypeIds: string[] = [];
+  private recentRequestTypes: PassengerRequestType[] = [];
   private autoOpenCooldown = 0;
   private currentDialogueTurn = 0;
 
@@ -628,6 +635,8 @@ export class GameSimulation {
     this.lastRouteDestKey = '';
     this.lastNearbyLandmarkId = '';
 
+    this.lastArchetypeIds = [];
+    this.recentRequestTypes = [];
     this.waitingPassengers = [];
     this.pickedUpUids.clear();
     this.pickupLockedUid = null;
@@ -685,6 +694,8 @@ export class GameSimulation {
     this.rivalProfile = null;
     this.tagOffers = [];
     this.callbacks.onTagOffersChanged([]);
+    this.lastArchetypeIds = [];
+    this.recentRequestTypes = [];
     this.waitingPassengers = [];
 
     if (newCareer === 'taxi') {
@@ -1247,6 +1258,53 @@ export class GameSimulation {
     }
   }
 
+  private ensureCabinState(ride: ActiveRide): RideCabinState {
+    if (!ride.cabinState) {
+      ride.cabinState = createDefaultCabinState();
+    }
+    return ride.cabinState;
+  }
+
+  private attachOrganicPassengerRequest(
+    ride: ActiveRide,
+    arch: PassengerArchetype,
+    seed: number
+  ): { topic: string; promptText: string; choices: DialogueChoice[] } {
+    const cabin = this.ensureCabinState(ride);
+    const picked = pickPassengerRequest(arch, {
+      weather: this.weather,
+      cabinState: cabin,
+      recentRequestTypes: this.recentRequestTypes,
+      seed,
+    });
+    if (picked.initMusicForVolumeDown) {
+      cabin.musicOn = true;
+      cabin.musicVolume = 'normal';
+    }
+    ride.passengerRequest = {
+      type: picked.type,
+      status: 'pending',
+      promptText: picked.promptText,
+    };
+    this.recentRequestTypes.push(picked.type);
+    if (this.recentRequestTypes.length > 3) {
+      this.recentRequestTypes.shift();
+    }
+    return {
+      topic: picked.topic,
+      promptText: picked.promptText,
+      choices: picked.choices,
+    };
+  }
+
+  private applyRideRequestAction(ride: ActiveRide, action: PassengerRequestAction): string {
+    const cabin = this.ensureCabinState(ride);
+    const updated = applyCabinRequestAction(cabin, ride.passengerRequest, action);
+    ride.cabinState = updated.cabin;
+    ride.passengerRequest = updated.request;
+    return updated.statusLabel;
+  }
+
   openInRideDialogue(options?: { autoGreeting?: boolean; initialGreetingText?: string }): void {
     if (this.dialogueActive) return;
     if (!this.activeRide || this.activeRide.phase !== 'carrying') {
@@ -1263,10 +1321,12 @@ export class GameSimulation {
 
     if (!ride.chatHistory) ride.chatHistory = [];
     if (!ride.usedReplyKeys) ride.usedReplyKeys = [];
+    const cabin = this.ensureCabinState(ride);
 
     let initialText = '';
     let initialChoices: DialogueChoice[] = [];
     const activeStory = getStoryChapterById(ride.storyId, ride.storyChapter);
+    const reqSeed = arch.name.length * 13 + Math.round(ride.distanceKm * 10) + this.tripsCompleted * 7;
 
     if (options?.autoGreeting) {
       const rawWelcome =
@@ -1277,26 +1337,48 @@ export class GameSimulation {
         );
       const memory = this.profile.conversationMemory[arch.id];
       const baseLine = buildReturningGreeting(arch, memory, rawWelcome);
-      const offerTail = activeStory
-        ? ` ${activeStory.chapter.openingPrompt}`
-        : buildPersonalityGreetingTail(arch, destName, this.career);
-      initialText = `${baseLine}${offerTail}`;
-      const greetTopic = inferTopicFromPassengerText(initialText, 'greeting');
-      initialChoices = activeStory
-        ? toStoryDialogueChoices(activeStory.chapter, activeStory.story.id)
-        : buildContextualChoices(greetTopic, arch, {
-            destinationName: destName,
-            career: this.career,
-            seed: arch.name.length * 13 + Math.round(ride.distanceKm * 10),
-          });
-      ride.pendingQuestionTopic = greetTopic;
+      if (!activeStory && !ride.passengerRequest && Math.abs(reqSeed) % 10 < 7) {
+        const req = this.attachOrganicPassengerRequest(ride, arch, reqSeed);
+        initialText = `${baseLine} ${req.promptText}`;
+        initialChoices = req.choices;
+        ride.pendingQuestionTopic = req.topic;
+      } else {
+        const offerTail = activeStory
+          ? ` ${activeStory.chapter.openingPrompt}`
+          : buildPersonalityGreetingTail(arch, destName, this.career);
+        initialText = `${baseLine}${offerTail}`;
+        const greetTopic = inferTopicFromPassengerText(initialText, 'greeting');
+        initialChoices = activeStory
+          ? toStoryDialogueChoices(activeStory.chapter, activeStory.story.id)
+          : buildContextualChoices(greetTopic, arch, {
+              destinationName: destName,
+              career: this.career,
+              seed: reqSeed,
+            });
+        ride.pendingQuestionTopic = greetTopic;
+      }
       ride.chatHistory.push({ sender: 'passenger', text: initialText });
+    } else if (cabin.quietRide) {
+      // Respect active quiet-ride request without inventing new topics or nagging prompts
+      initialText = 'Sakin sakin dinleniyorum kaptan, yolun açık olsun.';
+      initialChoices = buildContextualChoices('quiet_ack', arch, {
+        destinationName: destName,
+        career: this.career,
+        seed: ride.chattedCount * 11 + 3,
+      });
+      ride.pendingQuestionTopic = 'quiet_ack';
     } else if (ride.chatHistory.length === 0) {
       if (activeStory) {
         initialText = activeStory.chapter.openingPrompt;
         initialChoices = toStoryDialogueChoices(activeStory.chapter, activeStory.story.id);
         ride.pendingQuestionTopic = inferTopicFromPassengerText(initialText, 'ankara');
         ride.usedReplyKeys.push(`story_${activeStory.story.id}_ch${activeStory.chapter.chapter}`);
+        ride.chatHistory.push({ sender: 'passenger', text: initialText });
+      } else if (!ride.passengerRequest) {
+        const req = this.attachOrganicPassengerRequest(ride, arch, reqSeed + 5);
+        initialText = req.promptText;
+        initialChoices = req.choices;
+        ride.pendingQuestionTopic = req.topic;
         ride.chatHistory.push({ sender: 'passenger', text: initialText });
       } else {
         const opener = buildInRideOpener(arch, {
@@ -1315,6 +1397,13 @@ export class GameSimulation {
         ride.usedReplyKeys.push(opener.replyKey);
         ride.chatHistory.push({ sender: 'passenger', text: initialText });
       }
+    } else if (!activeStory && !ride.passengerRequest && ride.chattedCount >= 1) {
+      // Offer one organic mid-ride cabin request when player opens chat and none was asked at boarding
+      const req = this.attachOrganicPassengerRequest(ride, arch, reqSeed + ride.chattedCount * 11);
+      initialText = req.promptText;
+      initialChoices = req.choices;
+      ride.pendingQuestionTopic = req.topic;
+      ride.chatHistory.push({ sender: 'passenger', text: initialText });
     } else {
       // Strictly resume from the last PASSENGER utterance (never display driver text as passenger speech!)
       const lastPassenger = [...ride.chatHistory].reverse().find((m) => m.sender === 'passenger');
@@ -1322,7 +1411,9 @@ export class GameSimulation {
         lastPassenger?.text ??
         formatDistrictText(arch.greetings[0], ride.dropoffDistrict);
       const resumeTopic =
-        ride.pendingQuestionTopic || inferTopicFromPassengerText(initialText, 'ankara');
+        ride.passengerRequest?.status === 'pending'
+          ? `req_${ride.passengerRequest.type}`
+          : ride.pendingQuestionTopic || inferTopicFromPassengerText(initialText, 'ankara');
       initialChoices = buildContextualChoices(resumeTopic, arch, {
         destinationName: destName,
         career: this.career,
@@ -1371,6 +1462,9 @@ export class GameSimulation {
         ride.topicsAsked++;
         ride.chattedCount++;
         ride.satisfaction = Math.max(15, Math.min(100, ride.satisfaction + choice.satisfactionDelta));
+        const cabinTag = choice.requestAction
+          ? this.applyRideRequestAction(ride, choice.requestAction)
+          : undefined;
         ride.chatHistory!.push({ sender: 'driver', text: choice.label });
         ride.chatHistory!.push({ sender: 'passenger', text: choice.reply });
         if (ride.chatHistory!.length > 16) ride.chatHistory = ride.chatHistory!.slice(-16);
@@ -1385,7 +1479,7 @@ export class GameSimulation {
         session.text = choice.reply;
         session.speakerMood = choice.moodAfter;
         session.driverMood = choice.satisfactionDelta >= 0 ? 'happy' : 'annoyed';
-        session.subInfo = formatSubInfo(choice.satisfactionDelta);
+        session.subInfo = formatSubInfo(choice.satisfactionDelta, cabinTag);
         session.chatHistory = [...ride.chatHistory!];
         session.choices = buildContextualChoices(nextTopic, arch, {
           destinationName: destName,
@@ -1415,7 +1509,14 @@ export class GameSimulation {
           usedReplyKeys: ride.usedReplyKeys,
           pendingQuestionTopic: ride.pendingQuestionTopic,
           history: ride.chatHistory,
+          cabinState: this.ensureCabinState(ride),
+          activeRequest: ride.passengerRequest,
         });
+        const cabinTag = res.requestAction
+          ? this.applyRideRequestAction(ride, res.requestAction)
+          : res.matchedLearned
+          ? 'Özel cevap'
+          : undefined;
         if (res.topicTag && !ride.sessionTopics.includes(res.topicTag)) {
           ride.sessionTopics.push(res.topicTag);
         }
@@ -1423,7 +1524,9 @@ export class GameSimulation {
           ride.usedReplyKeys!.push(res.replyKey);
         }
         const nextTopic =
-          res.followUpTopic ?? inferTopicFromPassengerText(res.reply, 'ankara');
+          ride.passengerRequest?.status === 'pending' && !res.requestAction
+            ? `req_${ride.passengerRequest.type}`
+            : res.followUpTopic ?? inferTopicFromPassengerText(res.reply, 'ankara');
         ride.pendingQuestionTopic = nextTopic;
         ride.chattedCount++;
         ride.satisfaction = Math.max(15, Math.min(100, ride.satisfaction + res.satisfactionDelta));
@@ -1433,10 +1536,10 @@ export class GameSimulation {
         session.text = res.reply;
         session.speakerMood = res.mood;
         session.driverMood = res.satisfactionDelta >= 0 ? 'happy' : 'annoyed';
-        session.subInfo = formatSubInfo(res.satisfactionDelta, res.matchedLearned ? 'Özel cevap' : undefined);
+        session.subInfo = formatSubInfo(res.satisfactionDelta, cabinTag);
         session.chatHistory = [...ride.chatHistory!];
         session.choices =
-          res.followUpChoices && res.followUpChoices.length > 0
+          res.followUpChoices && res.followUpChoices.length > 0 && !(ride.passengerRequest?.status === 'pending' && !res.requestAction)
             ? res.followUpChoices
             : buildContextualChoices(nextTopic, arch, {
                 destinationName: destName,
@@ -2331,13 +2434,21 @@ export class GameSimulation {
     this.recordExpense('maintenance', repairCost, 'Hasar', '#ff8b7b');
     if (this.activeRide && this.activeRide.phase === 'carrying') {
       this.activeRide.crashCount = (this.activeRide.crashCount ?? 0) + 1;
-      this.activeRide.satisfaction = Math.max(15, this.activeRide.satisfaction - 7);
-      const quips = [
-        'Yavaş kaptan, böbrek taşları düştü!',
-        'Aman abi, tampon gitti!',
-        'Kemer sıkı da yine de dikkat et kaptan!',
-      ];
-      this.callbacks.onToast(`${this.activeRide.archetype.name}: "${quips[Math.floor(Math.random() * quips.length)]}"`, 'red');
+      const askedSmooth = Boolean(this.activeRide.cabinState?.smoothDriveRequested);
+      this.activeRide.satisfaction = Math.max(15, this.activeRide.satisfaction - (askedSmooth ? 12 : 7));
+      if (!this.activeRide.cabinState?.quietRide || askedSmooth) {
+        const quips = askedSmooth
+          ? [
+              'Kaptan rahat sürelim demiştik, bayağı sarsıldık!',
+              'Aman abi sakin sürüş istemiştim, dikkat edelim lütfen!',
+            ]
+          : [
+              'Yavaş kaptan, böbrek taşları düştü!',
+              'Aman abi, tampon gitti!',
+              'Kemer sıkı da yine de dikkat et kaptan!',
+            ];
+        this.callbacks.onToast(`${this.activeRide.archetype.name}: "${quips[Math.floor(Math.random() * quips.length)]}"`, 'red');
+      }
     }
   }
 
@@ -3066,10 +3177,12 @@ export class GameSimulation {
       ride.satisfaction = Math.max(22, ride.satisfaction - dt * 1.15);
       if (!ride.delayWarningShown) {
         ride.delayWarningShown = true;
-        this.callbacks.onToast(
-          `${ride.archetype.name}: "Gardaşım biraz geciktik hele, sakin ama akıcı gidelim!"`,
-          'gold'
-        );
+        if (!ride.cabinState?.quietRide) {
+          this.callbacks.onToast(
+            `${ride.archetype.name}: "Gardaşım biraz geciktik hele, sakin ama akıcı gidelim!"`,
+            'gold'
+          );
+        }
       }
     }
 
@@ -3205,8 +3318,24 @@ export class GameSimulation {
       resolution = 'start';
       ride.satisfaction = Math.min(100, ride.satisfaction + 8);
       startVerifiedRide();
-      const fullWelcome = `${welcomeReply}${buildPersonalityGreetingTail(arch, destName, 'tag')}`;
-      const welcomeTopic = inferTopicFromPassengerText(fullWelcome, 'greeting');
+      const tagSeed = arch.name.length * 19 + 7 + this.tripsCompleted * 5;
+      let fullWelcome = '';
+      let welcomeChoices: DialogueChoice[] = [];
+      let welcomeTopic = 'greeting';
+      if (!ride.storyId && !ride.passengerRequest && Math.abs(tagSeed) % 10 < 7) {
+        const req = this.attachOrganicPassengerRequest(ride, arch, tagSeed);
+        fullWelcome = `${welcomeReply} ${req.promptText}`;
+        welcomeChoices = req.choices;
+        welcomeTopic = req.topic;
+      } else {
+        fullWelcome = `${welcomeReply}${buildPersonalityGreetingTail(arch, destName, 'tag')}`;
+        welcomeTopic = inferTopicFromPassengerText(fullWelcome, 'greeting');
+        welcomeChoices = buildContextualChoices(welcomeTopic, arch, {
+          destinationName: destName,
+          career: 'tag',
+          seed: tagSeed,
+        });
+      }
       ride.pendingQuestionTopic = welcomeTopic;
       ride.chatHistory!.push({ sender: 'passenger', text: fullWelcome });
       session.locationCaption = `TAG YOLCULUĞU · ${pickupName.toLocaleUpperCase('tr-TR')} → ${destName.toLocaleUpperCase('tr-TR')}`;
@@ -3219,11 +3348,7 @@ export class GameSimulation {
       session.awaitingContinue = false;
       session.continueLabel = 'YOLA DEVAM';
       session.chatHistory = [...ride.chatHistory!];
-      session.choices = buildContextualChoices(welcomeTopic, arch, {
-        destinationName: destName,
-        career: 'tag',
-        seed: arch.name.length * 19 + 7,
-      });
+      session.choices = welcomeChoices;
       speakTurkish(fullWelcome, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
       this.callbacks.onOpenDialogue({ ...session });
     };
@@ -3305,13 +3430,16 @@ export class GameSimulation {
           ride.topicsAsked++;
           ride.chattedCount++;
           ride.satisfaction = Math.max(15, Math.min(100, ride.satisfaction + choice.satisfactionDelta));
+          const cabinTag = choice.requestAction
+            ? this.applyRideRequestAction(ride, choice.requestAction)
+            : undefined;
           ride.chatHistory!.push({ sender: 'driver', text: choice.label });
           ride.chatHistory!.push({ sender: 'passenger', text: choice.reply });
           if (ride.chatHistory!.length > 16) ride.chatHistory = ride.chatHistory!.slice(-16);
           session.text = choice.reply;
           session.speakerMood = choice.moodAfter;
           session.driverMood = choice.satisfactionDelta >= 0 ? 'happy' : 'annoyed';
-          session.subInfo = `Memnuniyet: %${Math.round(ride.satisfaction)} · Hazır olunca "YOLA DEVAM" diyebilirsin`;
+          session.subInfo = `${cabinTag ? `${cabinTag} · ` : ''}Memnuniyet: %${Math.round(ride.satisfaction)} · Hazır olunca "YOLA DEVAM" diyebilirsin`;
           session.chatHistory = [...ride.chatHistory!];
           const nextTagTopic =
             choice.followUpTopic ?? inferTopicFromPassengerText(choice.reply, ride.pendingQuestionTopic || 'ankara');
@@ -3399,9 +3527,13 @@ export class GameSimulation {
             this.callbacks.onOpenDialogue({ ...session });
             return;
           }
-          session.text = verifyTagRideCode(expectedCode, passengerCode)
+          const verifyHint = verifyTagRideCode(expectedCode, passengerCode)
             ? `Kodum ${passengerCode} kaptan, sistemdeki ${expectedCode} ile eşleşiyor — onaylayıp başlayabiliriz!`
             : `Kodum ${passengerCode} ama uygulamada ${expectedCode} yazıyor — yanlış yolcuyu reddetmelisin!`;
+          ride.chatHistory!.push({ sender: 'driver', text: msg });
+          ride.chatHistory!.push({ sender: 'passenger', text: verifyHint });
+          session.text = verifyHint;
+          session.chatHistory = [...ride.chatHistory!];
           this.callbacks.onOpenDialogue({ ...session });
           return;
         }
@@ -3424,11 +3556,18 @@ export class GameSimulation {
             usedReplyKeys: ride.usedReplyKeys,
             pendingQuestionTopic: ride.pendingQuestionTopic,
             history: ride.chatHistory,
+            cabinState: this.ensureCabinState(ride),
+            activeRequest: ride.passengerRequest,
           });
+          const cabinTag = res.requestAction
+            ? this.applyRideRequestAction(ride, res.requestAction)
+            : undefined;
           if (res.topicTag && !ride.sessionTopics.includes(res.topicTag)) ride.sessionTopics.push(res.topicTag);
           if (res.replyKey) ride.usedReplyKeys!.push(res.replyKey);
           const nextTagFreeTopic =
-            res.followUpTopic ?? inferTopicFromPassengerText(res.reply, 'ankara');
+            ride.passengerRequest?.status === 'pending' && !res.requestAction
+              ? `req_${ride.passengerRequest.type}`
+              : res.followUpTopic ?? inferTopicFromPassengerText(res.reply, 'ankara');
           ride.pendingQuestionTopic = nextTagFreeTopic;
           ride.chattedCount++;
           ride.satisfaction = Math.max(15, Math.min(100, ride.satisfaction + res.satisfactionDelta));
@@ -3437,10 +3576,10 @@ export class GameSimulation {
           session.text = res.reply;
           session.speakerMood = res.mood;
           session.driverMood = res.satisfactionDelta >= 0 ? 'happy' : 'annoyed';
-          session.subInfo = `Memnuniyet: %${Math.round(ride.satisfaction)} · Hazır olunca "YOLA DEVAM" diyebilirsin`;
+          session.subInfo = `${cabinTag ? `${cabinTag} · ` : ''}Memnuniyet: %${Math.round(ride.satisfaction)} · Hazır olunca "YOLA DEVAM" diyebilirsin`;
           session.chatHistory = [...ride.chatHistory!];
           session.choices =
-            res.followUpChoices && res.followUpChoices.length > 0
+            res.followUpChoices && res.followUpChoices.length > 0 && !(ride.passengerRequest?.status === 'pending' && !res.requestAction)
               ? res.followUpChoices
               : buildContextualChoices(nextTagFreeTopic, arch, {
                   destinationName: destName,
@@ -3638,13 +3777,41 @@ export class GameSimulation {
       ride.chattedCount > 0 && ride.satisfaction >= 70
         ? baseFare * 0.1 * Math.min(1.8, 0.7 + ride.chattedCount * 0.35)
         : 0;
-    // Generous smooth & safe driving tip bonus (zero crashes + satisfied passenger, extra for Airport/Hotel VIPs!)
+    // Generous smooth & safe driving tip bonus + passenger cabin request fulfillment/decline impact!
     const isSmoothDrive = (ride.crashCount ?? 0) === 0 && ride.satisfaction >= 66;
     const smoothTipBonus = isSmoothDrive
       ? baseFare * (ride.missionKind === 'airport' || ride.missionKind === 'hotel' ? 0.24 : 0.16)
       : 0;
+    let requestTipDelta = 0;
+    let requestFarewellNote = '';
+    const req = ride.passengerRequest;
+    if (req?.status === 'fulfilled') {
+      if (req.type === 'smooth_drive') {
+        if ((ride.crashCount ?? 0) === 0) {
+          requestTipDelta = baseFare * 0.14;
+          requestFarewellNote = 'Pamuk gibi yumuşak sürdün kaptan, hiç sarsılmadım! ';
+        } else {
+          requestFarewellNote = 'Rahat sürüş istemiştim ama biraz sarsıldık yine de sağ salim geldik. ';
+        }
+      } else if (req.type === 'quiet') {
+        requestTipDelta = baseFare * 0.1;
+        requestFarewellNote = 'Sessiz sakin yolculuk gerçekten ilaç gibi geldi, anlayışın için teşekkürler! ';
+      } else {
+        requestTipDelta = baseFare * 0.08;
+        const ackMap: Record<string, string> = {
+          ac: 'Klimayı açman çok ferahlattı, ince düşüncen için sağ olasın! ',
+          window: 'Camı aralayınca temiz hava çok iyi geldi, teşekkürler! ',
+          music: 'Müzik seçimin yolculuğu acayip keyifli yaptı! ',
+          volume_down: 'Müziğin sesini kısman çok ince bir davranıştı, sağ ol! ',
+        };
+        requestFarewellNote = ackMap[req.type] ?? '';
+      }
+    } else if (req?.status === 'declined') {
+      requestTipDelta = -baseFare * 0.05;
+    }
+
     const rawTip =
-      (baseFare * 0.28 * satFactor + chatBonus + smoothTipBonus) *
+      Math.max(0, baseFare * 0.28 * satFactor + chatBonus + smoothTipBonus + requestTipDelta) *
       ride.archetype.tipGenerosity *
       (1 + veh.tipBonus);
     const tip = Math.round(Math.max(0, rawTip));
@@ -3707,12 +3874,13 @@ export class GameSimulation {
     sound.playCash();
     this.emitFloat(`+₺${totalPay}`, this.playerX, this.playerZ, '#3bf279');
 
-    const farewell =
+    const farewellBase =
       ride.satisfaction >= 75
         ? ride.archetype.dropoffHappy
         : ride.satisfaction >= 48
         ? ride.archetype.dropoffNeutral
         : ride.archetype.dropoffGrumpy;
+    const farewell = `${requestFarewellNote}${farewellBase}`;
 
     const tipStr = tip > 0 ? ` (Bahşiş +₺${tip})` : '';
     this.callbacks.onToast(`${destName} teslim +₺${totalPay}${tipStr}`, 'green');

@@ -330,6 +330,28 @@ export interface PortraitSpec {
   jawStyle?: 'normal' | 'square' | 'round' | 'thin';
 }
 
+export type PassengerRequestType = 'ac' | 'window' | 'music' | 'volume_down' | 'quiet' | 'smooth_drive';
+
+export interface RideCabinState {
+  acOn: boolean;
+  windowOpen: boolean;
+  musicOn: boolean;
+  musicVolume: 'off' | 'low' | 'normal';
+  quietRide: boolean;
+  smoothDriveRequested: boolean;
+}
+
+export interface PassengerRequestState {
+  type: PassengerRequestType;
+  status: 'pending' | 'fulfilled' | 'declined';
+  promptText: string;
+}
+
+export interface PassengerRequestAction {
+  type: PassengerRequestType;
+  outcome: 'fulfill' | 'decline';
+}
+
 export interface DialogueChoice {
   id: string;
   label: string;
@@ -341,6 +363,7 @@ export interface DialogueChoice {
   tensionDelta?: number;
   resolvesRival?: 'peaceful' | 'escape' | 'cancel_passenger';
   followUpTopic?: string;
+  requestAction?: PassengerRequestAction;
 }
 
 export interface PassengerArchetype {
@@ -441,6 +464,8 @@ export interface ActiveRide {
   delayWarningShown?: boolean;
   greetingDialogShown?: boolean;
   completed?: boolean;
+  cabinState?: RideCabinState;
+  passengerRequest?: PassengerRequestState | null;
 }
 
 export interface TagRideOffer {
