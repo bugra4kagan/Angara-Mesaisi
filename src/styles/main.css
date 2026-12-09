@@ -25,6 +25,8 @@
   --font-display: 'Barlow Condensed', sans-serif;
   --font-body: 'Barlow Condensed', sans-serif;
   --target-size: 36px;
+  --safe-top: max(env(safe-area-inset-top, 0px), var(--native-inset-top, 0px));
+  --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--native-inset-bottom, 0px));
 }
 
 @media (pointer: coarse) {
@@ -421,7 +423,7 @@ li {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: max(12px, env(safe-area-inset-top, 12px)) 14px 4px;
+  padding: max(12px, var(--safe-top)) 14px 4px;
 }
 
 /* Turkish "TR 06" License Plate Inspired Driver Badge! */
@@ -546,7 +548,7 @@ li {
   position: relative;
   z-index: 2;
   margin-top: auto;
-  padding: 10px 14px max(16px, env(safe-area-inset-bottom, 16px));
+  padding: 10px 14px max(16px, var(--safe-bottom));
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1110,7 +1112,7 @@ li {
 /* Tier 1: Dark Anatolian Navy Instrument Bar */
 .hud-top-bar {
   background: linear-gradient(180deg, #243352 0%, var(--navy) 100%);
-  padding: max(7px, env(safe-area-inset-top, 7px)) 10px 7px;
+  padding: max(7px, var(--safe-top)) 10px 7px;
   display: grid;
   grid-template-columns: auto 1fr auto;
   align-items: center;
@@ -2113,7 +2115,7 @@ li {
   display: none;
   flex-direction: column;
   justify-content: flex-end;
-  padding: max(8px, env(safe-area-inset-top, 8px)) 10px max(10px, env(safe-area-inset-bottom, 10px));
+  padding: max(8px, var(--safe-top)) 10px max(10px, var(--safe-bottom));
   background: rgba(11, 16, 28, 0.42);
 }
 

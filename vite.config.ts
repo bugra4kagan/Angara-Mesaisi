@@ -177,23 +177,34 @@ self.addEventListener('fetch', (event) => {
   };
 }
 
-export default defineConfig(({ command }) => ({
-  base: command === 'build' ? (process.env.VITE_BASE_PATH || '/Angara-Mesaisi/') : '/',
-  plugins: [offlineCachePlugin()],
-  server: {
-    port: 5173,
-    host: true,
-  },
-  build: {
-    target: ['es2020', 'safari15', 'chrome90'],
-    sourcemap: false,
-    chunkSizeWarningLimit: 900,
-    rollupOptions: {
-      output: {
-        manualChunks: {
-          three: ['three'],
+export default defineConfig(({ command, mode }) => {
+  const isNative = mode === 'native' || process.env.VITE_NATIVE === '1';
+  const base =
+    command === 'build'
+      ? isNative
+        ? './'
+        : process.env.VITE_BASE_PATH || '/Angara-Mesaisi/'
+      : '/';
+
+  return {
+    base,
+    // Skip PWA service worker generation inside native Capacitor Android/iOS bundles
+    plugins: isNative ? [] : [offlineCachePlugin()],
+    server: {
+      port: 5173,
+      host: true,
+    },
+    build: {
+      target: ['es2020', 'safari15', 'chrome90'],
+      sourcemap: false,
+      chunkSizeWarningLimit: 900,
+      rollupOptions: {
+        output: {
+          manualChunks: {
+            three: ['three'],
+          },
         },
       },
     },
-  },
-}));
+  };
+});

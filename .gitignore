@@ -30,6 +30,8 @@ pnpm-debug.log*
 *.p12
 *.keystore
 *.jks
+android/keystore.properties
+android/local.properties
 secrets/
 
 # Editor & OS files

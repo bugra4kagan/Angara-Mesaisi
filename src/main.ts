@@ -8,6 +8,7 @@ import './styles/main.css';
 import { CareerMode, Difficulty, GameHudSnapshot, SessionMode, TagRideOffer } from './types/game';
 import { createEmptyLedger, loadProfile, saveProfile, switchCareerProfile } from './systems/storage';
 import { sound } from './systems/audio';
+import { exitNativeApp, initNativeBridge, isNativeApp } from './systems/nativeBridge';
 import { GameSimulation } from './engine/GameSimulation';
 import { MainMenu } from './ui/MainMenu';
 import { HudView } from './ui/HudView';
@@ -55,8 +56,8 @@ function bootstrap(): void {
   window.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
   window.addEventListener('touchstart', unlockAudioOnce, { passive: true });
 
-  // Register offline cache & auto-update Service Worker on production builds (GitHub Pages)
-  if (import.meta.env.PROD && 'serviceWorker' in navigator) {
+  // Register offline cache & auto-update Service Worker ONLY on web/PWA builds (disabled in native Android/iOS!)
+  if (import.meta.env.PROD && !isNativeApp() && 'serviceWorker' in navigator) {
     const baseUrl = import.meta.env.BASE_URL || './';
     const swUrl = `${baseUrl}sw.js`;
     const hadController = Boolean(navigator.serviceWorker.controller);
@@ -442,25 +443,81 @@ function bootstrap(): void {
   // Screen interruption, app-switch, phone-call & mobile orientation stability
   window.addEventListener('blur', () => {
     resetAllTouchAndInputs();
+    sound.suspend();
     if (inGame) sim.saveCurrentProgress();
+  });
+  window.addEventListener('focus', () => {
+    sound.resume();
   });
   window.addEventListener('pagehide', () => {
     resetAllTouchAndInputs();
+    sound.suspend();
     if (inGame) sim.saveCurrentProgress();
   });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       resetAllTouchAndInputs();
+      sound.suspend();
       if (inGame) sim.saveCurrentProgress();
     } else {
-      sim.renderer.resize(canvasHost.clientWidth, canvasHost.clientHeight);
+      sound.resume();
+      syncViewportSize();
     }
   });
   window.addEventListener('orientationchange', () => {
     resetAllTouchAndInputs();
     window.setTimeout(() => {
-      sim.renderer.resize(canvasHost.clientWidth, canvasHost.clientHeight);
+      syncViewportSize();
     }, 140);
+  });
+
+  // Native Android / iOS Capacitor lifecycle, audio interruption & Back Button handler
+  let lastBackPressMs = 0;
+  initNativeBridge({
+    onBackground: () => {
+      resetAllTouchAndInputs();
+      sound.suspend();
+      if (inGame) {
+        sim.saveCurrentProgress();
+        sim.setPaused(true);
+      }
+    },
+    onResume: () => {
+      sound.resume();
+      syncViewportSize();
+      if (inGame && !dialogueModal.isOpen() && !cityMapModal.isOpen() && document.querySelectorAll('dialog[open]').length === 0) {
+        openPause();
+      }
+    },
+    onBackButton: () => {
+      const openDialogs = document.querySelectorAll<HTMLDialogElement>('dialog[open]');
+      if (openDialogs.length > 0) {
+        openDialogs[openDialogs.length - 1].close();
+        if (inGame && !dialogueModal.isOpen() && !cityMapModal.isOpen() && document.querySelectorAll('dialog[open]').length === 0) {
+          sim.setPaused(false);
+        }
+        return;
+      }
+      if (cityMapModal.isOpen()) {
+        cityMapModal.close();
+        return;
+      }
+      if (dialogueModal.isOpen()) {
+        hud.showToast('Sohbetten çıkmak için "YOLA DEVAM" butonuna dokun.', 'dark');
+        return;
+      }
+      if (inGame) {
+        openPause();
+        return;
+      }
+      const now = performance.now();
+      if (now - lastBackPressMs < 2000) {
+        void exitNativeApp();
+      } else {
+        lastBackPressMs = now;
+        hud.showToast('Çıkmak için Geri tuşuna tekrar dokun.', 'dark');
+      }
+    },
   });
 
   // ==================== DESKTOP KEYBOARD CONTROLS ====================

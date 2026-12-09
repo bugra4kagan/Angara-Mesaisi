@@ -24,6 +24,30 @@ class SoundManager {
     }
   }
 
+  /** Suspends Web Audio cleanly on app background / phone call interruption */
+  suspend(): void {
+    if (!this.ctx) return;
+    try {
+      if (this.ctx.state === 'running') {
+        void this.ctx.suspend();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  /** Resumes Web Audio cleanly when returning to foreground */
+  resume(): void {
+    if (!this.enabled || !this.ctx) return;
+    try {
+      if (this.ctx.state === 'suspended') {
+        void this.ctx.resume();
+      }
+    } catch {
+      // ignore
+    }
+  }
+
   private ensureContext(): AudioContext | null {
     if (!this.enabled || this.volume <= 0.01) return null;
     try {
