@@ -26,8 +26,7 @@ export interface HudCallbacks {
   onPrimaryTopAction: () => void;
   onHornOrHail: () => void;
   onOpenInRideChat: () => void;
-  onNitroStart: () => void;
-  onNitroEnd: () => void;
+  onNitroTrigger: () => void;
   onAcceptRadioCall: () => void;
   onRejectRadioCall: () => void;
 }
@@ -107,7 +106,9 @@ export class HudView {
   private hornFlashCdFill: HTMLElement;
   private konusBtn: HTMLButtonElement;
   private nitroBtn: HTMLButtonElement;
+  private nitroLabelEl: HTMLElement;
   private nitroBarFill: HTMLElement;
+  private lastNitroTapMs = 0;
   private speedHint: HTMLElement;
 
   private rivalCard: HTMLElement;
@@ -375,7 +376,25 @@ export class HudView {
     this.primaryActionBadge.className = 'hud-badge-dot is-hidden';
     this.primaryActionBadge.style.pointerEvents = 'none';
     this.primaryActionBtn.append(this.primaryActionIcon, this.primaryActionBadge);
-    this.primaryActionBtn.addEventListener('click', () => callbacks.onPrimaryTopAction());
+    const isolateHudTouch = (el: HTMLElement) => {
+      el.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+      });
+      el.addEventListener(
+        'touchstart',
+        (e) => {
+          e.stopPropagation();
+        },
+        { passive: true }
+      );
+    };
+
+    isolateHudTouch(this.minimapWrap);
+    isolateHudTouch(this.primaryActionBtn);
+    this.primaryActionBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      callbacks.onPrimaryTopAction();
+    });
 
     rightCol.append(this.minimapWrap, this.primaryActionBtn);
 
@@ -387,7 +406,9 @@ export class HudView {
     this.konusBtn.className = 'konus-btn is-hidden';
     this.konusBtn.setAttribute('aria-label', 'Yolcu ile sohbet et');
     this.konusBtn.innerHTML = `${renderPixelIconHtml('chat', 22)}<span>KONUŞ</span>`;
-    this.konusBtn.addEventListener('click', () => {
+    isolateHudTouch(this.konusBtn);
+    this.konusBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
       sound.playClick();
       callbacks.onOpenInRideChat();
     });
@@ -396,6 +417,7 @@ export class HudView {
     // Incoming Taxi Stand Radio Dispatch Card
     this.radioCard = document.createElement('div');
     this.radioCard.className = 'radio-dispatch-card';
+    isolateHudTouch(this.radioCard);
     const radHead = document.createElement('div');
     radHead.className = 'radio-dispatch-head';
     this.radioTitleEl = document.createElement('span');
@@ -444,6 +466,7 @@ export class HudView {
       <div class="horn-flash-cd-track"><div class="horn-flash-cd-fill"></div></div>
     `;
     this.hornFlashCdFill = this.hornFlashBtn.querySelector('.horn-flash-cd-fill') as HTMLElement;
+    isolateHudTouch(this.hornFlashBtn);
     this.hornFlashBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       callbacks.onHornOrHail();
@@ -452,7 +475,7 @@ export class HudView {
     this.nitroBtn = document.createElement('button');
     this.nitroBtn.type = 'button';
     this.nitroBtn.className = 'nitro-btn is-taxi';
-    this.nitroBtn.setAttribute('aria-label', 'Nitro hızlandırma');
+    this.nitroBtn.setAttribute('aria-label', 'Nitro hızlandırma (tek dokunuş 4 saniye)');
     this.nitroBtn.innerHTML = `
       <svg class="nitro-bolt-icon" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true" focusable="false">
         <path d="M13.6 2L4.8 13.4h6.1L9.8 22l9.4-12.2h-6.2L13.6 2z" fill="currentColor" stroke="#0b0f19" stroke-width="1.4" stroke-linejoin="round"/>
@@ -460,32 +483,33 @@ export class HudView {
       <span class="nitro-label">NİTRO</span>
       <div class="nitro-bar-track"><div class="nitro-bar-fill"></div></div>
     `;
+    this.nitroLabelEl = this.nitroBtn.querySelector('.nitro-label') as HTMLElement;
     this.nitroBarFill = this.nitroBtn.querySelector('.nitro-bar-fill') as HTMLElement;
 
-    let nitroPointerId: number | null = null;
-    const startN = (e: PointerEvent) => {
+    const triggerNitroTap = (e: Event) => {
       e.preventDefault();
       e.stopPropagation();
-      if (nitroPointerId !== null) return;
-      nitroPointerId = e.pointerId;
-      try {
-        this.nitroBtn.setPointerCapture(e.pointerId);
-      } catch {
-        // Safe fallback on browsers rejecting synthetic pointer capture
-      }
-      callbacks.onNitroStart();
+      const now = performance.now();
+      if (now - this.lastNitroTapMs < 180) return;
+      this.lastNitroTapMs = now;
+      callbacks.onNitroTrigger();
     };
-    const endN = (e: PointerEvent) => {
-      if (nitroPointerId !== null && e.pointerId !== nitroPointerId) return;
-      e.preventDefault();
+    this.nitroBtn.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      triggerNitroTap(e);
+    });
+    this.nitroBtn.addEventListener(
+      'touchstart',
+      (e) => {
+        e.stopPropagation();
+      },
+      { passive: true }
+    );
+    this.nitroBtn.addEventListener('click', (e) => {
+      // Prevent synthetic click after pointerdown while preserving keyboard accessibility (Enter/Space on focused button)
       e.stopPropagation();
-      nitroPointerId = null;
-      callbacks.onNitroEnd();
-    };
-    this.nitroBtn.addEventListener('pointerdown', startN);
-    this.nitroBtn.addEventListener('pointerup', endN);
-    this.nitroBtn.addEventListener('pointercancel', endN);
-    this.nitroBtn.addEventListener('lostpointercapture', endN);
+      if (e.detail === 0) triggerNitroTap(e);
+    });
     bottomRight.append(this.hornFlashBtn, this.nitroBtn);
 
     this.speedHint = document.createElement('div');
@@ -706,13 +730,22 @@ export class HudView {
     }
 
     const nitroPct = Math.max(0, Math.min(100, Math.round(snap.nitroCharge)));
-    const nitroUnavailable = snap.nitroCharge <= 4 && !snap.nitroActive;
+    const nitroUnavailable = !snap.nitroActive && snap.nitroCharge < 99.5;
     this.nitroBtn.classList.toggle('is-taxi', snap.career === 'taxi');
     this.nitroBtn.classList.toggle('is-tag', snap.career === 'tag');
     this.nitroBtn.classList.toggle('is-active', snap.nitroActive);
     this.nitroBtn.classList.toggle('is-unavailable', nitroUnavailable);
     this.nitroBtn.setAttribute('aria-disabled', nitroUnavailable ? 'true' : 'false');
     this.nitroBarFill.style.width = `${nitroPct}%`;
+    if (snap.nitroActive) {
+      const remBoost = Math.max(1, Math.ceil((snap.nitroCharge / 100) * 4));
+      this.nitroLabelEl.textContent = `NİTRO ${remBoost}s`;
+    } else if (nitroUnavailable) {
+      const remCd = Math.max(1, Math.ceil(((100 - snap.nitroCharge) / 100) * 25));
+      this.nitroLabelEl.textContent = `${remCd}s`;
+    } else {
+      this.nitroLabelEl.textContent = 'NİTRO';
+    }
 
     // Match on-screen touch steering joystick color to active career (Yellow = Taxi, Green = TAG!)
     this.touchStick.classList.toggle('is-taxi', snap.career === 'taxi');

@@ -1186,6 +1186,7 @@ export class CityRenderer {
   private cameraInitialized = false;
   private currentCamYaw = 0;
   private smoothLookAhead = 4.0;
+  private smoothNitroZoom = 0;
   private smoothPlayerY = 1.0;
   private smoothHillPitch = 0;
   private smoothBodyRoll = 0;
@@ -3132,7 +3133,9 @@ export class CityRenderer {
     // 6. Smooth, Frame-Rate-Independent 2.5D / 2D Camera Tracking!
     const camCfg = input.cameraSettings;
     const baseDist = 84 / Math.max(0.55, Math.min(1.5, camCfg.zoom));
-    const speedZoomBoost = Math.min(13, Math.abs(input.playerSpeed) * 0.22 + (input.nitroActive ? 6 : 0));
+    const targetNitroZoom = input.nitroActive ? 5.2 : 0;
+    this.smoothNitroZoom += (targetNitroZoom - this.smoothNitroZoom) * (1 - Math.exp(-4.5 * dt));
+    const speedZoomBoost = Math.min(12.5, Math.abs(input.playerSpeed) * 0.24 + this.smoothNitroZoom);
     const dist = baseDist + speedZoomBoost;
 
     // Always retain the 2.5D tilted camera (preserving angle, tilt & zoom adjustments!)
@@ -3161,6 +3164,7 @@ export class CityRenderer {
       this.cameraInitialized = true;
       this.currentCamYaw = targetYaw;
       this.smoothLookAhead = desiredLookAhead;
+      this.smoothNitroZoom = targetNitroZoom;
       this.smoothPlayerY = playerY;
     } else {
       this.currentCamYaw += yawDiff * (1 - Math.exp(-yawRate * dt));

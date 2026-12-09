@@ -195,9 +195,18 @@ export function isWithinPickupRangeAndStopped(
   return doorGapMeters <= 2.0;
 }
 
+export const NORMAL_SPEED_FACTOR = 0.75; // -25% normal driving speed for smoother, more controllable city handling
+export const NITRO_DURATION_SEC = 4.0;
+export const NITRO_RECHARGE_SEC = 25.0;
+export const NITRO_SPEED_BOOST = 1.35; // +35% speed boost during single-tap Nitro
+
+export function computeVehicleNormalMaxSpeed(veh: VehicleDef): number {
+  return veh.topSpeed * 1.16 * NORMAL_SPEED_FACTOR;
+}
+
 export function computeFairArrivalSeconds(distanceKm: number): number {
-  // Fair calm urban arrival timer (~36s per km + 22s generous buffer, min 35s — never encourages speeding!)
-  return Math.round(Math.max(35, distanceKm * 36 + 22));
+  // Fair calm urban arrival timer calibrated for relaxed city driving speed (~46s per km + 26s buffer, min 42s)
+  return Math.round(Math.max(42, distanceKm * 46 + 26));
 }
 
 export class GameSimulation {
@@ -245,8 +254,9 @@ export class GameSimulation {
   private hornFlashCooldownEndSec = 0;
   private headlightFlashStartSec = -99;
   private nitroCharge = 100;
-  private nitroPressed = false;
   private nitroActive = false;
+  private nitroTimeLeft = 0;
+  private nitroCooldownLeft = 0;
   private fuelDistanceAccum = 0;
   private bumpCooldown = 0;
   private radarCooldown = 0;
@@ -331,8 +341,6 @@ export class GameSimulation {
     this.touchActive = false;
     this.touchDirX = 0;
     this.touchDirY = 0;
-    this.nitroPressed = false;
-    this.nitroActive = false;
   }
 
   getProfile(): PlayerProfile {
@@ -588,7 +596,8 @@ export class GameSimulation {
     this.lastMaintenanceDist = 0;
     this.nitroCharge = 100;
     this.nitroActive = false;
-    this.nitroPressed = false;
+    this.nitroTimeLeft = 0;
+    this.nitroCooldownLeft = 0;
     this.fuelDistanceAccum = 0;
     this.activeRide = null;
     this.rival = null;
@@ -706,7 +715,8 @@ export class GameSimulation {
     if (paused) {
       this.keys.clear();
       this.touchActive = false;
-      this.nitroPressed = false;
+      this.touchDirX = 0;
+      this.touchDirY = 0;
     }
   }
 
@@ -721,11 +731,19 @@ export class GameSimulation {
     this.touchDirY = Math.max(-1, Math.min(1, dy));
   }
 
-  setNitroPressed(pressed: boolean): void {
-    if (pressed && !this.nitroPressed && this.nitroCharge > 18) {
-      sound.playNitro();
+  triggerNitro(): boolean {
+    if (!this.running || this.paused || this.dialogueActive) return false;
+    // Strict single-tap guard: never re-activate while already active or recharging!
+    if (this.nitroActive || this.nitroCooldownLeft > 0 || this.nitroCharge < 99.9) {
+      return false;
     }
-    this.nitroPressed = pressed;
+    this.nitroActive = true;
+    this.nitroTimeLeft = NITRO_DURATION_SEC;
+    this.nitroCooldownLeft = 0;
+    this.nitroCharge = 100;
+    sound.playNitro();
+    this.pushHudSnapshot();
+    return true;
   }
 
   private getHeadlightFlashIntensity(): number {
@@ -1389,7 +1407,7 @@ export class GameSimulation {
           weather: this.weather,
           trafficLabel: this.getTrafficLabel(),
           satisfaction: ride.satisfaction,
-          speedKmh: Math.round(Math.abs(this.playerSpeed) * 3.1),
+          speedKmh: Math.round(Math.abs(this.playerSpeed) * 2.55),
           learnedResponses: this.profile.learnedResponses,
           turnCount: this.currentDialogueTurn,
           memory: this.profile.conversationMemory[arch.id],
@@ -1898,7 +1916,6 @@ export class GameSimulation {
     const kbBack = this.keys.has('KeyS') || this.keys.has('ArrowDown');
     const kbLeft = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
     const kbRight = this.keys.has('KeyD') || this.keys.has('ArrowRight');
-    const kbNitro = this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || this.keys.has('Space');
 
     if (kbFwd) throttle += 1;
     if (kbBack) throttle -= 1;
@@ -1907,7 +1924,7 @@ export class GameSimulation {
 
     if (this.touchActive) {
       const mag = Math.hypot(this.touchDirX, this.touchDirY);
-      const deadzone = 0.1;
+      const deadzone = 0.12;
       if (mag > deadzone) {
         usingTouch = true;
         const effMag = Math.min(1, (mag - deadzone) / (1 - deadzone));
@@ -1921,16 +1938,16 @@ export class GameSimulation {
           const upAmt = -localY;
 
           if (upAmt >= -0.24) {
-            // Smooth forward drive with responsive tight-turn speed easing for easy U-turns & intersections
+            // Smooth forward drive with progressive steering & gentle corner speed easing
             const clampedX = Math.max(-1, Math.min(1, localX));
-            const adjX = Math.abs(clampedX) < 0.06 ? 0 : (Math.abs(clampedX) - 0.06) / 0.94;
-            steerInput = -Math.sign(clampedX) * Math.pow(adjX, 1.2);
-            const hardTurnEase = adjX > 0.72 ? 0.68 : adjX > 0.45 ? 0.86 : 1.0;
-            throttle = Math.min(1, (0.28 + effMag * 0.76) * hardTurnEase);
+            const adjX = Math.abs(clampedX) < 0.08 ? 0 : (Math.abs(clampedX) - 0.08) / 0.92;
+            steerInput = -Math.sign(clampedX) * Math.pow(adjX, 1.32);
+            const hardTurnEase = adjX > 0.72 ? 0.72 : adjX > 0.45 ? 0.88 : 1.0;
+            throttle = Math.min(1, (0.24 + effMag * 0.76) * hardTurnEase);
           } else {
-            // Clean braking & nimble reverse steering for quick 3-point turns
-            throttle = -Math.min(1, ((-upAmt - 0.24) / 0.76) * 0.85 + 0.2);
-            steerInput = -Math.max(-0.85, Math.min(0.85, localX * 0.85));
+            // Clean progressive braking & controllable reverse steering
+            throttle = -Math.min(1, ((-upAmt - 0.24) / 0.76) * 0.82 + 0.18);
+            steerInput = -Math.max(-0.82, Math.min(0.82, localX * 0.82));
           }
         } else {
           // Fixed-camera mode: exact camera-basis screen-to-world direction vector!
@@ -1945,65 +1962,82 @@ export class GameSimulation {
           while (diff < -Math.PI) diff += Math.PI * 2;
 
           const absDiff = Math.abs(diff);
-          if (absDiff < 0.04) {
+          if (absDiff < 0.05) {
             steerInput = 0;
           } else {
-            steerInput = Math.sign(diff) * Math.min(1, Math.pow(absDiff / 0.82, 0.85));
+            steerInput = Math.sign(diff) * Math.min(1, Math.pow(absDiff / 0.92, 0.95));
           }
-          // Ease speed neatly on sharp 90°-180° turns so U-turns pivot inside a single street width!
-          const cornerSlow = absDiff > 1.45 ? 0.42 : absDiff > 0.8 ? 0.68 : 1.0;
-          throttle = Math.min(1, (0.26 + effMag * 0.78) * cornerSlow);
+          // Ease speed neatly on sharp 90°-180° turns so U-turns pivot cleanly inside a single street width
+          const cornerSlow = absDiff > 1.45 ? 0.46 : absDiff > 0.8 ? 0.72 : 1.0;
+          throttle = Math.min(1, (0.24 + effMag * 0.76) * cornerSlow);
         }
       }
     }
 
-    // Exact Nitro timing: 4.0s full boost (25%/s drain), 25.0s full recharge (4%/s), NEVER recharges while active!
-    const nitroInput = (this.nitroPressed || kbNitro) && throttle >= 0;
-    const canEngageNitro = this.nitroActive ? this.nitroCharge > 0 : this.nitroCharge >= 10;
-    if (nitroInput && canEngageNitro) {
-      this.nitroActive = true;
-      this.nitroCharge = Math.max(0, this.nitroCharge - dt * 25);
-      if (this.nitroCharge <= 0) {
-        this.nitroActive = false;
+    // Single-tap Nitro state machine: automatic 4.0s boost (+35% speed), 25.0s recharge AFTER finish (zero recharge while active!)
+    if (this.nitroActive) {
+      this.nitroTimeLeft = Math.max(0, this.nitroTimeLeft - dt);
+      this.nitroCharge = (this.nitroTimeLeft / NITRO_DURATION_SEC) * 100;
+      // Apply automatic forward acceleration during Nitro unless the player intentionally brakes
+      if (throttle >= -0.05 && throttle < 0.92) {
+        throttle = 1;
       }
-      if (throttle < 0.82) throttle = 1;
+      if (this.nitroTimeLeft <= 1e-4) {
+        this.nitroActive = false;
+        this.nitroTimeLeft = 0;
+        this.nitroCooldownLeft = NITRO_RECHARGE_SEC;
+        this.nitroCharge = 0;
+      }
+    } else if (this.nitroCooldownLeft > 0) {
+      this.nitroCooldownLeft = Math.max(0, this.nitroCooldownLeft - dt);
+      this.nitroCharge = ((NITRO_RECHARGE_SEC - this.nitroCooldownLeft) / NITRO_RECHARGE_SEC) * 100;
+      if (this.nitroCooldownLeft <= 1e-4) {
+        this.nitroCooldownLeft = 0;
+        this.nitroCharge = 100;
+      }
     } else {
-      this.nitroActive = false;
-      this.nitroCharge = Math.min(100, this.nitroCharge + dt * 4);
+      this.nitroCharge = 100;
     }
 
-    // Smooth throttle response for comfortable acceleration and braking
-    const throttleRate = throttle < 0 ? 15 : 9.5;
+    // Smooth progressive throttle & braking response for grounded, comfortable Ankara driving
+    const throttleRate = throttle < 0 ? 11.5 : 6.4;
     this.smoothThrottle += (throttle - this.smoothThrottle) * (1 - Math.exp(-throttleRate * dt));
 
-    const maxSpd = veh.topSpeed * 1.16 * (this.nitroActive ? veh.nitroPower : 1);
-    const accelRate = veh.accel * 1.06 * (this.nitroActive ? 1.48 : 1);
+    const normalMaxSpd = computeVehicleNormalMaxSpeed(veh);
+    const maxSpd = normalMaxSpd * (this.nitroActive ? NITRO_SPEED_BOOST : 1.0);
+    const accelRate = veh.accel * 0.82 * (this.nitroActive ? NITRO_SPEED_BOOST : 1.0);
 
     if (throttle > 0.02) {
       this.brakeHoldTimer = 0;
-      if (this.playerSpeed < -0.5) {
-        // Quick smooth recovery out of reverse
-        this.playerSpeed += accelRate * 2.1 * dt;
-      } else {
-        this.playerSpeed += Math.max(0.15, this.smoothThrottle) * accelRate * dt;
+      if (this.playerSpeed < -0.4) {
+        // Smooth transition out of reverse into forward
+        this.playerSpeed += accelRate * 1.95 * dt;
+      } else if (this.playerSpeed < maxSpd) {
+        // Gentle progressive launch curve that avoids jerky starts and never overshoots maxSpd
+        const speedRatio = Math.max(0, Math.min(1, this.playerSpeed / Math.max(1, maxSpd)));
+        const torqueCurve = 1.05 - speedRatio * 0.28;
+        this.playerSpeed = Math.min(
+          maxSpd,
+          this.playerSpeed + Math.max(0.14, this.smoothThrottle) * accelRate * torqueCurve * dt
+        );
       }
     } else if (throttle < -0.02) {
-      if (this.playerSpeed > 0.6) {
-        // Strong, controlled braking without sudden spinout
-        this.playerSpeed = Math.max(0, this.playerSpeed - accelRate * 2.35 * dt);
-        this.brakeHoldTimer = 0.16;
+      if (this.playerSpeed > 0.45) {
+        // Smooth, strong controlled braking without sudden lockups or spinouts
+        this.playerSpeed = Math.max(0, this.playerSpeed - accelRate * 2.15 * dt);
+        this.brakeHoldTimer = 0.18;
       } else if (this.brakeHoldTimer > 0) {
         // Brief pause at 0 km/h so stopping at passengers doesn't accidentally slingshot into reverse
         this.playerSpeed = 0;
         this.brakeHoldTimer = Math.max(0, this.brakeHoldTimer - dt);
       } else {
-        this.playerSpeed += throttle * accelRate * 0.55 * dt;
+        this.playerSpeed += throttle * accelRate * 0.48 * dt;
       }
     } else {
       this.brakeHoldTimer = 0;
-      let drag = 12.2 * dt;
+      let drag = 9.6 * dt;
       // Gentle precision stop assist near waiting passengers or pickup/dropoff zones!
-      if (driving.drivingAssist && Math.abs(this.playerSpeed) > 0.2 && Math.abs(this.playerSpeed) < 16) {
+      if (driving.drivingAssist && Math.abs(this.playerSpeed) > 0.2 && Math.abs(this.playerSpeed) < 13) {
         let nearStopZone = false;
         if (this.activeRide) {
           const tx = this.activeRide.phase === 'going_to_pickup' ? this.activeRide.pickupX : this.activeRide.dropoffX;
@@ -2012,29 +2046,32 @@ export class GameSimulation {
         } else if (this.career === 'taxi' && this.findNearestWaitingPassenger(13.5)) {
           nearStopZone = true;
         }
-        if (nearStopZone) drag += 13.5 * dt;
+        if (nearStopZone) drag += 11.5 * dt;
       }
       if (Math.abs(this.playerSpeed) <= drag) this.playerSpeed = 0;
       else this.playerSpeed -= Math.sign(this.playerSpeed) * drag;
     }
 
-    this.playerSpeed = Math.max(-8.5, Math.min(maxSpd, this.playerSpeed));
+    // Smoothly bleed down excess speed when Nitro finishes instead of an abrupt speed wall
+    if (this.playerSpeed > maxSpd) {
+      const bleed = Math.max(12 * dt, (this.playerSpeed - maxSpd) * (1 - Math.exp(-3.6 * dt)));
+      this.playerSpeed = Math.max(maxSpd, this.playerSpeed - bleed);
+    } else if (this.playerSpeed < -6.8) {
+      this.playerSpeed = -6.8;
+    }
 
-    // Tight arcade turning radius for effortless U-turns & intersections + easy smooth maneuvering!
-    const steerSmoothRate = Math.abs(steerInput) > 0.05 ? 13.5 : 16.0;
+    // Smooth, predictable arcade steering: damped entry, nimble U-turns, steady cruising!
+    const steerSmoothRate = Math.abs(steerInput) > 0.05 ? 9.6 : 12.6;
     this.playerSteer += (steerInput - this.playerSteer) * (1 - Math.exp(-steerSmoothRate * dt));
 
     const absSpeed = Math.abs(this.playerSpeed);
-    // Nimble low-speed maneuverability: kicks in immediately by 0.4 u/s, full lock by 2.0 u/s for tight U-turns!
-    const lowSpeedRamp = absSpeed < 0.2 ? 0 : Math.min(1, 0.44 + absSpeed / 2.4);
-    // Tighter turning radius at urban cornering/U-turn speeds (0..13 u/s) while keeping highway cruising calm!
-    const lowSpeedTurnBoost = 1 + (1 - Math.min(1, absSpeed / 13.5)) * 0.38;
-    const highSpeedStability = 1.06 - Math.min(0.42, Math.max(0, absSpeed - 12.5) * 0.017);
-    const reverseFlip = this.playerSpeed < -0.9 ? -1 : 1;
+    const lowSpeedRamp = absSpeed < 0.15 ? 0 : Math.min(1, 0.36 + absSpeed / 2.8);
+    const lowSpeedTurnBoost = 1 + (1 - Math.min(1, absSpeed / 11.0)) * 0.34;
+    const highSpeedStability = 1.0 - Math.min(0.42, Math.max(0, absSpeed - 9.5) * 0.021);
+    const reverseFlip = this.playerSpeed < -0.7 ? -1 : 1;
 
     const sens = Math.max(0.45, Math.min(1.5, driving.steeringSensitivity));
-    // Crisp arcade turn rate (~2.25 - 3.2 rad/s at low/medium speed -> effortless U-turns!)
-    const baseTurnRate = Math.min(3.65, veh.handling * 0.8 * sens);
+    const baseTurnRate = Math.min(3.05, veh.handling * 0.70 * sens);
     const angularDelta =
       this.playerSteer * baseTurnRate * lowSpeedRamp * lowSpeedTurnBoost * highSpeedStability * reverseFlip * dt;
     this.playerAngle += angularDelta;
@@ -2146,7 +2183,7 @@ export class GameSimulation {
       this.callbacks.onToast(`Araç periyodik bakımı yapıldı (-₺${maintCost}).`, 'dark');
     }
 
-    sound.tickEngine(Math.abs(this.playerSpeed) / veh.topSpeed, this.nitroActive);
+    sound.tickEngine(Math.abs(this.playerSpeed) / Math.max(1, normalMaxSpd), this.nitroActive);
   }
 
   private checkLandmarkDiscovery(): void {
@@ -2186,7 +2223,7 @@ export class GameSimulation {
       this.playerAngle += adiff * 0.22;
     }
 
-    if (Math.abs(this.playerSpeed) > 21 && intoWallDot > 0.45 && this.bumpCooldown <= 0) {
+    if (Math.abs(this.playerSpeed) > 16.5 && intoWallDot > 0.45 && this.bumpCooldown <= 0) {
       this.bumpCooldown = 1.35;
       this.playerSpeed *= 0.6;
       sound.playBump();
@@ -3749,11 +3786,11 @@ export class GameSimulation {
       const isBeingChased = distBefore < 52;
       const cruiseSpeed = isBeingChased
         ? this.difficulty === 'hard'
-          ? 20.5
+          ? 15.6
           : this.difficulty === 'easy'
-          ? 14.5
-          : 17.5
-        : 12.0;
+          ? 11.2
+          : 13.4
+        : 9.2;
 
       const edge = OSM_EDGES[this.tagCarEdgeId];
       if (edge && edge.length > 0.5) {
@@ -3871,7 +3908,7 @@ export class GameSimulation {
     while (diff < -Math.PI) diff += Math.PI * 2;
     riv.carAngle += diff * Math.min(1, dt * 5.2);
 
-    const rivalBaseSpeed = this.difficulty === 'hard' ? 24.5 : this.difficulty === 'easy' ? 19.0 : 21.8;
+    const rivalBaseSpeed = this.difficulty === 'hard' ? 18.4 : this.difficulty === 'easy' ? 14.2 : 16.4;
     // Fair non-contact pursuit: keep a safe 8.5u gap so the rival taxi never rams or traps the TAG sedan!
     const approachSpeed = dist < 9.5 ? Math.max(0, Math.abs(this.playerSpeed) * 0.85) : dist > 45 ? rivalBaseSpeed * 1.1 : rivalBaseSpeed;
     if (dist > 8.5) {

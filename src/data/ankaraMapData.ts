@@ -2276,29 +2276,43 @@ export function constrainPointToDrivableRoad(x: number, z: number, carHalfWidth 
           bestNz = -outZ;
         }
 
-        // B) Enlarged intersection hub disc check at endpoints (generous turning space at 3/4/5-way junctions!)
-        for (const [nid, nxPos, nzPos] of [
-          [e.u, e.ax, e.az],
-          [e.v, e.bx, e.bz],
-        ] as Array<[number, number, number]>) {
-          const hubR = Math.max(3.6, getNodeHubRadius(nid) - carHalfWidth * 0.72);
-          const hdx = x - nxPos;
-          const hdz = z - nzPos;
-          const hDist = Math.hypot(hdx, hdz);
-          const hOut = hDist - hubR;
-          if (hOut <= 0) {
-            return { clamped: false, x, z, nx: 0, nz: 0 };
-          }
-          if (hOut < bestSignedOutside) {
-            bestSignedOutside = hOut;
-            const inv = hDist > 1e-4 ? 1 / hDist : 0;
-            const outX = hdx * inv;
-            const outZ = hdz * inv;
-            bestTargetX = nxPos + outX * hubR;
-            bestTargetZ = nzPos + outZ * hubR;
-            bestNx = -outX;
-            bestNz = -outZ;
-          }
+        // B) Enlarged intersection hub disc check at endpoints (zero-GC inline check for mobile 60fps!)
+        const hubRU = Math.max(3.6, getNodeHubRadius(e.u) - carHalfWidth * 0.72);
+        const hdxU = x - e.ax;
+        const hdzU = z - e.az;
+        const hDistU = Math.hypot(hdxU, hdzU);
+        const hOutU = hDistU - hubRU;
+        if (hOutU <= 0) {
+          return { clamped: false, x, z, nx: 0, nz: 0 };
+        }
+        if (hOutU < bestSignedOutside) {
+          bestSignedOutside = hOutU;
+          const inv = hDistU > 1e-4 ? 1 / hDistU : 0;
+          const outX = hdxU * inv;
+          const outZ = hdzU * inv;
+          bestTargetX = e.ax + outX * hubRU;
+          bestTargetZ = e.az + outZ * hubRU;
+          bestNx = -outX;
+          bestNz = -outZ;
+        }
+
+        const hubRV = Math.max(3.6, getNodeHubRadius(e.v) - carHalfWidth * 0.72);
+        const hdxV = x - e.bx;
+        const hdzV = z - e.bz;
+        const hDistV = Math.hypot(hdxV, hdzV);
+        const hOutV = hDistV - hubRV;
+        if (hOutV <= 0) {
+          return { clamped: false, x, z, nx: 0, nz: 0 };
+        }
+        if (hOutV < bestSignedOutside) {
+          bestSignedOutside = hOutV;
+          const inv = hDistV > 1e-4 ? 1 / hDistV : 0;
+          const outX = hdxV * inv;
+          const outZ = hdzV * inv;
+          bestTargetX = e.bx + outX * hubRV;
+          bestTargetZ = e.bz + outZ * hubRV;
+          bestNx = -outX;
+          bestNz = -outZ;
         }
       }
     }

@@ -29,6 +29,7 @@ export class DialogueModal {
   private activeMic: MicSession | null = null;
   private viewportHandler: (() => void) | null = null;
   private isSubmittingFreeMsg = false;
+  private isSubmittingChoice = false;
 
   constructor() {
     this.root = document.createElement('div');
@@ -166,6 +167,7 @@ export class DialogueModal {
     this.continueBtn.textContent = 'DEVAM';
     this.continueBtn.addEventListener('click', () => {
       sound.playClick();
+      this.freeChatInput.blur();
       this.stopMic();
       this.currentSession?.onContinue?.();
     });
@@ -280,8 +282,9 @@ export class DialogueModal {
     this.chatHistoryEl.replaceChildren();
     if (history.length > 1) {
       this.chatHistoryEl.classList.remove('is-hidden');
-      // Show previous turns (excluding the latest passenger line which is highlighted in the main bubble)
-      const prior = history.slice(Math.max(0, history.length - 6), history.length - 1);
+      // Show previous turns (excluding the latest passenger line already highlighted in the main bubble)
+      const endIdx = history[history.length - 1]?.sender === 'passenger' ? history.length - 1 : history.length;
+      const prior = history.slice(Math.max(0, endIdx - 5), endIdx);
       for (const item of prior) {
         const row = document.createElement('div');
         row.className = `chat-history-item ${item.sender === 'driver' ? 'is-driver' : 'is-passenger'}`;
@@ -328,8 +331,14 @@ export class DialogueModal {
 
         btn.append(num, lbl);
         btn.addEventListener('click', () => {
-          sound.playClick();
-          session.onSelectChoice?.(choice);
+          if (this.isSubmittingChoice) return;
+          this.isSubmittingChoice = true;
+          try {
+            sound.playClick();
+            session.onSelectChoice?.(choice);
+          } finally {
+            this.isSubmittingChoice = false;
+          }
         });
         this.choicesWrap.appendChild(btn);
       });
@@ -347,6 +356,7 @@ export class DialogueModal {
   }
 
   close(): void {
+    this.freeChatInput.blur();
     this.stopMic();
     this.unbindViewportListener();
     this.currentSession = null;

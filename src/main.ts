@@ -214,8 +214,10 @@ function bootstrap(): void {
       if (!inGame) return;
       sim.openInRideDialogue();
     },
-    onNitroStart: () => sim.setNitroPressed(true),
-    onNitroEnd: () => sim.setNitroPressed(false),
+    onNitroTrigger: () => {
+      if (!inGame || dialogueModal.isOpen()) return;
+      sim.triggerNitro();
+    },
   });
 
   const mainMenu = new MainMenu(
@@ -390,7 +392,10 @@ function bootstrap(): void {
   );
 
   canvasHost.addEventListener('pointerdown', (e) => {
-    if (!inGame || dialogueModal.isOpen()) return;
+    if (!inGame || dialogueModal.isOpen() || cityMapModal.isOpen()) return;
+    if (document.querySelectorAll('dialog[open]').length > 0) return;
+    if (e.target !== canvasHost && !(e.target instanceof HTMLCanvasElement)) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
     if (dragPointerId !== null) return;
     if (e.pointerType === 'touch') e.preventDefault();
     dragPointerId = e.pointerId;
@@ -541,7 +546,9 @@ function bootstrap(): void {
     }
     sim.setKey(e.code, true);
 
-    if (e.code === 'KeyE' || e.code === 'Enter') {
+    if (!e.repeat && (e.code === 'ShiftLeft' || e.code === 'ShiftRight' || e.code === 'Space')) {
+      sim.triggerNitro();
+    } else if (e.code === 'KeyE' || e.code === 'Enter') {
       sim.interactNearestPassenger();
     } else if (e.code === 'KeyC') {
       sim.openInRideDialogue();
