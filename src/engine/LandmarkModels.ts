@@ -196,14 +196,25 @@ export function buildLandmarkModel(
         addOutlinedBox(g, 14, 0.65, 1.6, marbleMat, 0, 0.45 + s * 0.6, 2.4 - s * 1.15, 0.14);
       }
 
-      // Main Hall of Honor (Şeref Holü) with iconic colonnade pillars & golden travertine cornice frieze
-      const hallWall = new THREE.MeshStandardMaterial({ map: textures.anitkabirWall, roughness: 0.84 });
+      // Main Hall of Honor (Şeref Holü) with full wrap-around golden travertine colonnade & frieze
+      const hallWall = new THREE.MeshLambertMaterial({ map: textures.anitkabirWall });
       addOutlinedBox(g, 22, 10.8, 12, [hallWall, hallWall, stoneLight, stoneLight, hallWall, hallWall], 0, 9.2, -9.5);
       addOutlinedBox(g, 25.5, 1.8, 15.2, stoneLight, 0, 15.3, -9.5);
       addOutlinedBox(g, 25.8, 0.55, 15.5, bronzeMat, 0, 14.35, -9.5, 0.12);
-      for (let px = -10.5; px <= 10.5; px += 3.5) {
-        addOutlinedBox(g, 1.15, 10.8, 1.15, marbleMat, px, 9.2, -2.5, 0.14);
-        addOutlinedBox(g, 1.15, 10.8, 1.15, marbleMat, px, 9.2, -16.5, 0.14);
+      // Front & rear monumental colonnade (8 columns each)
+      for (let px = -10.5; px <= 10.5; px += 3.0) {
+        addOutlinedBox(g, 1.1, 10.8, 1.1, marbleMat, px, 9.2, -2.5, 0.14);
+        addOutlinedBox(g, 1.1, 10.8, 1.1, marbleMat, px, 9.2, -16.5, 0.14);
+      }
+      // East & West flank colonnades (iconic Anıtkabir side peristyle!)
+      for (let pz = -13.8; pz <= -5.2; pz += 2.85) {
+        addOutlinedBox(g, 1.1, 10.8, 1.1, marbleMat, -12.0, 9.2, pz, 0.14);
+        addOutlinedBox(g, 1.1, 10.8, 1.1, marbleMat, 12.0, 9.2, pz, 0.14);
+      }
+      // Flanking ceremonial portico colonnades ("Revaklar") framing Tören Meydanı
+      for (const side of [-1, 1]) {
+        addOutlinedBox(g, 3.2, 4.4, 18.0, stoneLight, side * 24.5, 2.3, -2.5, 0.14);
+        addOutlinedBox(g, 3.6, 0.7, 18.4, stoneMid, side * 24.5, 4.7, -2.5, 0.1);
       }
 
       // Flanking Independence & Freedom towers (match colliders at ±21, 9)
@@ -262,14 +273,23 @@ export function buildLandmarkModel(
       // Panoramic elevator spine
       addOutlinedBox(g, 0.95, 25.5, 1.05, glassBlue, 0, 20.5, 2.35, 0.14);
 
-      // Revolving panoramic glass restaurant deck + structural observation rings
+      // Revolving panoramic glass restaurant deck + structural observation rings + iconic vertical window ribs
       const deck = new THREE.Mesh(new THREE.CylinderGeometry(6.2, 4.4, 4.5, 18), glassGold);
       deck.position.y = 37.0;
       const deckOut = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 4.7, 4.8, 18), OUTLINE_MAT);
       deckOut.position.y = 37.0;
-      const deckRingMid = new THREE.Mesh(new THREE.CylinderGeometry(6.45, 6.45, 0.45, 18), marbleMat);
+      const deckRingLow = new THREE.Mesh(new THREE.CylinderGeometry(5.1, 4.6, 0.55, 18), marbleMat);
+      deckRingLow.position.y = 34.9;
+      const deckRingMid = new THREE.Mesh(new THREE.CylinderGeometry(6.5, 6.5, 0.5, 18), marbleMat);
       deckRingMid.position.y = 39.2;
-      g.add(deck, deckOut, deckRingMid);
+      g.add(deck, deckOut, deckRingLow, deckRingMid);
+      for (let m = 0; m < 8; m++) {
+        const ang = (m / 8) * Math.PI * 2;
+        const rib = new THREE.Mesh(new THREE.BoxGeometry(0.28, 4.4, 0.35), marbleMat);
+        rib.position.set(Math.sin(ang) * 5.45, 37.0, Math.cos(ang) * 5.45);
+        rib.rotation.y = ang;
+        g.add(rib);
+      }
 
       // Golden ribbed crown dome + crisp comic outline
       const dome = new THREE.Mesh(
@@ -360,6 +380,14 @@ export function buildLandmarkModel(
         tip.position.set(mx, 33.0, mz);
         g.add(cap, tip);
       }
+      // Classic Ottoman marble Şadırvan (courtyard ablution pavilion) & front entry portico
+      const sadirvanBase = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.8, 1.4, 8), marbleMat);
+      sadirvanBase.position.set(0, 0.8, 13.8);
+      const sadirvanRoof = new THREE.Mesh(new THREE.ConeGeometry(3.2, 1.9, 8), leadMat);
+      sadirvanRoof.position.set(0, 2.9, 13.8);
+      const sadirvanOut = new THREE.Mesh(new THREE.ConeGeometry(3.38, 2.02, 8), OUTLINE_MAT);
+      sadirvanOut.position.set(0, 2.9, 13.8);
+      g.add(sadirvanBase, sadirvanRoof, sadirvanOut);
       break;
     }
 
@@ -401,9 +429,17 @@ export function buildLandmarkModel(
         }
       }
 
-      // Historic arched wooden Hisar Kapısı gate + Kale Saat Kulesi (Clock Tower) on south bastion
-      const gateWood = new THREE.MeshStandardMaterial({ color: '#5c381f', roughness: 0.9 });
-      addOutlinedBox(g, 2.8, 4.2, 0.9, gateWood, 0, 8.6, 11.8, 0.12);
+      // Historic arched wooden Hisar Kapısı gate + Kale plaque + Akkale Citadel Keep + Kale Saat Kulesi
+      const gateWood = new THREE.MeshLambertMaterial({ color: '#5c381f' });
+      addOutlinedBox(g, 3.0, 4.4, 1.0, gateWood, 0, 8.6, 11.8, 0.12);
+      const kaleSign = new THREE.Mesh(
+        new THREE.BoxGeometry(6.2, 1.3, 0.35),
+        new THREE.MeshBasicMaterial({ map: makeArchitecturalSignTexture('ANKARA KALESİ', '#59361f', '#ffdf85', '#c48f36') })
+      );
+      kaleSign.position.set(0, 12.2, 11.95);
+      g.add(kaleSign);
+      // Iconic Akkale inner stone keep tower rising above the citadel walls
+      addOutlinedBox(g, 5.2, 11.5, 5.2, castleStone, -2.4, 12.0, -4.6, 0.18);
       addOutlinedBox(g, 2.8, 7.2, 2.8, stoneMid, 3.8, 14.2, 9.2, 0.16);
       const clockDial = new THREE.Mesh(new THREE.CircleGeometry(0.95, 14), marbleMat);
       clockDial.position.set(3.8, 16.0, 10.72);
@@ -461,6 +497,17 @@ export function buildLandmarkModel(
       const benchMat = new THREE.MeshStandardMaterial({ color: '#8f552d', roughness: 0.88 });
       for (const [bx, bz] of [[-7.6, 1.5], [7.6, 1.5], [0, 8.0]]) {
         addOutlinedBox(g, 2.4, 0.75, 0.9, benchMat, bx, 0.5, bz, 0.08);
+      }
+
+      // Iconic red-granite Güvenlik Anıtı sculptural relief slab crowning Güvenpark's ceremonial plaza!
+      addOutlinedBox(g, 8.6, 1.4, 4.2, stoneWarm, 5.8, 0.8, -8.5, 0.14);
+      addOutlinedBox(g, 6.8, 4.6, 2.2, stoneWarm, 5.8, 3.6, -8.8, 0.14);
+      for (const sx of [4.5, 7.1]) {
+        const fig = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.6, 3.1, 8), bronzeMat);
+        fig.position.set(sx, 7.3, -8.4);
+        const fHead = new THREE.Mesh(new THREE.SphereGeometry(0.48, 8, 8), bronzeMat);
+        fHead.position.set(sx, 9.2, -8.4);
+        g.add(fig, fHead);
       }
 
       // Dolmuş / EGO stop shelter with nostalgic Ankara signage (matches collider hw:4.2, hd:1.8 at -8.2, -9.0)
@@ -636,9 +683,17 @@ export function buildLandmarkModel(
       sign.position.set(0, 14.6, 3.2);
       g.add(sign);
 
+      // Curved vintage TCDD train platform canopy + classic Ankara Ekspresi blue-and-red locomotive & coach!
+      const garCanopy = new THREE.Mesh(
+        new THREE.CylinderGeometry(4.4, 4.4, 30, 12, 1, true, 0, Math.PI),
+        leadMat
+      );
+      garCanopy.rotation.z = Math.PI / 2;
+      garCanopy.position.set(0, 5.2, -13.0);
+      g.add(garCanopy);
       const railBed = new THREE.Mesh(
         new THREE.BoxGeometry(36, 0.45, 7.5),
-        new THREE.MeshStandardMaterial({ color: '#4c4f57', roughness: 0.95 })
+        new THREE.MeshLambertMaterial({ color: '#4c4f57' })
       );
       railBed.position.set(0, 0.3, -13.0);
       const rail1 = new THREE.Mesh(new THREE.BoxGeometry(36, 0.12, 0.25), leadMat);
@@ -646,8 +701,12 @@ export function buildLandmarkModel(
       const rail2 = rail1.clone();
       rail2.position.z = -14.6;
       g.add(railBed, rail1, rail2);
-      addOutlinedBox(g, 24, 3.1, 3.2, marbleMat, 0, 2.2, -13.0);
-      addOutlinedBox(g, 24.2, 0.9, 3.35, new THREE.MeshStandardMaterial({ color: '#b82828' }), 0, 2.4, -13.0, 0.1);
+      addOutlinedBox(g, 25, 3.2, 3.3, marbleMat, 0, 2.25, -13.0);
+      addOutlinedBox(g, 25.2, 0.9, 3.45, new THREE.MeshLambertMaterial({ color: '#b82828' }), 0, 2.4, -13.0, 0.1);
+      addOutlinedBox(g, 24.6, 0.75, 3.42, glassBlue, 0, 3.2, -13.0, 0.08);
+      const locoHead = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.7, 1.4), new THREE.MeshBasicMaterial({ color: '#ffe57f' }));
+      locoHead.position.set(12.6, 2.2, -13.0);
+      g.add(locoHead);
 
       addTurkishFlagTo(g, -16, 0.2, 9, 12, textures, flags);
       break;
@@ -862,15 +921,35 @@ export function buildLandmarkModel(
       g.add(atcShaft, atcCab, atcRoof, radar);
       animatedParts.radarDish = radar;
 
+      // Sweeping jetbridges extending from terminal to apron + marked runway + detailed Turkish passenger airliner!
+      for (const jx of [-16, -5, 6]) {
+        addOutlinedBox(g, 2.2, 2.0, 6.2, marbleMat, jx, 4.4, -5.8, 0.1);
+      }
       const runway = new THREE.Mesh(
         new THREE.PlaneGeometry(58, 10).rotateX(-Math.PI / 2),
-        new THREE.MeshStandardMaterial({ color: '#2a303d', roughness: 0.96 })
+        new THREE.MeshLambertMaterial({ color: '#2a303d' })
       );
       runway.position.set(0, 0.16, -14.2);
       g.add(runway);
-      addOutlinedBox(g, 17, 2.5, 2.5, marbleMat, -7, 2.4, -13.8);
-      addOutlinedBox(g, 4.0, 0.55, 14.2, marbleMat, -8, 2.0, -13.8);
-      addOutlinedBox(g, 2.8, 3.8, 0.55, new THREE.MeshStandardMaterial({ color: '#d92929' }), -14.8, 4.2, -13.8);
+      const rwyMarkMat = new THREE.MeshBasicMaterial({ color: '#f2f5fa' });
+      for (let mx = -24; mx <= 24; mx += 7) {
+        const dash = new THREE.Mesh(new THREE.PlaneGeometry(3.8, 0.55).rotateX(-Math.PI / 2), rwyMarkMat);
+        dash.position.set(mx, 0.2, -14.2);
+        g.add(dash);
+      }
+      // Stylized commercial passenger jet (fuselage, cockpit, swept wings, twin engines, red tailfin)
+      addOutlinedBox(g, 18.2, 2.5, 2.6, marbleMat, -6.5, 2.4, -13.8);
+      const cockpit = new THREE.Mesh(new THREE.BoxGeometry(1.8, 0.9, 2.1), glassBlue);
+      cockpit.position.set(1.8, 2.9, -13.8);
+      addOutlinedBox(g, 4.2, 0.5, 15.6, marbleMat, -7.8, 2.0, -13.8);
+      addOutlinedBox(g, 2.4, 0.4, 6.2, marbleMat, -14.8, 2.3, -13.8, 0.08);
+      for (const ez of [-10.2, -17.4]) {
+        const eng = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.65, 2.5, 10).rotateZ(Math.PI / 2), leadMat);
+        eng.position.set(-7.0, 1.45, ez);
+        g.add(eng);
+      }
+      addOutlinedBox(g, 2.8, 4.2, 0.55, new THREE.MeshLambertMaterial({ color: '#d92929' }), -14.8, 4.4, -13.8);
+      g.add(cockpit);
       break;
     }
 

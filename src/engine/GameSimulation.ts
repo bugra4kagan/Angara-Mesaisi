@@ -667,8 +667,8 @@ export class GameSimulation {
     this.pickupLockedUid = null;
     this.incomingRadioCall = null;
     this.nextRadioCallSec = this.elapsedSec + 24;
-    // Balanced Ankara NPC traffic density (5/7/9 vehicles) — lively streets with zero congestion!
-    const targetTraffic = difficulty === 'easy' ? 5 : difficulty === 'hard' ? 9 : 7;
+    // Lively, naturally distributed Ankara NPC traffic density (10/14/18 vehicles) without congestion!
+    const targetTraffic = difficulty === 'easy' ? 10 : difficulty === 'hard' ? 18 : 14;
     this.trafficCars = [];
     this.syncTrafficPool(targetTraffic);
     this.recenterPedestriansAroundPlayer();
@@ -2583,14 +2583,14 @@ export class GameSimulation {
           const tx = na.x + (nb.x - na.x) * chosenT - Math.cos(ang) * laneOff;
           const tz = na.z + (nb.z - na.z) * chosenT + Math.sin(ang) * laneOff;
           const farFromPlayer = Math.hypot(tx - this.playerX, tz - this.playerZ) > 38;
-          if (farFromPlayer && this.isTrafficPositionClear(tx, tz, car.id, 26.0)) {
+          if (farFromPlayer && this.isTrafficPositionClear(tx, tz, car.id, 20.0)) {
             break;
           }
         }
       }
-      chosenEdge = this.pickNearbyOsmEdge(55, 250);
+      chosenEdge = this.pickNearbyOsmEdge(52, 255);
       chosenForward = Math.random() > 0.5;
-      chosenT = 0.12 + Math.random() * 0.76;
+      chosenT = 0.14 + Math.random() * 0.72;
     }
 
     const e = OSM_EDGES[chosenEdge];
@@ -2656,7 +2656,7 @@ export class GameSimulation {
         yieldBoost: 1,
         stuckTimer: 0,
       };
-      const eid = this.pickNearbyOsmEdge(44, 240);
+      const eid = this.pickNearbyOsmEdge(48, 265);
       this.placeTrafficCarOnEdge(car, eid, Math.random() > 0.5);
       this.trafficCars.push(car);
     }
@@ -2685,8 +2685,8 @@ export class GameSimulation {
           this.callbacks.onToast(greet, 'gold');
         }
       }
-      if (pDist > 335) {
-        const eid = this.pickNearbyOsmEdge(125, 255);
+      if (pDist > 315) {
+        const eid = this.pickNearbyOsmEdge(115, 255);
         this.placeTrafficCarOnEdge(car, eid, Math.random() > 0.5);
         continue;
       }

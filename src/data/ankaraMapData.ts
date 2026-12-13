@@ -496,9 +496,9 @@ const consolidatedGraph = (() => {
     if (removed === 0) break;
   }
 
-  // Pass 5: Smooth unnecessary sharp bends & micro-kinks on degree-2 road chains (3 passes)
+  // Pass 5: Smooth unnecessary sharp bends & micro-kinks on degree-2 road chains (4 passes)
   // while protecting district centers, landmarks & recognizable Ankara boulevard geometry!
-  for (let pass = 0; pass < 3; pass++) {
+  for (let pass = 0; pass < 4; pass++) {
     const n5 = curNodes.length;
     const adj5: Array<Array<{ to: number; cls: number; ni: number }>> = Array.from({ length: n5 }, () => []);
     for (let i = 0; i < curEdges.length; i++) {
@@ -520,16 +520,16 @@ const consolidatedGraph = (() => {
       const l2 = Math.hypot(v2x, v2z);
       if (l1 < 1 || l2 < 1) continue;
       const dot = (v1x * v2x + v1z * v2z) / (l1 * l2);
-      // Smooth unnecessary sharp bends & jagged kinks while preserving intentional boulevard turns
-      const isSharpKink = dot < 0.96 && (dot > 0.05 || (l1 < 44 && l2 < 44));
+      // Smooth unnecessary minor OSM bends & jagged kinks for clean comfortable driving
+      const isSharpKink = dot < 0.982 && (dot > -0.1 || (l1 < 48 && l2 < 48));
       if (!isSharpKink) continue;
       const midX = (a.x + b.x) * 0.5;
       const midZ = (a.z + b.z) * 0.5;
-      const pull = dot < 0.45 ? 0.48 : 0.36;
+      const pull = dot < 0.45 ? 0.52 : 0.4;
       let dx = (midX - p.x) * pull;
       let dz = (midZ - p.z) * pull;
       const dMag = Math.hypot(dx, dz);
-      const maxShift = 4.8;
+      const maxShift = 5.4;
       if (dMag > maxShift) {
         dx = (dx / dMag) * maxShift;
         dz = (dz / dMag) * maxShift;
@@ -543,8 +543,8 @@ const consolidatedGraph = (() => {
   }
 
   // Pass 6: Collapse redundant nearly-collinear degree-2 vertices on same-street chains
-  // Eliminates jagged micro-segments, misaligned lane dashes & unnecessary circular join hubs!
-  for (let pass = 0; pass < 2; pass++) {
+  // Eliminates jagged micro-segments, misaligned lane dashes & unnecessary minor OSM bends!
+  for (let pass = 0; pass < 3; pass++) {
     const n6 = curNodes.length;
     const adj6: Array<Array<{ to: number; cls: number; ni: number; idx: number }>> = Array.from({ length: n6 }, () => []);
     for (let i = 0; i < curEdges.length; i++) {
@@ -578,12 +578,10 @@ const consolidatedGraph = (() => {
       const l2 = Math.hypot(v2x, v2z);
       if (l1 < 0.5 || l2 < 0.5) continue;
       const totalLen = Math.hypot(b.x - a.x, b.z - a.z);
-      // Keep merged segment under 85u so elevation/chunking stays smooth
-      if (totalLen > 85) continue;
+      if (totalLen > 95) continue;
       const dot = (v1x * v2x + v1z * v2z) / (l1 * l2);
-      // Perpendicular deviation of middle point from straight chord a->b
       const crossDev = Math.abs((p.x - a.x) * (b.z - a.z) - (p.z - a.z) * (b.x - a.x)) / Math.max(0.5, totalLen);
-      if (dot > 0.992 && crossDev < 0.75) {
+      if (dot > 0.985 && crossDev < 1.05) {
         const pairKey = e1.to < e2.to ? `${e1.to}_${e2.to}` : `${e2.to}_${e1.to}`;
         if (seenPairs.has(pairKey)) continue;
         seenPairs.add(pairKey);

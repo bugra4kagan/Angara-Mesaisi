@@ -281,6 +281,32 @@ class SurfaceBatch {
     }
   }
 
+  // Upward-facing (+Y) terrain-conforming polygon fan ordered by increasing atan2(x - cx, z - cz)!
+  addSlopedPolygon(cx: number, cz: number, yOffset: number, ring: Array<[number, number]>, uvScale: number): void {
+    const n = ring.length;
+    if (n < 3) return;
+    const centerIdx = this.vertCount;
+    const cy = getAnkaraElevation(cx, cz) + yOffset;
+    this.positions.push(cx, cy, cz);
+    this.normals.push(0, 1, 0);
+    this.uvs.push(cx * uvScale, cz * uvScale);
+    this.vertCount++;
+
+    for (let i = 0; i < n; i++) {
+      const [px, pz] = ring[i];
+      const py = getAnkaraElevation(px, pz) + yOffset;
+      this.positions.push(px, py, pz);
+      this.normals.push(0, 1, 0);
+      this.uvs.push(px * uvScale, pz * uvScale);
+      this.vertCount++;
+    }
+    for (let i = 0; i < n; i++) {
+      const cur = centerIdx + 1 + i;
+      const next = centerIdx + 1 + ((i + 1) % n);
+      this.indices.push(centerIdx, cur, next);
+    }
+  }
+
   toGeometry(): THREE.BufferGeometry | null {
     if (this.indices.length === 0) return null;
     const geo = new THREE.BufferGeometry();
@@ -2219,6 +2245,65 @@ export class CityRenderer {
     }
   }
 
+  /**
+   * Pushes a terrain-conforming quad strip between exact start (L0, R0) and end (L1, R1) boundary pairs.
+   * Used for true mitered degree-2 road bends & cleanly trimmed intersection entries (ZERO square corner spikes!).
+   */
+  private pushExactStrip(
+    batch: SurfaceBatch,
+    l0x: number,
+    l0z: number,
+    r0x: number,
+    r0z: number,
+    l1x: number,
+    l1z: number,
+    r1x: number,
+    r1z: number,
+    yOffset: number,
+    uvScaleV: number,
+    uStart = 0,
+    uEnd = 1
+  ): void {
+    const mid0x = (l0x + r0x) * 0.5;
+    const mid0z = (l0z + r0z) * 0.5;
+    const mid1x = (l1x + r1x) * 0.5;
+    const mid1z = (l1z + r1z) * 0.5;
+    const len = Math.hypot(mid1x - mid0x, mid1z - mid0z);
+    if (len < 0.12) return;
+
+    const segs = Math.max(1, Math.ceil(len / 14));
+    let distAcc = 0;
+    for (let s = 0; s < segs; s++) {
+      const f0 = s / segs;
+      const f1 = (s + 1) / segs;
+      const x0L = l0x + (l1x - l0x) * f0;
+      const z0L = l0z + (l1z - l0z) * f0;
+      const x0R = r0x + (r1x - r0x) * f0;
+      const z0R = r0z + (r1z - r0z) * f0;
+      const x1R = r0x + (r1x - r0x) * f1;
+      const z1R = r0z + (r1z - r0z) * f1;
+      const x1L = l0x + (l1x - l0x) * f1;
+      const z1L = l0z + (l1z - l0z) * f1;
+
+      const y0L = getAnkaraElevation(x0L, z0L) + yOffset;
+      const y0R = getAnkaraElevation(x0R, z0R) + yOffset;
+      const y1R = getAnkaraElevation(x1R, z1R) + yOffset;
+      const y1L = getAnkaraElevation(x1L, z1L) + yOffset;
+
+      const segLen = len / segs;
+      const v0 = distAcc / uvScaleV;
+      const v1 = (distAcc + segLen) / uvScaleV;
+      distAcc += segLen;
+
+      batch.addQuad(
+        x0L, y0L, z0L, uStart, v0,
+        x0R, y0R, z0R, uEnd, v0,
+        x1R, y1R, z1R, uEnd, v1,
+        x1L, y1L, z1L, uStart, v1
+      );
+    }
+  }
+
   private buildBatchedRoadsForChunk(
     group: THREE.Group,
     edges: OsmEdge[],
@@ -2234,6 +2319,92 @@ export class CityRenderer {
 
     const seenNodes = new Map<number, { x: number; z: number }>();
 
+    // Helper: compute exact trimmed/mitered (L, R) endpoints for an edge at one of its end nodes!
+    // Guarantees degree-2 bends share 100% identical mitered vertices (zero gaps, zero spikes, zero circular bulges!)
+    // and degree>=3 intersections trim cleanly to the intersection entry polygon!
+    const computeEdgeEndPair = (
+      e: OsmEdge,
+      atStart: boolean,
+      extraHalfW: number
+    ): { lx: number; lz: number; rx: number; rz: number } => {
+      const nid = atStart ? e.u : e.v;
+      const nx = atStart ? e.ax : e.bx;
+      const nz = atStart ? e.az : e.bz;
+      // Forward tangent along edge e (u -> v) and its right-hand perpendicular R = (-tz, tx)
+      const ftx = (e.bx - e.ax) / e.length;
+      const ftz = (e.bz - e.az) / e.length;
+      const frx = -ftz;
+      const frz = ftx;
+      const hw = e.width * 0.5 + extraHalfW;
+      const deg = OSM_NODE_DEGREE[nid] || 1;
+
+      // Case A: Degree-2 bend -> true shared miter joint (zero protrusions, zero circular blobs!)
+      if (deg === 2) {
+        const adj = OSM_ADJ[nid];
+        if (adj && adj.length === 2) {
+          const otherNb = adj[0].edgeId === e.id ? adj[1] : adj[0];
+          const other = OSM_EDGES[otherNb.edgeId];
+          if (other && other.length > 0.5) {
+            // Outgoing unit vector along OTHER edge leaving nid
+            const otx = other.u === nid ? (other.bx - other.ax) / other.length : (other.ax - other.bx) / other.length;
+            const otz = other.u === nid ? (other.bz - other.az) / other.length : (other.az - other.bz) / other.length;
+            // Incoming unit vector of the continuous chain through nid aligned with e's direction (u -> v):
+            // If atStart (nid === e.u), other enters nid along (-otx, -otz); if atEnd (nid === e.v), other leaves along (otx, otz).
+            const prevTx = atStart ? -otx : otx;
+            const prevTz = atStart ? -otz : otz;
+            const cosThru = ftx * prevTx + ftz * prevTz;
+            if (cosThru > -0.35) {
+              const prevRx = -prevTz;
+              const prevRz = prevTx;
+              let mx = frx + prevRx;
+              let mz = frz + prevRz;
+              const mLen = Math.hypot(mx, mz);
+              if (mLen > 0.15) {
+                mx /= mLen;
+                mz /= mLen;
+                const dotR = mx * frx + mz * frz;
+                const miterScale = Math.min(1.36, 1 / Math.max(0.62, Math.abs(dotR)));
+                // Blend half-width cleanly across width changes so wide-to-narrow joins taper smoothly!
+                const avgHw = (e.width + other.width) * 0.25 + extraHalfW;
+                const ext = avgHw * miterScale;
+                return {
+                  lx: nx - mx * ext,
+                  lz: nz - mz * ext,
+                  rx: nx + mx * ext,
+                  rz: nz + mz * ext,
+                };
+              }
+            }
+          }
+        }
+      }
+
+      // Case B: Degree >= 3 intersection -> trim cleanly back to the intersection entry boundary!
+      if (deg >= 3) {
+        const hubR = getNodeHubRadius(nid);
+        // Pull back along edge interior so square ends NEVER poke through the intersection!
+        const trim = Math.min(e.length * 0.38, hubR * 0.78);
+        const dirInX = atStart ? ftx : -ftx;
+        const dirInZ = atStart ? ftz : -ftz;
+        const px = nx + dirInX * trim;
+        const pz = nz + dirInZ * trim;
+        return {
+          lx: px - frx * hw,
+          lz: pz - frz * hw,
+          rx: px + frx * hw,
+          rz: pz + frz * hw,
+        };
+      }
+
+      // Case C: Degree 1 dead end -> exact flush road end (cleanly capped below!)
+      return {
+        lx: nx - frx * hw,
+        lz: nz - frz * hw,
+        rx: nx + frx * hw,
+        rz: nz + frz * hw,
+      };
+    };
+
     for (let i = 0; i < edges.length; i++) {
       const e = edges[i];
       if (e.length < 0.5) continue;
@@ -2241,52 +2412,46 @@ export class CityRenderer {
       const tx = (e.bx - e.ax) / e.length;
       const tz = (e.bz - e.az) / e.length;
 
-      // Subtle class-ordered micro-lift prevents z-fighting where arterials cross side streets on 16/24-bit mobile GPUs
+      // Subtle class-ordered micro-lift prevents z-fighting where arterials cross side streets on mobile GPUs
       const clsLift = Math.min(0.012, e.clsCode * 0.0025);
 
-      // Layer 1: Clean travertine sidewalk backing (strictly flush with curb bevel & asphalt)
+      // Layer 1: Continuous mitered travertine sidewalk
       if (highDetail) {
-        this.pushSlopedRibbon(
+        const sw0 = computeEdgeEndPair(e, true, 2.2);
+        const sw1 = computeEdgeEndPair(e, false, 2.2);
+        this.pushExactStrip(
           sidewalkBatch,
-          e.ax,
-          e.az,
-          e.bx,
-          e.bz,
-          e.width * 0.5 + 2.2,
+          sw0.lx, sw0.lz, sw0.rx, sw0.rz,
+          sw1.lx, sw1.lz, sw1.rx, sw1.rz,
           0.04 + clsLift * 0.4,
           10,
-          0,
           0,
           (e.width + 4.4) / 10
         );
       }
 
-      // Layer 1.5: Clean concrete curb bevel strictly beneath asphalt (ZERO black seams or irregular bulges!)
-      this.pushSlopedRibbon(
+      // Layer 1.5: Continuous mitered concrete curb bevel
+      const cb0 = computeEdgeEndPair(e, true, 0.24);
+      const cb1 = computeEdgeEndPair(e, false, 0.24);
+      this.pushExactStrip(
         curbBevelBatch,
-        e.ax,
-        e.az,
-        e.bx,
-        e.bz,
-        e.width * 0.5 + 0.24,
+        cb0.lx, cb0.lz, cb0.rx, cb0.rz,
+        cb1.lx, cb1.lz, cb1.rx, cb1.rz,
         0.085 + clsLift * 0.5,
         14,
-        0,
         0,
         1
       );
 
-      // Layer 2: ONE SINGLE UNIFIED CONTINUOUS ASPHALT SURFACE (zero overlapping height seams!)
-      this.pushSlopedRibbon(
+      // Layer 2: ONE continuous mitered asphalt surface (ZERO protruding square corners, ZERO triangular gaps!)
+      const as0 = computeEdgeEndPair(e, true, 0);
+      const as1 = computeEdgeEndPair(e, false, 0);
+      this.pushExactStrip(
         asphaltBatch,
-        e.ax,
-        e.az,
-        e.bx,
-        e.bz,
-        e.width * 0.5,
+        as0.lx, as0.lz, as0.rx, as0.rz,
+        as1.lx, as1.lz, as1.rx, as1.rz,
         0.15 + clsLift,
         14,
-        0,
         0,
         1
       );
@@ -2448,32 +2613,104 @@ export class CityRenderer {
       }
     }
 
-    // Flush terrain-conforming sidewalk corners, curb bevels & asphalt joins:
-    // Skip redundant discs on straight equal-width degree-2 nodes (ZERO circular bulges on straight streets!)
-    // Use clean micro-offset below road ribbons so mobile GPUs never z-fight at intersections!
+    // Seamless edge-to-edge intersection polygons (deg >= 3) & flush dead-end caps (deg === 1):
+    // Degree-2 road bends are already seamlessly miter-joined above — ZERO circular bulges along streets!
+    const buildIntersectionRing = (nid: number, pt: { x: number; z: number }, extraHalfW: number): Array<[number, number]> | null => {
+      const adj = OSM_ADJ[nid];
+      if (!adj || adj.length < 3) return null;
+      const hubR = getNodeHubRadius(nid);
+      const arms: Array<{
+        ang: number;
+        rxPt: [number, number];
+        lxPt: [number, number];
+        tx: number;
+        tz: number;
+        hw: number;
+      }> = [];
+
+      for (let k = 0; k < adj.length; k++) {
+        const edge = OSM_EDGES[adj[k].edgeId];
+        if (!edge || edge.length < 0.5) continue;
+        const outTx = edge.u === nid ? (edge.bx - edge.ax) / edge.length : (edge.ax - edge.bx) / edge.length;
+        const outTz = edge.u === nid ? (edge.bz - edge.az) / edge.length : (edge.az - edge.bz) / edge.length;
+        const trim = Math.min(edge.length * 0.38, hubR * 0.78);
+        const px = pt.x + outTx * trim;
+        const pz = pt.z + outTz * trim;
+        const outRx = -outTz;
+        const outRz = outTx;
+        const hw = edge.width * 0.5 + extraHalfW;
+        // As theta = atan2(x, z) increases, (px + outRx*hw, pz + outRz*hw) precedes (px - outRx*hw, pz - outRz*hw)
+        arms.push({
+          ang: Math.atan2(outTx, outTz),
+          rxPt: [px + outRx * hw, pz + outRz * hw],
+          lxPt: [px - outRx * hw, pz - outRz * hw],
+          tx: outTx,
+          tz: outTz,
+          hw,
+        });
+      }
+      if (arms.length < 3) return null;
+      arms.sort((a, b) => a.ang - b.ang);
+
+      const ring: Array<[number, number]> = [];
+      for (let i = 0; i < arms.length; i++) {
+        const cur = arms[i];
+        const next = arms[(i + 1) % arms.length];
+        ring.push(cur.rxPt, cur.lxPt);
+        // Smooth chamfer/fillet midpoint between cur.lxPt and next.rxPt so corners curve neatly without jagged spikes
+        const midX = (cur.lxPt[0] + next.rxPt[0]) * 0.5;
+        const midZ = (cur.lxPt[1] + next.rxPt[1]) * 0.5;
+        const dMid = Math.hypot(midX - pt.x, midZ - pt.z);
+        const maxCornerR = hubR + extraHalfW + 0.55;
+        if (dMid > 0.5) {
+          const clampedR = Math.min(maxCornerR, Math.max(hubR * 0.78 + extraHalfW, dMid * 0.94));
+          ring.push([pt.x + ((midX - pt.x) / dMid) * clampedR, pt.z + ((midZ - pt.z) / dMid) * clampedR]);
+        }
+      }
+      return ring;
+    };
+
     for (const [nid, pt] of seenNodes) {
       const deg = OSM_NODE_DEGREE[nid] || 1;
-      if (deg === 2) {
+      if (deg >= 3) {
+        if (highDetail) {
+          const swRing = buildIntersectionRing(nid, pt, 2.2);
+          if (swRing) sidewalkBatch.addSlopedPolygon(pt.x, pt.z, 0.038, swRing, 0.1);
+        }
+        const cbRing = buildIntersectionRing(nid, pt, 0.24);
+        if (cbRing) curbBevelBatch.addSlopedPolygon(pt.x, pt.z, 0.083, cbRing, 1 / 14);
+        const asRing = buildIntersectionRing(nid, pt, 0);
+        if (asRing) asphaltBatch.addSlopedPolygon(pt.x, pt.z, 0.148, asRing, 1 / 14);
+      } else if (deg === 1) {
+        // Compact flush dead-end cap matching exact incident edge width (zero oversize circular bulge!)
+        const adj = OSM_ADJ[nid];
+        const incEdge = adj && adj[0] ? OSM_EDGES[adj[0].edgeId] : null;
+        const r = incEdge ? incEdge.width * 0.5 : getNodeHubRadius(nid);
+        if (highDetail) {
+          sidewalkBatch.addSlopedDisc(pt.x, pt.z, 0.036, r + 2.2, 14, 0.1);
+        }
+        curbBevelBatch.addSlopedDisc(pt.x, pt.z, 0.081, r + 0.24, 14, 1 / 14);
+        asphaltBatch.addSlopedDisc(pt.x, pt.z, 0.146, r, 14, 1 / 14);
+      } else {
+        // Degree-2 extreme hairpin fallback only (normal bends up to 110° are seamlessly mitered above!)
         const adj = OSM_ADJ[nid];
         if (adj && adj.length === 2) {
           const eA = OSM_EDGES[adj[0].edgeId];
           const eB = OSM_EDGES[adj[1].edgeId];
-          if (eA && eB && Math.abs(eA.width - eB.width) < 0.2 && eA.length > 0.5 && eB.length > 0.5) {
+          if (eA && eB && eA.length > 0.5 && eB.length > 0.5) {
             const ax = eA.u === nid ? (eA.bx - eA.ax) / eA.length : (eA.ax - eA.bx) / eA.length;
             const az = eA.u === nid ? (eA.bz - eA.az) / eA.length : (eA.az - eA.bz) / eA.length;
             const bx = eB.u === nid ? (eB.bx - eB.ax) / eB.length : (eB.ax - eB.bx) / eB.length;
             const bz = eB.u === nid ? (eB.bz - eB.az) / eB.length : (eB.az - eB.bz) / eB.length;
-            // Nearly straight collinear street join -> ribbons already meet flush with zero gap!
-            if (ax * bx + az * bz < -0.992) continue;
+            if (ax * bx + az * bz > 0.35) {
+              const r = Math.max(eA.width, eB.width) * 0.5;
+              if (highDetail) sidewalkBatch.addSlopedDisc(pt.x, pt.z, 0.036, r + 2.2, 14, 0.1);
+              curbBevelBatch.addSlopedDisc(pt.x, pt.z, 0.081, r + 0.24, 14, 1 / 14);
+              asphaltBatch.addSlopedDisc(pt.x, pt.z, 0.146, r, 14, 1 / 14);
+            }
           }
         }
       }
-      const hubR = getNodeHubRadius(nid);
-      if (highDetail) {
-        sidewalkBatch.addSlopedDisc(pt.x, pt.z, 0.036, hubR + (deg >= 2 ? 2.15 : 1.75), 16, 0.1);
-      }
-      curbBevelBatch.addSlopedDisc(pt.x, pt.z, 0.081, hubR + 0.22, 18, 1 / 14);
-      asphaltBatch.addSlopedDisc(pt.x, pt.z, 0.146, hubR, 18, 1 / 14);
     }
 
     const addBatchMesh = (batch: SurfaceBatch, mat: THREE.Material, order: number) => {
