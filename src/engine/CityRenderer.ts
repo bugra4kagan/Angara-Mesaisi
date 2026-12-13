@@ -709,7 +709,7 @@ function createStylizedTaxiMesh(
     group.add(tire, hub);
   }
 
-  // 9. Stylized dual glowing headlights & vivid wrap-around red tail lights
+  // 9. Stylized dual glowing headlights, amber front corners & vivid wrap-around red tail lights
   const headGlowMat = new THREE.MeshBasicMaterial({ color: '#fffbe0' });
   const tailGlowMat = new THREE.MeshBasicMaterial({ color: '#ff2e2e' });
   const turnSignalMat = new THREE.MeshBasicMaterial({ color: '#ff9500' });
@@ -718,13 +718,18 @@ function createStylizedTaxiMesh(
     hlBezel.position.set(side * (width * 0.31), bodyH * 0.62 + 0.24, length * 0.5 + 0.06);
     const hl = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.17, 0.14), headGlowMat);
     hl.position.set(side * (width * 0.31), bodyH * 0.62 + 0.24, length * 0.5 + 0.08);
+    const fInd = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.13, 0.14), turnSignalMat);
+    fInd.position.set(side * (width * 0.44), bodyH * 0.62 + 0.24, length * 0.5 + 0.05);
     const tlBezel = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.22, 0.12), INK_MAT);
     tlBezel.position.set(side * (width * 0.3), bodyH * 0.62 + 0.24, -length * 0.5 - 0.06);
     const tl = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.16, 0.14), tailGlowMat);
     tl.position.set(side * (width * 0.3), bodyH * 0.62 + 0.24, -length * 0.5 - 0.08);
     const ind = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.14), turnSignalMat);
     ind.position.set(side * (width * 0.44), bodyH * 0.62 + 0.24, -length * 0.5 - 0.07);
-    group.add(hlBezel, hl, tlBezel, tl, ind);
+    // Crisp dark lower rocker panel trim for grounded automotive stance
+    const rocker = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.13, length * 0.58), bumperMat);
+    rocker.position.set(side * (width * 0.5 + 0.03), 0.31, 0);
+    group.add(hlBezel, hl, fInd, tlBezel, tl, ind, rocker);
   }
 
   // 10. Custom garage wraps & accessories + headlight beam cone
@@ -927,15 +932,20 @@ function createStylizedTagSedanMesh(
     group.add(tire, hub);
   }
 
-  // 7. Sleek LED headlights with cyan-white DRL strip + full-width modern red LED rear lightbar
+  // 7. Sleek LED headlights with cyan-white DRL strip, amber signals & full-width modern red LED rear lightbar
   const ledHeadMat = new THREE.MeshBasicMaterial({ color: '#f0f9ff' });
   const ledTailMat = new THREE.MeshBasicMaterial({ color: '#ff2432' });
+  const tagSignalMat = new THREE.MeshBasicMaterial({ color: '#ffa21a' });
   for (const side of [-1, 1]) {
     const hlBezel = new THREE.Mesh(new THREE.BoxGeometry(0.52, 0.18, 0.12), INK_MAT);
     hlBezel.position.set(side * (width * 0.31), bodyH * 0.62 + 0.22, length * 0.5 + 0.06);
     const hl = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.12, 0.14), ledHeadMat);
     hl.position.set(side * (width * 0.31), bodyH * 0.62 + 0.22, length * 0.5 + 0.08);
-    group.add(hlBezel, hl);
+    const fSig = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.14), tagSignalMat);
+    fSig.position.set(side * (width * 0.44), bodyH * 0.62 + 0.22, length * 0.5 + 0.05);
+    const sideTrim = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.11, length * 0.58), INK_MAT);
+    sideTrim.position.set(side * (width * 0.5 + 0.03), 0.3, 0);
+    group.add(hlBezel, hl, fSig, sideTrim);
   }
   const tailBarBezel = new THREE.Mesh(new THREE.BoxGeometry(width * 0.86, 0.18, 0.12), INK_MAT);
   tailBarBezel.position.set(0, bodyH * 0.62 + 0.22, -length * 0.5 - 0.06);
@@ -1063,6 +1073,22 @@ function createOutlinedVehicleMesh(
     group.add(hoodTrim);
   }
 
+  // NPC automotive polish: side mirrors, dark bumpers, chrome front grille & windshield sheen
+  const npcBumperMat = new THREE.MeshLambertMaterial({ color: '#1b202c' });
+  const npcRimDefaultMat = new THREE.MeshLambertMaterial({ color: '#cfd9e8' });
+  const npcFrontBumper = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, 0.2, 0.18), npcBumperMat);
+  npcFrontBumper.position.set(0, 0.31, length / 2 + 0.05);
+  const npcRearBumper = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, 0.2, 0.16), npcBumperMat);
+  npcRearBumper.position.set(0, 0.31, -length / 2 - 0.04);
+  const npcGrille = new THREE.Mesh(new THREE.BoxGeometry(width * 0.44, 0.14, 0.08), npcRimDefaultMat);
+  npcGrille.position.set(0, bodyH * 0.56 + 0.16, length / 2 + 0.07);
+  group.add(npcFrontBumper, npcRearBumper, npcGrille);
+  for (const side of [-1, 1]) {
+    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.16), npcBumperMat);
+    mirror.position.set(side * (width * 0.48 + 0.08), bodyH + 0.32, cabinZ + cabinLen * 0.34);
+    group.add(mirror);
+  }
+
   const rimPart = !isPolice && customization ? getCustomPart(customization.equippedRim) : null;
   const rimMat = rimPart
     ? new THREE.MeshStandardMaterial({
@@ -1070,24 +1096,21 @@ function createOutlinedVehicleMesh(
         roughness: rimPart.id === 'rim_chrome' ? 0.1 : 0.3,
         metalness: rimPart.id === 'rim_chrome' ? 0.9 : 0.55,
       })
-    : null;
-  const wheelGeo = new THREE.CylinderGeometry(0.34, 0.34, 0.24, 10);
+    : npcRimDefaultMat;
+  const wheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.24, 10);
   wheelGeo.rotateZ(Math.PI / 2);
-  const hubGeo = rimMat ? new THREE.CylinderGeometry(0.19, 0.19, 0.26, 10).rotateZ(Math.PI / 2) : null;
+  const hubGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.26, 10).rotateZ(Math.PI / 2);
   for (const [wx, wy, wz] of [
-    [-width / 2 - 0.02, 0.34, length * 0.3],
-    [width / 2 + 0.02, 0.34, length * 0.3],
-    [-width / 2 - 0.02, 0.34, -length * 0.3],
-    [width / 2 + 0.02, 0.34, -length * 0.3],
+    [-width / 2 - 0.02, 0.35, length * 0.3],
+    [width / 2 + 0.02, 0.35, length * 0.3],
+    [-width / 2 - 0.02, 0.35, -length * 0.3],
+    [width / 2 + 0.02, 0.35, -length * 0.3],
   ]) {
     const w = new THREE.Mesh(wheelGeo, INK_MAT);
     w.position.set(wx, wy, wz);
-    group.add(w);
-    if (rimMat && hubGeo) {
-      const h = new THREE.Mesh(hubGeo, rimMat);
-      h.position.set(wx, wy, wz);
-      group.add(h);
-    }
+    const h = new THREE.Mesh(hubGeo, rimMat);
+    h.position.set(wx, wy, wz);
+    group.add(w, h);
   }
 
   if (!isPolice && customization) {
@@ -1557,6 +1580,7 @@ export class CityRenderer {
     for (const bset of this.textures.buildingSets) {
       if (bset.wall.map) bset.wall.map.anisotropy = targetAniso;
       if (bset.roof.map) bset.roof.map.anisotropy = targetAniso;
+      if (bset.pitchedRoof.map) bset.pitchedRoof.map.anisotropy = targetAniso;
     }
   }
 
@@ -2652,31 +2676,33 @@ export class CityRenderer {
       sunIntensity = 1.56;
       ambIntensity = 1.22;
     } else if (hour < 19.5) {
+      // Rich golden-amber Ankara sunset transitioning into warm twilight
       const t = (hour - 16.5) / 3.0;
-      nightFactor = t * 0.56;
-      bgHex = t < 0.5 ? '#756159' : '#3a425e';
-      sunHex = '#ffbe7d';
-      ambHex = '#d4bcc0';
-      sunIntensity = 1.38 - t * 0.34;
-      ambIntensity = 1.12 - t * 0.06;
+      nightFactor = t * 0.62;
+      bgHex = t < 0.45 ? '#8f5e52' : t < 0.78 ? '#5d4760' : '#2d3654';
+      sunHex = t < 0.6 ? '#ff9f58' : '#ffb878';
+      ambHex = t < 0.55 ? '#e0b8ab' : '#b8b2cf';
+      sunIntensity = 1.44 - t * 0.38;
+      ambIntensity = 1.14 - t * 0.08;
     } else {
-      nightFactor = 0.64;
-      bgHex = '#2e3850';
-      sunHex = '#adc4eb';
-      ambHex = '#a8bce0';
-      sunIntensity = 1.12;
-      ambIntensity = 1.06;
+      // Crisp readable Ankara night with warm lit windows & vivid headlight pools
+      nightFactor = 0.72;
+      bgHex = '#232c44';
+      sunHex = '#9cb8ea';
+      ambHex = '#96aed8';
+      sunIntensity = 1.05;
+      ambIntensity = 1.02;
     }
 
     if (weather === 'ayaz') {
-      sunIntensity *= 0.96;
-      ambHex = '#c8e0f8';
+      sunIntensity *= 0.95;
+      ambHex = '#cde4fc';
     } else if (weather === 'rain') {
-      sunIntensity *= 0.85;
-      ambIntensity *= 0.96;
-      ambHex = '#9eb5cf';
-      bgHex = '#324257';
-      nightFactor = Math.max(nightFactor, 0.38);
+      sunIntensity *= 0.82;
+      ambIntensity *= 0.94;
+      ambHex = '#93aec9';
+      bgHex = '#2b3b50';
+      nightFactor = Math.max(nightFactor, 0.44);
     }
 
     this.tmpBgColor.set(bgHex);

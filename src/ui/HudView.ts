@@ -545,7 +545,7 @@ export class HudView {
   setVisible(visible: boolean): void {
     this.root.classList.toggle('is-hidden', !visible);
     if (!visible) {
-      this.weatherOverlay.classList.remove('is-raining');
+      this.weatherOverlay.classList.remove('is-raining', 'is-ayaz');
       this.lastDistrictShown = '';
       this.smoothMapHeading = null;
       this.smoothMapX = null;
@@ -698,6 +698,7 @@ export class HudView {
         snap.weather === 'rain' ? 'weather_rain' : snap.weather === 'ayaz' ? 'weather_ayaz' : 'weather_clear';
       this.weatherIconWrap.innerHTML = renderPixelIconHtml(iconId, 18);
       this.weatherOverlay.classList.toggle('is-raining', snap.weather === 'rain');
+      this.weatherOverlay.classList.toggle('is-ayaz', snap.weather === 'ayaz');
     }
 
     if (this.lastRenderedCareer !== snap.career) {

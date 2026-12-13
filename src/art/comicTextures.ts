@@ -111,6 +111,8 @@ const SHOP_SIGNS = [
   { text: 'LOKANTA', bg: '#a8262d', fg: '#ffdf5c', awning: '#b82e35' },
   { text: 'BERBER', bg: '#214b7a', fg: '#ffffff', awning: '#26588f' },
   { text: 'PASTANE', bg: '#8a3e54', fg: '#fff2d6', awning: '#9e4760' },
+  { text: 'TERZİ', bg: '#2d5c6b', fg: '#fff3d1', awning: '#356d80' },
+  { text: 'SAHAF', bg: '#6e3f22', fg: '#ffdf99', awning: '#87502d' },
 ];
 
 interface FacadePalette {
@@ -158,7 +160,7 @@ function createBuildingFacadePair(p: FacadePalette, seed: number): { map: THREE.
   ctx.fillStyle = wallGrad;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle hand-drawn architectural horizontal floor trim lines
+  // Subtle hand-drawn architectural horizontal floor trim lines & stone corner quoins
   ctx.strokeStyle = p.wallShade;
   ctx.lineWidth = 2.5;
   for (let y = 38; y < H - 60; y += 44) {
@@ -166,31 +168,46 @@ function createBuildingFacadePair(p: FacadePalette, seed: number): { map: THREE.
     ctx.moveTo(0, y);
     ctx.lineTo(W, y);
     ctx.stroke();
+    ctx.fillStyle = 'rgba(255,252,240,0.22)';
+    ctx.fillRect(0, y + 1.5, W, 2);
+  }
+  ctx.fillStyle = 'rgba(255, 250, 236, 0.25)';
+  for (let qy = 10; qy < H - 66; qy += 22) {
+    ctx.fillRect(4, qy, 8, 12);
+    ctx.fillRect(W - 12, qy, 8, 12);
   }
 
   // Ground floor illustrated Ankara shopfront!
-  const shopH = 58;
+  const shopH = 60;
   const shopY = H - shopH;
   ctx.fillStyle = p.trim;
   ctx.fillRect(0, shopY, W, shopH);
+  ctx.fillStyle = 'rgba(255,248,232,0.14)';
+  ctx.fillRect(6, shopY + 2, 10, shopH - 2);
+  ctx.fillRect(W - 16, shopY + 2, 10, shopH - 2);
+  ctx.fillRect(W / 2 - 5, shopY + 42, 10, shopH - 42);
   ctx.fillStyle = INK;
   ctx.fillRect(0, shopY - 2, W, 4);
 
-  // Striped vintage Ankara cloth shop awning
-  const sign = SHOP_SIGNS[p.shopIdx % SHOP_SIGNS.length];
+  // Striped vintage Ankara cloth shop awning with scalloped bottom edge
+  const sign = SHOP_SIGNS[(p.shopIdx + seed) % SHOP_SIGNS.length];
   const stripeW = 16;
   for (let sx = 8; sx < W - 8; sx += stripeW) {
     ctx.fillStyle = (sx / stripeW) % 2 === 0 ? sign.awning : '#fff7e6';
     ctx.fillRect(sx, shopY + 4, stripeW, 13);
+    ctx.fillStyle = 'rgba(22, 24, 34, 0.22)';
+    ctx.fillRect(sx, shopY + 14, stripeW, 3);
   }
   ctx.strokeStyle = INK;
   ctx.lineWidth = 2.5;
   ctx.strokeRect(8, shopY + 4, W - 16, 13);
 
-  // Crisp nostalgic shop sign board
+  // Crisp nostalgic shop sign board with subtle warm top gleam
   roundRect(ctx, 18, shopY + 21, W - 36, 20, 4);
   ctx.fillStyle = sign.bg;
   ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,0.16)';
+  ctx.fillRect(20, shopY + 22, W - 40, 5);
   ctx.strokeStyle = INK;
   ctx.lineWidth = 2.6;
   ctx.stroke();
@@ -201,16 +218,23 @@ function createBuildingFacadePair(p: FacadePalette, seed: number): { map: THREE.
   ctx.textBaseline = 'middle';
   ctx.fillText(sign.text, W / 2, shopY + 31.5, W - 46);
 
-  // Warm illuminated storefront display windows
-  for (const wx of [22, 146]) {
-    roundRect(ctx, wx, shopY + 44, 88, 12, 2);
-    ctx.fillStyle = '#ffe596';
+  // Warm illuminated storefront display windows + display silhouettes
+  for (const wx of [20, 146]) {
+    roundRect(ctx, wx, shopY + 44, 90, 14, 2);
+    const sg = ctx.createLinearGradient(wx, shopY + 44, wx, shopY + 58);
+    sg.addColorStop(0, '#fff2b8');
+    sg.addColorStop(1, '#f2bd5c');
+    ctx.fillStyle = sg;
     ctx.fill();
+    ctx.fillStyle = 'rgba(92, 54, 28, 0.26)';
+    ctx.fillRect(wx + 8, shopY + 51, 16, 6);
+    ctx.fillRect(wx + 32, shopY + 49, 22, 8);
+    ctx.fillRect(wx + 62, shopY + 51, 18, 6);
     ctx.strokeStyle = INK;
     ctx.lineWidth = 2;
     ctx.stroke();
-    ectx.fillStyle = '#ffcf66';
-    ectx.fillRect(wx + 2, shopY + 46, 84, 8);
+    ectx.fillStyle = '#ffd573';
+    ectx.fillRect(wx + 2, shopY + 46, 86, 10);
   }
 
   // Upper apartment floors with illustrated framed windows, reflections, curtains & balconies!
@@ -228,20 +252,45 @@ function createBuildingFacadePair(p: FacadePalette, seed: number): { map: THREE.
       const wh = Math.min(34, rowStep - 14);
       const isLit = ((r * 7 + col * 5 + seed * 3) % 5) !== 0;
 
+      // Cast shadow & travertine window sill
+      ctx.fillStyle = 'rgba(22, 24, 34, 0.16)';
+      ctx.fillRect(wx + 2, wy + 2, ww + 1, wh + 2);
+      ctx.fillStyle = p.wallLight;
+      ctx.fillRect(wx - 3, wy + wh, ww + 6, 4);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(wx - 3, wy + wh, ww + 6, 4);
+
       // Window frame & glass
       roundRect(ctx, wx, wy, ww, wh, 3);
       if (isLit) {
         const g = ctx.createLinearGradient(wx, wy, wx, wy + wh);
-        g.addColorStop(0, '#fff2ad');
-        g.addColorStop(1, '#f0be5b');
+        g.addColorStop(0, '#fff5ba');
+        g.addColorStop(1, '#edba55');
         ctx.fillStyle = g;
       } else {
         const g = ctx.createLinearGradient(wx, wy, wx + ww, wy + wh);
-        g.addColorStop(0, '#5a80a6');
-        g.addColorStop(1, '#26394f');
+        g.addColorStop(0, '#5f89b0');
+        g.addColorStop(1, '#24384f');
         ctx.fillStyle = g;
       }
       ctx.fill();
+
+      // Vintage Ankara apartment curtain drapes
+      ctx.fillStyle = isLit ? 'rgba(255, 255, 255, 0.34)' : 'rgba(220, 232, 245, 0.18)';
+      ctx.beginPath();
+      ctx.moveTo(wx + 2, wy + 2);
+      ctx.lineTo(wx + ww * 0.32, wy + 2);
+      ctx.quadraticCurveTo(wx + ww * 0.18, wy + wh * 0.45, wx + 2, wy + wh * 0.65);
+      ctx.closePath();
+      ctx.fill();
+      ctx.beginPath();
+      ctx.moveTo(wx + ww - 2, wy + 2);
+      ctx.lineTo(wx + ww * 0.68, wy + 2);
+      ctx.quadraticCurveTo(wx + ww * 0.82, wy + wh * 0.45, wx + ww - 2, wy + wh * 0.65);
+      ctx.closePath();
+      ctx.fill();
+
       ctx.strokeStyle = INK;
       ctx.lineWidth = 3;
       ctx.stroke();
@@ -269,9 +318,11 @@ function createBuildingFacadePair(p: FacadePalette, seed: number): { map: THREE.
         ectx.fillRect(wx + 3, wy + 3, ww - 6, wh - 6);
       }
 
-      // Illustrated Turkish apartment balcony rail
+      // Illustrated Turkish apartment balcony rail + potted geraniums ("saksı sardunya")
       if (p.hasBalcony && col === 1) {
         const by = wy + wh - 9;
+        ctx.fillStyle = 'rgba(22, 24, 34, 0.22)';
+        ctx.fillRect(wx - 4, by + 11, ww + 8, 4);
         roundRect(ctx, wx - 5, by, ww + 10, 12, 2);
         ctx.fillStyle = p.balcony;
         ctx.fill();
@@ -285,6 +336,19 @@ function createBuildingFacadePair(p: FacadePalette, seed: number): { map: THREE.
           ctx.moveTo(bx, by + 2);
           ctx.lineTo(bx, by + 10);
           ctx.stroke();
+        }
+        if ((r + seed) % 2 === 0) {
+          ctx.fillStyle = '#b5452b';
+          ctx.fillRect(wx + ww * 0.34, by - 4, 14, 5);
+          ctx.fillStyle = '#3b8c42';
+          ctx.beginPath();
+          ctx.arc(wx + ww * 0.34 + 7, by - 5, 5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#e84848';
+          ctx.beginPath();
+          ctx.arc(wx + ww * 0.34 + 5, by - 6, 2.2, 0, Math.PI * 2);
+          ctx.arc(wx + ww * 0.34 + 9.5, by - 5.5, 2, 0, Math.PI * 2);
+          ctx.fill();
         }
       }
     }
@@ -350,13 +414,46 @@ function createFlatRoofTexture(p: FacadePalette, seed: number): THREE.CanvasText
   ctx.fillRect(52, 52, 14, 14);
 
   if (seed % 2 === 0) {
-    // Small classic terracotta rooftop planter / skylight hatch
-    roundRect(ctx, 40, 166, 56, 40, 5);
-    ctx.fillStyle = '#5c9449';
+    // Classic Turkish apartment rooftop solar water-heater tank + collector panel
+    roundRect(ctx, 36, 162, 62, 42, 4);
+    ctx.fillStyle = '#33597a';
     ctx.fill();
     ctx.strokeStyle = INK;
     ctx.lineWidth = 3.5;
     ctx.stroke();
+    ctx.strokeStyle = 'rgba(215, 238, 255, 0.45)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(48, 164);
+    ctx.lineTo(48, 202);
+    ctx.moveTo(67, 164);
+    ctx.lineTo(67, 202);
+    ctx.moveTo(86, 164);
+    ctx.lineTo(86, 202);
+    ctx.stroke();
+    roundRect(ctx, 40, 152, 54, 12, 6);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3;
+    ctx.stroke();
+  } else {
+    // Classic Ankara rooftop satellite dish
+    ctx.fillStyle = 'rgba(20, 24, 34, 0.2)';
+    ctx.beginPath();
+    ctx.arc(70, 184, 20, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#eceff5';
+    ctx.beginPath();
+    ctx.arc(66, 180, 19, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 3.5;
+    ctx.stroke();
+    ctx.fillStyle = '#9aa8ba';
+    ctx.beginPath();
+    ctx.arc(62, 176, 6, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   return finalizeComicTexture(c);
@@ -373,14 +470,22 @@ function createPitchedRoofTexture(p: FacadePalette): THREE.CanvasTexture {
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, S, S);
 
-  // Clean, readable comic-book terracotta shingle courses (not overly noisy)
-  ctx.strokeStyle = 'rgba(22, 24, 34, 0.58)';
+  // Clean, readable comic-book terracotta shingle courses + warm sunlit ridge bevels
+  ctx.strokeStyle = 'rgba(22, 24, 34, 0.56)';
   ctx.lineWidth = 3;
   for (let y = 26; y < S; y += 32) {
     ctx.beginPath();
     ctx.moveTo(0, y);
     ctx.lineTo(S, y);
     ctx.stroke();
+    ctx.strokeStyle = 'rgba(255, 224, 178, 0.24)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, y + 3);
+    ctx.lineTo(S, y + 3);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(22, 24, 34, 0.56)';
+    ctx.lineWidth = 3;
     for (let x = (y % 64 === 0 ? 0 : 16); x < S; x += 32) {
       ctx.beginPath();
       ctx.moveTo(x, y);
@@ -410,20 +515,22 @@ function createComicAsphaltTexture(): THREE.CanvasTexture {
   const [c, ctx] = makeComicCanvas(S, S);
   const rand = makeSeededRng(202606);
 
-  ctx.fillStyle = '#3f4859';
+  ctx.fillStyle = '#3c4556';
   ctx.fillRect(0, 0, S, S);
 
-  // Subtle vertical tire-track sheen bands (soft enough to blend seamlessly into intersections)
-  ctx.fillStyle = 'rgba(20, 24, 34, 0.08)';
-  ctx.fillRect(S * 0.22, 0, S * 0.13, S);
-  ctx.fillRect(S * 0.65, 0, S * 0.13, S);
+  // Subtle vertical tire-track sheen bands + soft center crown highlight (blends seamlessly into intersections)
+  ctx.fillStyle = 'rgba(255, 250, 240, 0.04)';
+  ctx.fillRect(S * 0.44, 0, S * 0.12, S);
+  ctx.fillStyle = 'rgba(18, 22, 32, 0.11)';
+  ctx.fillRect(S * 0.21, 0, S * 0.14, S);
+  ctx.fillRect(S * 0.65, 0, S * 0.14, S);
 
   // Fine illustrated asphalt aggregate speckles
-  for (let i = 0; i < 620; i++) {
+  for (let i = 0; i < 680; i++) {
     const x = rand() * S;
     const y = rand() * S;
-    const r = 0.65 + rand() * 1.25;
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(255, 252, 242, 0.055)' : 'rgba(14, 17, 26, 0.11)';
+    const r = 0.6 + rand() * 1.3;
+    ctx.fillStyle = rand() > 0.48 ? 'rgba(255, 252, 242, 0.06)' : 'rgba(14, 17, 26, 0.12)';
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
@@ -438,14 +545,14 @@ function createComicIntersectionTexture(): THREE.CanvasTexture {
   const [c, ctx] = makeComicCanvas(S, S);
   const rand = makeSeededRng(60606);
 
-  ctx.fillStyle = '#3f4859';
+  ctx.fillStyle = '#3c4556';
   ctx.fillRect(0, 0, S, S);
 
-  for (let i = 0; i < 620; i++) {
+  for (let i = 0; i < 680; i++) {
     const x = rand() * S;
     const y = rand() * S;
-    const r = 0.65 + rand() * 1.25;
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(255, 252, 242, 0.055)' : 'rgba(14, 17, 26, 0.11)';
+    const r = 0.6 + rand() * 1.3;
+    ctx.fillStyle = rand() > 0.48 ? 'rgba(255, 252, 242, 0.06)' : 'rgba(14, 17, 26, 0.12)';
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();

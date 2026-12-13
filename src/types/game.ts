@@ -143,6 +143,8 @@ export interface VoiceSettings {
   ttsEnabled: boolean;
   sfxEnabled: boolean;
   sfxVolume: number; // 0..1
+  musicEnabled?: boolean;
+  musicVolume?: number; // 0..1
 }
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';

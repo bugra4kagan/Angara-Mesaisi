@@ -648,12 +648,40 @@ export class ModalManager {
     sfxCb.checked = draft.voice.sfxEnabled;
     sfxCb.addEventListener('change', () => (draft.voice.sfxEnabled = sfxCb.checked));
     const sfxSpan = document.createElement('span');
-    sfxSpan.textContent = 'Oyun ses efektleri (korna, telsiz, kasa, motor, nitro)';
+    sfxSpan.textContent = 'Ses efektleri (motor, fren, korna, sinyal, telsiz, ortam)';
     sfxLabel.append(sfxCb, sfxSpan);
 
-    const volSlider = makeSlider('Ses seviyesi', 0, 1, 0.05, draft.voice.sfxVolume, (n) => `${Math.round(n * 100)}%`, (n) => (draft.voice.sfxVolume = n));
+    const volSlider = makeSlider(
+      'Efekt ses seviyesi',
+      0,
+      1,
+      0.05,
+      draft.voice.sfxVolume,
+      (n) => `${Math.round(n * 100)}%`,
+      (n) => (draft.voice.sfxVolume = n)
+    );
 
-    voiceBox.append(voiceTitle, freeLabel, ttsLabel, sfxLabel, volSlider);
+    const musicLabel = document.createElement('label');
+    musicLabel.className = 'check-row';
+    const musicCb = document.createElement('input');
+    musicCb.type = 'checkbox';
+    musicCb.checked = draft.voice.musicEnabled ?? true;
+    musicCb.addEventListener('change', () => (draft.voice.musicEnabled = musicCb.checked));
+    const musicSpan = document.createElement('span');
+    musicSpan.textContent = 'Ankara radyo & menü enstrümantal müziği';
+    musicLabel.append(musicCb, musicSpan);
+
+    const musicSlider = makeSlider(
+      'Müzik ses seviyesi',
+      0,
+      1,
+      0.05,
+      draft.voice.musicVolume ?? 0.45,
+      (n) => `${Math.round(n * 100)}%`,
+      (n) => (draft.voice.musicVolume = n)
+    );
+
+    voiceBox.append(voiceTitle, freeLabel, ttsLabel, sfxLabel, volSlider, musicLabel, musicSlider);
 
     body.append(offlineNotice, nameWrap, gfxBox, viewBox, drivingBox, voiceBox);
 

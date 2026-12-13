@@ -269,6 +269,8 @@ export function createDefaultProfile(): PlayerProfile {
       ttsEnabled: false,
       sfxEnabled: true,
       sfxVolume: 0.7,
+      musicEnabled: true,
+      musicVolume: 0.45,
     },
     driving: {
       steeringSensitivity: 0.85,

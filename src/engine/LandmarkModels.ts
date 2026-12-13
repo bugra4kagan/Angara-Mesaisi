@@ -243,7 +243,7 @@ export function buildLandmarkModel(
       rimOut.position.y = 0.38;
       g.add(rim, rimOut);
 
-      addOutlinedBox(g, 14.8, 5.6, 12.6, new THREE.MeshStandardMaterial({ map: textures.atakuleWall, roughness: 0.76 }), 0, 3.4, 0);
+      addOutlinedBox(g, 14.8, 5.6, 12.6, new THREE.MeshLambertMaterial({ map: textures.atakuleWall }), 0, 3.4, 0);
       addOutlinedBox(g, 11.2, 2.6, 9.8, glassBlue, 0, 7.1, 0);
       const atakuleSign = new THREE.Mesh(
         new THREE.BoxGeometry(8.6, 1.85, 0.4),
@@ -284,8 +284,8 @@ export function buildLandmarkModel(
       domeOut.position.y = 39.3;
       g.add(dome, domeOut);
 
-      // Red-white banded communications spire
-      const redMat = new THREE.MeshStandardMaterial({ color: '#d93025', roughness: 0.45 });
+      // Red-white banded communications spire + warm skyline aviation beacon tip
+      const redMat = new THREE.MeshLambertMaterial({ color: '#d93025' });
       for (let b = 0; b < 4; b++) {
         const seg = new THREE.Mesh(
           new THREE.CylinderGeometry(0.22 + (3 - b) * 0.05, 0.26 + (3 - b) * 0.05, 2.2, 8),
@@ -294,6 +294,12 @@ export function buildLandmarkModel(
         seg.position.y = 44.3 + b * 2.2;
         g.add(seg);
       }
+      const spireBeacon = new THREE.Mesh(
+        new THREE.SphereGeometry(0.55, 10, 8),
+        new THREE.MeshBasicMaterial({ color: '#ff4238' })
+      );
+      spireBeacon.position.y = 52.3;
+      g.add(spireBeacon);
 
       addStylizedTreeTo(g, -10.5, 0.1, 7.5, 1.05);
       addStylizedTreeTo(g, 10.5, 0.1, -7.5, 1.05);
@@ -306,7 +312,7 @@ export function buildLandmarkModel(
       yard.position.y = 0.08;
       g.add(yard);
 
-      const wallMat = new THREE.MeshStandardMaterial({ map: textures.kocatepeWall, roughness: 0.85 });
+      const wallMat = new THREE.MeshLambertMaterial({ map: textures.kocatepeWall });
       addOutlinedBox(g, 20, 11.2, 20, [wallMat, wallMat, marbleMat, marbleMat, wallMat, wallMat], 0, 5.7, 0);
 
       // 4 classic Ottoman semi-domes + 4 smaller corner domes + central drum & dome with comic outlines

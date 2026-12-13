@@ -364,12 +364,35 @@ export class GameSimulation {
 
   updateProfile(profile: PlayerProfile): void {
     this.profile = profile;
-    sound.configure(profile.voice.sfxEnabled, profile.voice.sfxVolume);
+    sound.configure(
+      profile.voice.sfxEnabled,
+      profile.voice.sfxVolume,
+      profile.voice.musicEnabled ?? true,
+      profile.voice.musicVolume ?? 0.45
+    );
     if (profile.graphicsQuality) {
       this.renderer.setGraphicsQuality(profile.graphicsQuality, true);
     }
     saveProfile(profile);
     this.callbacks.onProfileChanged(profile);
+  }
+
+  private syncCabinAudioState(): void {
+    sound.setEnvironment(this.weather, this.running && !this.paused);
+    const ride = this.activeRide;
+    if (ride && ride.phase === 'carrying' && ride.cabinState) {
+      const c = ride.cabinState;
+      if (c.quietRide || !c.musicOn || c.musicVolume === 'off') {
+        sound.setCabinMusicState('off');
+      } else if (c.musicVolume === 'low') {
+        sound.setCabinMusicState('low');
+      } else {
+        sound.setCabinMusicState('normal');
+      }
+      return;
+    }
+    // Gentle background Ankara radio while cruising between passengers
+    sound.setCabinMusicState('low');
   }
 
   getActiveVehicle(): VehicleDef {
@@ -680,6 +703,7 @@ export class GameSimulation {
       this.lastFrameMs = performance.now();
       this.rafId = requestAnimationFrame(this.loop);
     }
+    this.syncCabinAudioState();
     this.pushHudSnapshot();
   }
 
@@ -728,7 +752,9 @@ export class GameSimulation {
       this.touchActive = false;
       this.touchDirX = 0;
       this.touchDirY = 0;
+      sound.silenceEngine();
     }
+    this.syncCabinAudioState();
   }
 
   setKey(code: string, down: boolean): void {
@@ -1290,6 +1316,7 @@ export class GameSimulation {
     if (this.recentRequestTypes.length > 3) {
       this.recentRequestTypes.shift();
     }
+    this.syncCabinAudioState();
     return {
       topic: picked.topic,
       promptText: picked.promptText,
@@ -1302,6 +1329,7 @@ export class GameSimulation {
     const updated = applyCabinRequestAction(cabin, ride.passengerRequest, action);
     ride.cabinState = updated.cabin;
     ride.passengerRequest = updated.request;
+    this.syncCabinAudioState();
     return updated.statusLabel;
   }
 
@@ -1422,6 +1450,7 @@ export class GameSimulation {
     }
 
     this.dialogueActive = true;
+    sound.silenceEngine();
     this.currentDialogueTurn = ride.chattedCount;
     sound.playDialogPop();
     speakTurkish(initialText, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
@@ -1959,6 +1988,7 @@ export class GameSimulation {
       const moods: WeatherMood[] = ['clear', 'ayaz', 'rain'];
       const others = moods.filter((m) => m !== this.weather);
       this.weather = others[Math.floor(Math.random() * others.length)];
+      this.syncCabinAudioState();
       this.nextWeatherChangeSec = this.elapsedSec + 65 + Math.random() * 35;
       const msg =
         this.weather === 'rain'
@@ -2286,7 +2316,13 @@ export class GameSimulation {
       this.callbacks.onToast(`Araç periyodik bakımı yapıldı (-₺${maintCost}).`, 'dark');
     }
 
-    sound.tickEngine(Math.abs(this.playerSpeed) / Math.max(1, normalMaxSpd), this.nitroActive);
+    const isBraking = throttle < -0.05 && this.playerSpeed > 1.2;
+    sound.tickEngine(
+      Math.abs(this.playerSpeed) / Math.max(1, normalMaxSpd),
+      this.nitroActive,
+      isBraking,
+      this.playerSteer
+    );
   }
 
   private checkLandmarkDiscovery(): void {
@@ -3893,6 +3929,7 @@ export class GameSimulation {
 
     const finishedRide = ride;
     this.activeRide = null;
+    this.syncCabinAudioState();
     this.activeRoute = [];
     this.trimmedRoute = [];
     this.activeRouteDistanceKm = 0;

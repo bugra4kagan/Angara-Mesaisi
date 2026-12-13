@@ -601,8 +601,17 @@ export function buildComicPortraitSvg(spec: PortraitSpec, mood: PortraitMood = '
         <stop offset="0%" stop-color="${bgTop}"/>
         <stop offset="100%" stop-color="${bgBot}"/>
       </linearGradient>
+      <radialGradient id="${gradId}_glow" cx="50%" cy="38%" r="58%">
+        <stop offset="0%" stop-color="#fff9db" stop-opacity="0.48"/>
+        <stop offset="100%" stop-color="#fff9db" stop-opacity="0"/>
+      </radialGradient>
     </defs>
     <rect width="180" height="180" fill="url(#${gradId})"/>
+    <rect width="180" height="180" fill="url(#${gradId}_glow)"/>
+    <g fill="${INK}" opacity="0.06">
+      <circle cx="16" cy="18" r="2.2"/><circle cx="30" cy="18" r="2.2"/><circle cx="23" cy="30" r="2.2"/>
+      <circle cx="150" cy="18" r="2.2"/><circle cx="164" cy="18" r="2.2"/><circle cx="157" cy="30" r="2.2"/>
+    </g>
     ${ankaraSkyline}
     ${moodTint}
     ${backHair}
@@ -619,7 +628,8 @@ export function buildComicPortraitSvg(spec: PortraitSpec, mood: PortraitMood = '
     ${frontHair}
     ${glasses}
     ${hat}
-    <rect x="2" y="2" width="176" height="176" fill="none" stroke="${INK}" stroke-width="4"/>
+    <rect x="6" y="6" width="168" height="168" rx="4" fill="none" stroke="rgba(255,250,235,0.34)" stroke-width="1.8"/>
+    <rect x="2" y="2" width="176" height="176" fill="none" stroke="${INK}" stroke-width="4.4"/>
   </svg>`;
 
   svgCache.set(key, svg);

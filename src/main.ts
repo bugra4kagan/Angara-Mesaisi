@@ -22,7 +22,13 @@ function bootstrap(): void {
   if (!appRoot) return;
 
   let profile = loadProfile();
-  sound.configure(profile.voice.sfxEnabled, profile.voice.sfxVolume);
+  sound.configure(
+    profile.voice.sfxEnabled,
+    profile.voice.sfxVolume,
+    profile.voice.musicEnabled ?? true,
+    profile.voice.musicVolume ?? 0.45
+  );
+  sound.setMusicMode('menu');
 
   // Portrait-first 9:16 mobile stage shell
   const shell = document.createElement('main');
@@ -236,6 +242,8 @@ function bootstrap(): void {
           lastSessionConfig = { career, sessionMode: 'career', difficulty };
           sim.startSession(career, 'career', difficulty);
         }
+        sound.setMusicMode('radio');
+        sound.setEnvironment(sim.getWeather(), true);
       },
       onContinueGame: () => {
         if (!profile.savedShift) return;
@@ -245,6 +253,8 @@ function bootstrap(): void {
         mainMenu.setVisible(false);
         hud.setVisible(true);
         lastSessionConfig = sim.resumeSavedShift();
+        sound.setMusicMode('radio');
+        sound.setEnvironment(sim.getWeather(), true);
       },
       onOpenDriverProfile: () => {
         modals.openDriverProfile(profile, (updated) => {
@@ -355,6 +365,8 @@ function bootstrap(): void {
     inGame = false;
     dialogueModal.close();
     sim.setPaused(true);
+    sound.setEnvironment('clear', false);
+    sound.setMusicMode('menu');
     hud.setVisible(false);
     mainMenu.updateProfile(profile);
     mainMenu.setVisible(true);
