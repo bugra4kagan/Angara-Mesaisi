@@ -93,7 +93,7 @@ class SoundManager {
     this.syncAmbientGain();
   }
 
-  /** Unlocks Web Audio on iOS Safari / Android Chrome / WebView during the first user gesture */
+  /** Unlocks Web Audio on iOS Safari / WKWebView / Android Chrome during the first user gesture */
   unlock(): void {
     const ctx = this.ensureContext(true);
     if (!ctx) return;
@@ -106,8 +106,23 @@ class SoundManager {
     } catch {
       // Safe no-op if audio context is restricted
     }
-    this.syncMusicLoop();
-    this.syncAmbientGain();
+    const state = ctx.state as string;
+    if (state !== 'running') {
+      try {
+        void ctx
+          .resume()
+          .then(() => {
+            this.syncMusicLoop();
+            this.syncAmbientGain();
+          })
+          .catch(() => {});
+      } catch {
+        // ignore
+      }
+    } else {
+      this.syncMusicLoop();
+      this.syncAmbientGain();
+    }
   }
 
   /** Suspends Web Audio cleanly on app background / phone call interruption */
@@ -125,13 +140,20 @@ class SoundManager {
     }
   }
 
-  /** Resumes Web Audio cleanly when returning to foreground */
+  /** Resumes Web Audio cleanly when returning to foreground (handles iOS WKWebView 'interrupted' state!) */
   resume(): void {
     this.suspended = false;
     if ((!this.sfxEnabled && !this.musicEnabled) || !this.ctx) return;
     try {
-      if (this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+      if ((this.ctx.state as string) !== 'running') {
+        void this.ctx
+          .resume()
+          .then(() => {
+            this.syncMusicLoop();
+            this.syncAmbientGain();
+          })
+          .catch(() => {});
+        return;
       }
     } catch {
       // ignore
@@ -153,9 +175,15 @@ class SoundManager {
           (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
         if (!AudioCtx) return null;
         this.ctx = new AudioCtx();
+        this.ctx.onstatechange = () => {
+          if (this.ctx && this.ctx.state === 'running' && !this.suspended) {
+            this.syncMusicLoop();
+            this.syncAmbientGain();
+          }
+        };
       }
-      if (this.ctx.state === 'suspended') {
-        void this.ctx.resume();
+      if ((this.ctx.state as string) !== 'running') {
+        void this.ctx.resume().catch(() => {});
       }
       return this.ctx;
     } catch {

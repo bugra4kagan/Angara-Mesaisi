@@ -27,11 +27,12 @@ export function getNativePlatform(): 'android' | 'ios' | 'web' {
 }
 
 export async function exitNativeApp(): Promise<void> {
-  if (!isNativeApp()) return;
+  // iOS App Store guidelines prohibit programmatic app exit; restrict strictly to Android
+  if (getNativePlatform() !== 'android') return;
   try {
     await App.exitApp();
   } catch {
-    // No-op on platforms that disallow programmatic exit (e.g. iOS)
+    // Safe no-op if platform disallows exit
   }
 }
 
