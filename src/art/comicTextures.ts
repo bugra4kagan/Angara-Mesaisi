@@ -101,21 +101,41 @@ function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: numbe
 }
 
 const SHOP_SIGNS = [
+  // Kızılay commercial (0..3)
+  { text: 'İŞ HANI', bg: '#1b3a66', fg: '#fff3c4', awning: '#224c85' },
   { text: 'ASPAVA', bg: '#b82929', fg: '#fff4cf', awning: '#c7342c' },
-  { text: 'BÜFE', bg: '#1e5299', fg: '#ffffff', awning: '#1f5ea8' },
-  { text: 'FIRIN', bg: '#9e4c1d', fg: '#fff1c9', awning: '#b85a24' },
+  { text: 'KİTABEVİ', bg: '#1e5299', fg: '#ffffff', awning: '#1f5ea8' },
   { text: 'ECZANE', bg: '#c92424', fg: '#ffffff', awning: '#d12c2c' },
-  { text: 'ÇAY EVİ', bg: '#1d6e42', fg: '#ffe999', awning: '#217849' },
-  { text: 'SİMİT', bg: '#d67e12', fg: '#161822', awning: '#d67e12' },
-  { text: 'KIRAATHANE', bg: '#573926', fg: '#fae1a2', awning: '#754629' },
-  { text: 'LOKANTA', bg: '#a8262d', fg: '#ffdf5c', awning: '#b82e35' },
-  { text: 'BERBER', bg: '#214b7a', fg: '#ffffff', awning: '#26588f' },
-  { text: 'PASTANE', bg: '#8a3e54', fg: '#fff2d6', awning: '#9e4760' },
-  { text: 'TERZİ', bg: '#2d5c6b', fg: '#fff3d1', awning: '#356d80' },
+  // Ulus / Hamamönü historic (4..7)
   { text: 'SAHAF', bg: '#6e3f22', fg: '#ffdf99', awning: '#87502d' },
+  { text: 'KIRAATHANE', bg: '#573926', fg: '#fae1a2', awning: '#754629' },
+  { text: 'TERZİ', bg: '#2d5c6b', fg: '#fff3d1', awning: '#356d80' },
+  { text: 'BÖREKÇİ', bg: '#8c3b1f', fg: '#fff0c4', awning: '#a64826' },
+  // Çankaya modern cafes & boutiques (8..11)
+  { text: 'PASTANE', bg: '#8a3e54', fg: '#fff2d6', awning: '#9e4760' },
+  { text: 'KAFE', bg: '#1d6e42', fg: '#ffe999', awning: '#217849' },
+  { text: 'BISTRO', bg: '#26384d', fg: '#ffe6a3', awning: '#344c69' },
+  { text: 'GALERİ', bg: '#3f4f44', fg: '#f7f3e3', awning: '#4e6354' },
+  // Dikmen neighborhood shops (12..15)
+  { text: 'FIRIN', bg: '#9e4c1d', fg: '#fff1c9', awning: '#b85a24' },
+  { text: 'MANAV', bg: '#26733b', fg: '#fff6c2', awning: '#2f8a48' },
+  { text: 'BERBER', bg: '#214b7a', fg: '#ffffff', awning: '#26588f' },
+  { text: 'SİMİT', bg: '#d67e12', fg: '#161822', awning: '#d67e12' },
+  // OSTİM industrial workshops (16..19)
+  { text: 'OTO TAMİR', bg: '#c44b19', fg: '#ffffff', awning: '#334155' },
+  { text: 'TORNA', bg: '#1f3b5c', fg: '#ffdd57', awning: '#475569' },
+  { text: 'SANAYİ', bg: '#374151', fg: '#facc15', awning: '#4b5563' },
+  { text: 'DEPO', bg: '#92400e', fg: '#fef3c7', awning: '#57534e' },
+  // Esenboğa airport hotels & lounges (20..22)
+  { text: 'ANKARA OTEL', bg: '#16385c', fg: '#f7d674', awning: '#1f4e7d' },
+  { text: 'RENT A CAR', bg: '#166534', fg: '#ffffff', awning: '#15803d' },
+  { text: 'VIP LOUNGE', bg: '#1e293b', fg: '#facc15', awning: '#334155' },
 ];
 
+type ArchStyleKind = 'commercial' | 'historic' | 'modern' | 'residential' | 'industrial' | 'airport';
+
 interface FacadePalette {
+  archStyle: ArchStyleKind;
   wall: string;
   wallShade: string;
   wallLight: string;
@@ -129,18 +149,37 @@ interface FacadePalette {
   shopIdx: number;
 }
 
-// Stylized, colorful comic-book nostalgic Ankara apartment palettes (warm ochre, terracotta, sage, dusty sky, cream travertine!)
+// 18 Distinct District-Mapped Comic Palettes (3 per district: Kızılay, Ulus, Çankaya, Dikmen, OSTİM, Esenboğa!)
 const FACADE_PALETTES: FacadePalette[] = [
-  { wall: '#f6d28b', wallShade: '#d9a959', wallLight: '#fff0c4', trim: '#8a4f2b', balcony: '#c48d4e', roofFlat: '#d4be98', roofTile: '#d9532f', roofTileDark: '#8f2c14', hasBalcony: true, floors: 4, shopIdx: 0 },
-  { wall: '#f2b88a', wallShade: '#d18e5e', wallLight: '#ffdcc0', trim: '#7a3f28', balcony: '#ba7a50', roofFlat: '#cfa990', roofTile: '#cc4529', roofTileDark: '#822312', hasBalcony: true, floors: 4, shopIdx: 1 },
-  { wall: '#b8d9c4', wallShade: '#8eb59d', wallLight: '#dbf2e3', trim: '#3f6b54', balcony: '#789e87', roofFlat: '#acc7b6', roofTile: '#c44d33', roofTileDark: '#7d2a19', hasBalcony: true, floors: 3, shopIdx: 2 },
-  { wall: '#f4dfaf', wallShade: '#d6ba80', wallLight: '#fff5d9', trim: '#785a32', balcony: '#bfa369', roofFlat: '#cfc09b', roofTile: '#d65b2e', roofTileDark: '#8c3314', hasBalcony: true, floors: 4, shopIdx: 3 },
-  { wall: '#b9d1e8', wallShade: '#8caac9', wallLight: '#dcebfc', trim: '#3b5978', balcony: '#7593b3', roofFlat: '#a8bdd1', roofTile: '#c94c30', roofTileDark: '#802815', hasBalcony: true, floors: 4, shopIdx: 4 },
-  { wall: '#ebb0a0', wallShade: '#c98675', wallLight: '#ffd6cc', trim: '#7d3f35', balcony: '#b57262', roofFlat: '#c9a399', roofTile: '#bf402c', roofTileDark: '#782215', hasBalcony: true, floors: 3, shopIdx: 5 },
-  { wall: '#f0ca7d', wallShade: '#cfa251', wallLight: '#ffe8b5', trim: '#734e26', balcony: '#b88c42', roofFlat: '#ccb689', roofTile: '#d14f2a', roofTileDark: '#872b12', hasBalcony: true, floors: 4, shopIdx: 6 },
-  { wall: '#d8e3b3', wallShade: '#b3c288', wallLight: '#eef5d5', trim: '#586938', balcony: '#99a870', roofFlat: '#bec7a1', roofTile: '#c74c2c', roofTileDark: '#802914', hasBalcony: true, floors: 4, shopIdx: 7 },
-  { wall: '#f2c79d', wallShade: '#d19e71', wallLight: '#ffe4c7', trim: '#784b2c', balcony: '#b8855c', roofFlat: '#cfb49b', roofTile: '#cc5231', roofTileDark: '#852d17', hasBalcony: true, floors: 3, shopIdx: 8 },
-  { wall: '#f5e8d0', wallShade: '#d4c3a5', wallLight: '#fffaf0', trim: '#63523f', balcony: '#b8a68a', roofFlat: '#ccc1ad', roofTile: '#c74a2e', roofTileDark: '#802816', hasBalcony: true, floors: 4, shopIdx: 9 },
+  // 0..2 — KIZILAY (Commercial offices, shops, vibrant urban center)
+  { archStyle: 'commercial', wall: '#d8e3ee', wallShade: '#adc0d4', wallLight: '#eef5fc', trim: '#253b56', balcony: '#6f8aa6', roofFlat: '#b4c2d1', roofTile: '#b84a32', roofTileDark: '#752b1c', hasBalcony: false, floors: 4, shopIdx: 0 },
+  { archStyle: 'commercial', wall: '#f3d79c', wallShade: '#d4b06a', wallLight: '#fff0ca', trim: '#6e3d24', balcony: '#b88f54', roofFlat: '#c9b896', roofTile: '#c74d2c', roofTileDark: '#822c14', hasBalcony: false, floors: 4, shopIdx: 1 },
+  { archStyle: 'commercial', wall: '#e8dfd1', wallShade: '#c4b8a6', wallLight: '#faf5ec', trim: '#2b445e', balcony: '#8b9cad', roofFlat: '#bdb5a8', roofTile: '#ba4b34', roofTileDark: '#782b1d', hasBalcony: false, floors: 4, shopIdx: 2 },
+
+  // 3..5 — ULUS / HAMAMÖNÜ (Historic Ankara houses, timber frames, stone bases, traditional red tiles)
+  { archStyle: 'historic', wall: '#f7ebd2', wallShade: '#dac8a3', wallLight: '#fff8e8', trim: '#593622', balcony: '#7a4b2a', roofFlat: '#cfb893', roofTile: '#d14324', roofTileDark: '#85220e', hasBalcony: true, floors: 3, shopIdx: 4 },
+  { archStyle: 'historic', wall: '#edd2a6', wallShade: '#cca874', wallLight: '#fae7c5', trim: '#633920', balcony: '#824d2c', roofFlat: '#c7ab82', roofTile: '#c43d23', roofTileDark: '#7a1f0f', hasBalcony: true, floors: 3, shopIdx: 5 },
+  { archStyle: 'historic', wall: '#e6c2a8', wallShade: '#c2997c', wallLight: '#f7decb', trim: '#543528', balcony: '#734733', roofFlat: '#bfa28e', roofTile: '#bf3a26', roofTileDark: '#781d12', hasBalcony: true, floors: 3, shopIdx: 6 },
+
+  // 6..8 — ÇANKAYA (Modern sunlit apartments, villas, sleek cafés, light travertine & sage)
+  { archStyle: 'modern', wall: '#f5f2ea', wallShade: '#d6d0c3', wallLight: '#ffffff', trim: '#364d42', balcony: '#8ea89c', roofFlat: '#d4cfc5', roofTile: '#b85a3a', roofTileDark: '#753520', hasBalcony: true, floors: 4, shopIdx: 8 },
+  { archStyle: 'modern', wall: '#cfe3d8', wallShade: '#a4c2b2', wallLight: '#e7f5ed', trim: '#2f5241', balcony: '#759c89', roofFlat: '#b7ccc0', roofTile: '#b5563b', roofTileDark: '#733220', hasBalcony: true, floors: 4, shopIdx: 9 },
+  { archStyle: 'modern', wall: '#ece4d5', wallShade: '#c9beab', wallLight: '#faf6ee', trim: '#3c4a5c', balcony: '#8d9fb3', roofFlat: '#c7c0b4', roofTile: '#a8533b', roofTileDark: '#6b3020', hasBalcony: true, floors: 3, shopIdx: 10 },
+
+  // 9..11 — DİKMEN (Colorful neighborhood residential buildings, bakeries, hillside charm)
+  { archStyle: 'residential', wall: '#f4b38b', wallShade: '#d1885c', wallLight: '#ffd9c2', trim: '#7d3f25', balcony: '#bd754a', roofFlat: '#cfa48c', roofTile: '#d95029', roofTileDark: '#8a2a10', hasBalcony: true, floors: 4, shopIdx: 12 },
+  { archStyle: 'residential', wall: '#b8d4ec', wallShade: '#8aaed1', wallLight: '#dceeff', trim: '#2d5378', balcony: '#6f96ba', roofFlat: '#a8bfd4', roofTile: '#cc4b2d', roofTileDark: '#822814', hasBalcony: true, floors: 4, shopIdx: 13 },
+  { archStyle: 'residential', wall: '#f4d378', wallShade: '#d4ac4a', wallLight: '#ffebae', trim: '#7a521f', balcony: '#bf9540', roofFlat: '#d1ba82', roofTile: '#d44d2a', roofTileDark: '#872912', hasBalcony: true, floors: 3, shopIdx: 14 },
+
+  // 12..14 — OSTİM (Industrial workshops, corrugated steel warehouses, auto repair halls)
+  { archStyle: 'industrial', wall: '#b5bec9', wallShade: '#8a95a3', wallLight: '#d3dbe3', trim: '#334155', balcony: '#64748b', roofFlat: '#8f99a6', roofTile: '#5c6b7a', roofTileDark: '#394452', hasBalcony: false, floors: 2, shopIdx: 16 },
+  { archStyle: 'industrial', wall: '#a2b7cc', wallShade: '#7a92ab', wallLight: '#c4d5e6', trim: '#1e3a5f', balcony: '#4e6985', roofFlat: '#7c8f9e', roofTile: '#4a5d70', roofTileDark: '#2c3a47', hasBalcony: false, floors: 2, shopIdx: 17 },
+  { archStyle: 'industrial', wall: '#d4b895', wallShade: '#b0916d', wallLight: '#ebd4b7', trim: '#4b3f35', balcony: '#786655', roofFlat: '#9c9286', roofTile: '#6e5c4f', roofTileDark: '#45382f', hasBalcony: false, floors: 2, shopIdx: 18 },
+
+  // 15..17 — ESENBOĞA (Airport hotels, modern glass-and-travertine halls, open skyline)
+  { archStyle: 'airport', wall: '#e8eff5', wallShade: '#bfd0df', wallLight: '#f8fbff', trim: '#1c3e66', balcony: '#6d8fb0', roofFlat: '#c4d2de', roofTile: '#3e6285', roofTileDark: '#243e57', hasBalcony: true, floors: 4, shopIdx: 20 },
+  { archStyle: 'airport', wall: '#f2e8d4', wallShade: '#d1c2a7', wallLight: '#fcf7eb', trim: '#294866', balcony: '#8b9fb5', roofFlat: '#cfc7b8', roofTile: '#4e6d8a', roofTileDark: '#2f465c', hasBalcony: true, floors: 3, shopIdx: 21 },
+  { archStyle: 'airport', wall: '#d5e2eb', wallShade: '#a8bdcc', wallLight: '#edf5fa', trim: '#223447', balcony: '#6b8299', roofFlat: '#b4c3cf', roofTile: '#415d75', roofTileDark: '#283c4d', hasBalcony: false, floors: 4, shopIdx: 22 },
 ];
 
 function createBuildingFacadePair(p: FacadePalette, seed: number): { map: THREE.CanvasTexture; emissive: THREE.CanvasTexture } {
@@ -160,24 +199,83 @@ function createBuildingFacadePair(p: FacadePalette, seed: number): { map: THREE.
   ctx.fillStyle = wallGrad;
   ctx.fillRect(0, 0, W, H);
 
-  // Subtle hand-drawn architectural horizontal floor trim lines & stone corner quoins
-  ctx.strokeStyle = p.wallShade;
-  ctx.lineWidth = 2.5;
-  for (let y = 38; y < H - 60; y += 44) {
+  // District-specific wall architectural texture overlay!
+  if (p.archStyle === 'industrial') {
+    // Corrugated steel vertical ribs + industrial hazard stripe at base!
+    ctx.strokeStyle = 'rgba(22, 28, 38, 0.22)';
+    ctx.lineWidth = 2;
+    for (let rx = 10; rx < W; rx += 12) {
+      ctx.beginPath();
+      ctx.moveTo(rx, 0);
+      ctx.lineTo(rx, H - 64);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#eab308';
+    ctx.fillRect(0, H - 68, W, 8);
+    ctx.fillStyle = INK;
+    for (let hx = 0; hx < W; hx += 20) {
+      ctx.fillRect(hx, H - 68, 10, 8);
+    }
+  } else if (p.archStyle === 'historic') {
+    // Traditional Ulus / Hamamönü stone basement course + dark Ottoman timber framing ("bağdadi")!
+    ctx.fillStyle = '#a8967c';
+    ctx.fillRect(0, H - 68, W, 68);
+    ctx.strokeStyle = '#5c3a21';
+    ctx.lineWidth = 5;
+    for (let fy = 46; fy < H - 68; fy += 54) {
+      ctx.beginPath();
+      ctx.moveTo(0, fy);
+      ctx.lineTo(W, fy);
+      ctx.stroke();
+    }
+    for (const fx of [14, W / 2, W - 14]) {
+      ctx.beginPath();
+      ctx.moveTo(fx, 0);
+      ctx.lineTo(fx, H - 68);
+      ctx.stroke();
+    }
+    // Diagonal timber corner braces
+    ctx.lineWidth = 4;
     ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(W, y);
+    ctx.moveTo(14, 100);
+    ctx.lineTo(44, 46);
+    ctx.moveTo(W - 14, 100);
+    ctx.lineTo(W - 44, 46);
     ctx.stroke();
-    ctx.fillStyle = 'rgba(255,252,240,0.22)';
-    ctx.fillRect(0, y + 1.5, W, 2);
-  }
-  ctx.fillStyle = 'rgba(255, 250, 236, 0.25)';
-  for (let qy = 10; qy < H - 66; qy += 22) {
-    ctx.fillRect(4, qy, 8, 12);
-    ctx.fillRect(W - 12, qy, 8, 12);
+  } else if (p.archStyle === 'commercial' || p.archStyle === 'airport') {
+    // Sleek Kızılay commercial / Esenboğa glass curtain-wall mullions!
+    ctx.fillStyle = 'rgba(30, 58, 92, 0.14)';
+    for (let y = 14; y < H - 70; y += 44) {
+      ctx.fillRect(10, y, W - 20, 32);
+    }
+    ctx.strokeStyle = p.wallShade;
+    ctx.lineWidth = 2.5;
+    for (let y = 46; y < H - 60; y += 44) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+  } else {
+    // Subtle hand-drawn architectural horizontal floor trim lines & stone corner quoins
+    ctx.strokeStyle = p.wallShade;
+    ctx.lineWidth = 2.5;
+    for (let y = 38; y < H - 60; y += 44) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255,252,240,0.22)';
+      ctx.fillRect(0, y + 1.5, W, 2);
+    }
+    ctx.fillStyle = 'rgba(255, 250, 236, 0.25)';
+    for (let qy = 10; qy < H - 66; qy += 22) {
+      ctx.fillRect(4, qy, 8, 12);
+      ctx.fillRect(W - 12, qy, 8, 12);
+    }
   }
 
-  // Ground floor illustrated Ankara shopfront!
+  // Ground floor illustrated Ankara shopfront (or wide OSTİM rolling garage shutter!)
   const shopH = 60;
   const shopY = H - shopH;
   ctx.fillStyle = p.trim;
@@ -189,52 +287,80 @@ function createBuildingFacadePair(p: FacadePalette, seed: number): { map: THREE.
   ctx.fillStyle = INK;
   ctx.fillRect(0, shopY - 2, W, 4);
 
-  // Striped vintage Ankara cloth shop awning with scalloped bottom edge
-  const sign = SHOP_SIGNS[(p.shopIdx + seed) % SHOP_SIGNS.length];
-  const stripeW = 16;
-  for (let sx = 8; sx < W - 8; sx += stripeW) {
-    ctx.fillStyle = (sx / stripeW) % 2 === 0 ? sign.awning : '#fff7e6';
-    ctx.fillRect(sx, shopY + 4, stripeW, 13);
-    ctx.fillStyle = 'rgba(22, 24, 34, 0.22)';
-    ctx.fillRect(sx, shopY + 14, stripeW, 3);
-  }
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 2.5;
-  ctx.strokeRect(8, shopY + 4, W - 16, 13);
-
-  // Crisp nostalgic shop sign board with subtle warm top gleam
-  roundRect(ctx, 18, shopY + 21, W - 36, 20, 4);
-  ctx.fillStyle = sign.bg;
-  ctx.fill();
-  ctx.fillStyle = 'rgba(255,255,255,0.16)';
-  ctx.fillRect(20, shopY + 22, W - 40, 5);
-  ctx.strokeStyle = INK;
-  ctx.lineWidth = 2.6;
-  ctx.stroke();
-
-  ctx.fillStyle = sign.fg;
-  ctx.font = 'italic 800 13px "Barlow Condensed", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(sign.text, W / 2, shopY + 31.5, W - 46);
-
-  // Warm illuminated storefront display windows + display silhouettes
-  for (const wx of [20, 146]) {
-    roundRect(ctx, wx, shopY + 44, 90, 14, 2);
-    const sg = ctx.createLinearGradient(wx, shopY + 44, wx, shopY + 58);
-    sg.addColorStop(0, '#fff2b8');
-    sg.addColorStop(1, '#f2bd5c');
-    ctx.fillStyle = sg;
+  const sign = SHOP_SIGNS[p.shopIdx % SHOP_SIGNS.length];
+  if (p.archStyle === 'industrial') {
+    // Wide OSTİM rolling steel garage doors ("sanayi kepengi") + industrial sign
+    roundRect(ctx, 18, shopY + 5, W - 36, 18, 3);
+    ctx.fillStyle = sign.bg;
     ctx.fill();
-    ctx.fillStyle = 'rgba(92, 54, 28, 0.26)';
-    ctx.fillRect(wx + 8, shopY + 51, 16, 6);
-    ctx.fillRect(wx + 32, shopY + 49, 22, 8);
-    ctx.fillRect(wx + 62, shopY + 51, 18, 6);
     ctx.strokeStyle = INK;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.4;
     ctx.stroke();
-    ectx.fillStyle = '#ffd573';
-    ectx.fillRect(wx + 2, shopY + 46, 86, 10);
+    ctx.fillStyle = sign.fg;
+    ctx.font = 'italic 800 12.5px "Barlow Condensed", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(sign.text, W / 2, shopY + 14.5, W - 44);
+    for (const gx of [22, 144]) {
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillRect(gx, shopY + 26, 90, 32);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(gx, shopY + 26, 90, 32);
+      for (let sy = shopY + 32; sy < shopY + 56; sy += 6) {
+        ctx.beginPath();
+        ctx.moveTo(gx, sy);
+        ctx.lineTo(gx + 90, sy);
+        ctx.stroke();
+      }
+    }
+  } else {
+    // Striped vintage Ankara cloth shop awning with scalloped bottom edge
+    const stripeW = 16;
+    for (let sx = 8; sx < W - 8; sx += stripeW) {
+      ctx.fillStyle = (sx / stripeW) % 2 === 0 ? sign.awning : '#fff7e6';
+      ctx.fillRect(sx, shopY + 4, stripeW, 13);
+      ctx.fillStyle = 'rgba(22, 24, 34, 0.22)';
+      ctx.fillRect(sx, shopY + 14, stripeW, 3);
+    }
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.5;
+    ctx.strokeRect(8, shopY + 4, W - 16, 13);
+
+    // Crisp shop sign board with subtle warm top gleam
+    roundRect(ctx, 18, shopY + 21, W - 36, 20, 4);
+    ctx.fillStyle = sign.bg;
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,0.16)';
+    ctx.fillRect(20, shopY + 22, W - 40, 5);
+    ctx.strokeStyle = INK;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    ctx.fillStyle = sign.fg;
+    ctx.font = 'italic 800 13px "Barlow Condensed", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(sign.text, W / 2, shopY + 31.5, W - 46);
+
+    // Warm illuminated storefront display windows + display silhouettes
+    for (const wx of [20, 146]) {
+      roundRect(ctx, wx, shopY + 44, 90, 14, 2);
+      const sg = ctx.createLinearGradient(wx, shopY + 44, wx, shopY + 58);
+      sg.addColorStop(0, '#fff2b8');
+      sg.addColorStop(1, '#f2bd5c');
+      ctx.fillStyle = sg;
+      ctx.fill();
+      ctx.fillStyle = 'rgba(92, 54, 28, 0.26)';
+      ctx.fillRect(wx + 8, shopY + 51, 16, 6);
+      ctx.fillRect(wx + 32, shopY + 49, 22, 8);
+      ctx.fillRect(wx + 62, shopY + 51, 18, 6);
+      ctx.strokeStyle = INK;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ectx.fillStyle = '#ffd573';
+      ectx.fillRect(wx + 2, shopY + 46, 86, 10);
+    }
   }
 
   // Upper apartment floors with illustrated framed windows, reflections, curtains & balconies!

@@ -30,6 +30,7 @@ export type DistrictId =
   | 'cayyolu'
   | 'eryaman'
   | 'umitkoy'
+  | 'ostim'
   | 'esenboga';
 
 export type LandmarkModelId =

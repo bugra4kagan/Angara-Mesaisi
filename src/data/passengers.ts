@@ -1780,4 +1780,69 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'Aman dikkatli sürün lütfen, sakinleşelim!',
     { tipGenerosity: 1.4, patience: 1.1, rating: 4.9 }
   ),
+
+  // OSTİM Sanayi Ustası İsmail Usta
+  p(
+    'ostim_usta_ismail',
+    'İSMAİL USTA',
+    'OSTİM Sanayi Ustası',
+    'worker',
+    '#3b556e',
+    {
+      skin: '#e0b088',
+      hairColor: '#362c26',
+      hairStyle: 'short',
+      shirtColor: '#2c4a6b',
+      accentColor: '#eab308',
+      hat: 'cap',
+      glasses: 'none',
+      facialHair: 'mustache',
+      accessory: 'none',
+      age: 'adult',
+      gender: 'm',
+      bgColor: '#d7e2ed',
+      noseStyle: 'big',
+      jawStyle: 'square',
+    },
+    ['ostim', 'besevler', 'ulus', 'asti'],
+    ['kizilay', 'ulus', 'ostim', 'dikmen'],
+    [
+      'Selamün aleyküm kaptan! OSTİM’de tornadan yeni çıktım, {DEST} tarafına çekebilir misin?',
+      'Kolay gelsin usta! Sanayide parça işi bitti, hele bi {DEST} yönüne atıver bizi!',
+    ],
+    {
+      accept: 'Buyur İsmail Usta, hemen yola çıkalım!',
+      acceptReply: 'Eyvallah kaptan, arabanın motoru da saat gibi çalışıyor maşallah!',
+      politeReject: 'Kusura bakma usta, az sonra durak çağrısına gidiyorum.',
+      politeRejectReply: 'Canın sağ olsun kaptan, hayırlı işler!',
+      sassyReject: 'OSTİM’den yürüyerek gitsen parça soğumaz!',
+      sassyRejectReply: 'Haha la elimde anahtar takımı var, etme gözünü seveyim!',
+      shortReject: 'Şu an müsait değilim.',
+      shortRejectReply: 'Tamamdır usta, kolay gelsin.',
+    },
+    [
+      {
+        prompt: 'OSTİM’de sabah çayıyla işe başlarız, akşama kadar tornalar susmaz! Senin arabanın bakımları tam mı kaptan?',
+        choices: [
+          {
+            label: 'Yağı suyu tamam İsmail Usta, Ankara ayazında yolda bırakmaz!',
+            reply: 'Helal olsun! Arabasına bakan şoförün direksiyonu hep bereketli olur!',
+            satisfactionDelta: 15,
+            mood: 'happy',
+          },
+          {
+            label: 'Bir gün sanayiye çayını içmeye gelirim usta!',
+            reply: 'Başım gözüm üstüne kaptan, çay da bizden yağ kontrolü de haha!',
+            satisfactionDelta: 14,
+            mood: 'happy',
+          },
+        ],
+      },
+    ],
+    'Eline koluna sağlık kaptan! Motorun sesi de sürüşün de on numara, üstü kalsın!',
+    'Eyvallah kaptan, kazasız belasız mesailer!',
+    'Biraz sert bastın frene usta, balataya yazık ama sağ salim geldik.',
+    'Ohooo sanayi test sürüşü gibi oldu kaptan, sakin geçelim!',
+    { tipGenerosity: 1.2, patience: 1.25, rating: 4.85 }
+  ),
 ];

@@ -10,12 +10,12 @@ import {
   OSM_NODE_MAX_WIDTH,
   OsmEdge,
   RADAR_ZONES,
-  StreetProp,
   TrafficLightNode,
   WorldBuilding,
   getAnkaraElevation,
   getChunkCoords,
   getChunkData,
+  getDistrictVisualZone,
   getNearestRoadSegment,
   getNodeHubRadius,
   getTrafficLightState,
@@ -151,6 +151,28 @@ const BUS_STOP_GLASS_MAT = new THREE.MeshLambertMaterial({
   opacity: 0.55,
 });
 const BENCH_WOOD_MAT = new THREE.MeshLambertMaterial({ color: '#a86938' });
+const CYPRESS_MAT = new THREE.MeshLambertMaterial({ color: '#2b6e3f' });
+const HISTORIC_LAMP_MAT = new THREE.MeshLambertMaterial({ color: '#4a3525' });
+const HISTORIC_BULB_MAT = new THREE.MeshLambertMaterial({
+  color: '#ffe599',
+  emissive: '#ffaa33',
+  emissiveIntensity: 0.95,
+});
+const BILLBOARD_PANEL_MATS = [
+  new THREE.MeshLambertMaterial({ color: '#1d4ed8', emissive: '#1e40af', emissiveIntensity: 0.25 }),
+  new THREE.MeshLambertMaterial({ color: '#d97706', emissive: '#b45309', emissiveIntensity: 0.25 }),
+  new THREE.MeshLambertMaterial({ color: '#be123c', emissive: '#9f1239', emissiveIntensity: 0.22 }),
+];
+const CAFE_UMBRELLA_MATS = [
+  new THREE.MeshLambertMaterial({ color: '#d9483b' }),
+  new THREE.MeshLambertMaterial({ color: '#1f7a52' }),
+  new THREE.MeshLambertMaterial({ color: '#e6a82e' }),
+];
+const CRATE_WOOD_MAT = new THREE.MeshLambertMaterial({ color: '#b57b42' });
+const CRATE_METAL_MAT = new THREE.MeshLambertMaterial({ color: '#3b658a' });
+const CYPRESS_GEO = new THREE.ConeGeometry(1.15, 4.4, 7);
+const CYPRESS_OUTLINE_GEO = new THREE.ConeGeometry(1.26, 4.54, 7);
+const UMBRELLA_GEO = new THREE.ConeGeometry(1.45, 0.72, 8);
 const WATER_MAT = new THREE.MeshLambertMaterial({
   color: '#2d96cc',
   emissive: '#13476b',
@@ -1807,8 +1829,8 @@ export class CityRenderer {
       for (let dx = -2; dx <= 2; dx++) {
         for (let dz = -2; dz <= 2; dz++) {
           const dist2 = dx * dx + dz * dz;
-          // On Low quality, keep compact 13-chunk diamond (3x3 high core + 4 cardinal low neighbors: -48% chunk vertices & draw calls!)
-          if (isLowQuality && dist2 > 4) continue;
+          // On Mobile or Low quality, keep compact 13-chunk diamond (3x3 high core + 4 cardinal low neighbors: -38% draw calls & GPU RAM!)
+          if ((isLowQuality || (this.isMobileTouch && this.qualityTier !== 'high')) && dist2 > 4) continue;
           // On Medium / mobile, skip 4 far beyond-fog diagonal corner chunks (-16% chunk RAM & draw calls)
           if (pruneCorners && Math.abs(dx) === 2 && Math.abs(dz) === 2) continue;
           const cheb = Math.max(Math.abs(dx), Math.abs(dz));
@@ -1922,14 +1944,20 @@ export class CityRenderer {
       pos.setY(i, elev - 0.56);
       if (uv) uv.setXY(i, wx / 18, wz / 18);
 
-      // Rich warm Ankara urban stone/courtyard tint in central city blocks; green ONLY on outer high ridges!
-      const distCenter = Math.hypot(wx, wz);
-      if (elev > 10.5 && distCenter > 950) {
-        col.set('#b8c499'); // Outer Çankaya / Dikmen hillside slopes
-      } else if (distCenter < 1350) {
-        col.set('#efe7d6'); // Warm sunlit Ankara travertine urban block courtyard stone
+      // District-distinct warm Ankara ground tones so Kızılay, Ulus, Çankaya, Dikmen, OSTİM & Esenboğa read immediately!
+      const vZone = getDistrictVisualZone(wx, wz);
+      if (vZone === 'ostim') {
+        col.set('#cfd5dc'); // Industrial OSTİM concrete apron
+      } else if (vZone === 'esenboga') {
+        col.set('#d5ddc4'); // Open Anatolian plain & airport greenway
+      } else if (vZone === 'ulus') {
+        col.set('#e4d5ba'); // Historic Ulus / Hamamönü warm stone
+      } else if (vZone === 'cankaya') {
+        col.set(elev > 9.5 ? '#d4e2c8' : '#e6ece0'); // Sunlit Çankaya landscaped parks & ivory stone
+      } else if (vZone === 'dikmen') {
+        col.set(elev > 10.2 ? '#c4cfa8' : '#ebd9c2'); // Dikmen hillside greenery & warm residential earth
       } else {
-        col.set('#d8d2bc'); // Inner-ring Ankara urban ground
+        col.set('#eee6d5'); // Central Kızılay travertine plaza stone
       }
       colors[i * 3] = col.r;
       colors[i * 3 + 1] = col.g;
@@ -1970,9 +1998,22 @@ export class CityRenderer {
     const treeTrunkMats: THREE.Matrix4[] = [];
     const treeCrownMats: THREE.Matrix4[][] = TREE_CROWN_MATS.map(() => []);
     const treeCrownOutMats: THREE.Matrix4[] = [];
+    const cypressMats: THREE.Matrix4[] = [];
+    const cypressOutMats: THREE.Matrix4[] = [];
     const lampPoleMats: THREE.Matrix4[] = [];
     const lampArmMats: THREE.Matrix4[] = [];
     const lampBulbMats: THREE.Matrix4[] = [];
+    const histPoleMats: THREE.Matrix4[] = [];
+    const histBulbMats: THREE.Matrix4[] = [];
+    const benchMats: THREE.Matrix4[] = [];
+    const benchOutMats: THREE.Matrix4[] = [];
+    const busRoofMats: THREE.Matrix4[] = [];
+    const busGlassMats: THREE.Matrix4[] = [];
+    const billboardPanelMats: THREE.Matrix4[][] = BILLBOARD_PANEL_MATS.map(() => []);
+    const billboardFrameMats: THREE.Matrix4[] = [];
+    const umbrellaTopMats: THREE.Matrix4[][] = CAFE_UMBRELLA_MATS.map(() => []);
+    const crateWoodMats: THREE.Matrix4[] = [];
+    const crateMetalMats: THREE.Matrix4[] = [];
 
     // 2. Real OSM Parks & Lakes (world-scaled seamless organic comic meadow UVs — ZERO grid!)
     for (let i = 0; i < data.parks.length; i++) {
@@ -2035,36 +2076,111 @@ export class CityRenderer {
 
     this.buildInstancedBuildingsForChunk(group, allBuildings, lod === 'high', disposableInstanced);
 
-    // 5. High-Detail Only: Boulevard Trees, Streetlamps, EGO Bus Stops, Benches, Traffic Lights & Street Signs
+    // 5. High-Detail Only: 100% GPU-Instanced District Street Props, Vegetation, Signage & Traffic Lights!
     if (lod === 'high') {
       for (let i = 0; i < data.streetProps.length; i++) {
         const prop = data.streetProps[i];
         const py = getAnkaraElevation(prop.x, prop.z) + 0.05;
+        const sinR = Math.sin(prop.rot);
+        const cosR = Math.cos(prop.rot);
         if (prop.kind === 'tree') {
           const sc = prop.scale;
           pushMatrix(treeTrunkMats, prop.x, py + 1.05 * sc, prop.z, 0, sc, sc, sc);
           pushMatrix(treeCrownMats[prop.variant % TREE_CROWN_MATS.length], prop.x, py + 2.95 * sc, prop.z, 0, sc, sc * 0.92, sc);
           pushMatrix(treeCrownOutMats, prop.x, py + 2.95 * sc, prop.z, 0, sc, sc * 0.92, sc);
+        } else if (prop.kind === 'cypress') {
+          const sc = prop.scale;
+          pushMatrix(treeTrunkMats, prop.x, py + 0.7 * sc, prop.z, 0, sc * 0.7, sc * 0.7, sc * 0.7);
+          pushMatrix(cypressMats, prop.x, py + 2.8 * sc, prop.z, 0, sc, sc, sc);
+          pushMatrix(cypressOutMats, prop.x, py + 2.8 * sc, prop.z, 0, sc, sc, sc);
         } else if (prop.kind === 'lamp') {
-          const sinR = Math.sin(prop.rot);
-          const cosR = Math.cos(prop.rot);
           pushMatrix(lampPoleMats, prop.x, py + 2.7, prop.z, prop.rot, 1, 1, 1);
           pushMatrix(lampArmMats, prop.x + sinR * 0.55, py + 5.3, prop.z + cosR * 0.55, prop.rot, 1, 1, 1);
           pushMatrix(lampBulbMats, prop.x + sinR * 1.15, py + 5.15, prop.z + cosR * 1.15, 0, 1, 1, 1);
-        } else {
-          this.addStreetPropToChunk(group, prop);
+        } else if (prop.kind === 'historic_lamp') {
+          pushMatrix(histPoleMats, prop.x, py + 2.15, prop.z, prop.rot, 0.24, 4.3, 0.24);
+          pushMatrix(histBulbMats, prop.x, py + 4.45, prop.z, prop.rot, 0.62, 0.68, 0.62);
+          pushMatrix(benchOutMats, prop.x, py + 4.45, prop.z, prop.rot, 0.72, 0.78, 0.72);
+        } else if (prop.kind === 'bench') {
+          pushMatrix(benchMats, prop.x, py + 0.34, prop.z, prop.rot, 1.9, 0.46, 0.58);
+          pushMatrix(benchOutMats, prop.x, py + 0.34, prop.z, prop.rot, 2.04, 0.56, 0.7);
+        } else if (prop.kind === 'bus_stop') {
+          pushMatrix(busRoofMats, prop.x, py + 2.55, prop.z, prop.rot, 3.2, 0.24, 1.5);
+          pushMatrix(benchOutMats, prop.x, py + 2.55, prop.z, prop.rot, 3.36, 0.34, 1.66);
+          pushMatrix(busGlassMats, prop.x - sinR * 0.55, py + 1.35, prop.z - cosR * 0.55, prop.rot, 2.85, 2.05, 0.12);
+          pushMatrix(benchMats, prop.x - sinR * 0.2, py + 0.55, prop.z - cosR * 0.2, prop.rot, 2.1, 0.18, 0.46);
+        } else if (prop.kind === 'billboard') {
+          // Kızılay commercial / OSTİM roadside comic billboard on twin posts
+          pushMatrix(lampPoleMats, prop.x - cosR * 1.1, py + 2.0, prop.z + sinR * 1.1, prop.rot, 0.9, 0.72, 0.9);
+          pushMatrix(lampPoleMats, prop.x + cosR * 1.1, py + 2.0, prop.z - sinR * 1.1, prop.rot, 0.9, 0.72, 0.9);
+          pushMatrix(billboardFrameMats, prop.x, py + 3.85, prop.z, prop.rot, 3.35, 1.95, 0.3);
+          pushMatrix(
+            billboardPanelMats[prop.variant % BILLBOARD_PANEL_MATS.length],
+            prop.x,
+            py + 3.85,
+            prop.z,
+            prop.rot,
+            3.12,
+            1.72,
+            0.34
+          );
+        } else if (prop.kind === 'cafe_umbrella') {
+          // Çankaya / Tunalı sidewalk café parasol + round café table
+          pushMatrix(histPoleMats, prop.x, py + 1.25, prop.z, 0, 0.12, 2.5, 0.12);
+          pushMatrix(benchMats, prop.x, py + 0.78, prop.z, 0, 1.05, 0.12, 1.05);
+          pushMatrix(
+            umbrellaTopMats[prop.variant % CAFE_UMBRELLA_MATS.length],
+            prop.x,
+            py + 2.55,
+            prop.z,
+            prop.rot,
+            1,
+            1,
+            1
+          );
+        } else if (prop.kind === 'industrial_crate') {
+          // OSTİM stacked industrial cargo crates & blue steel drums
+          pushMatrix(crateWoodMats, prop.x, py + 0.65, prop.z, prop.rot, 1.55, 1.3, 1.35);
+          pushMatrix(benchOutMats, prop.x, py + 0.65, prop.z, prop.rot, 1.66, 1.4, 1.46);
+          pushMatrix(
+            crateMetalMats,
+            prop.x + cosR * 1.25,
+            py + 0.55,
+            prop.z - sinR * 1.25,
+            prop.rot + 0.3,
+            1.05,
+            1.1,
+            1.05
+          );
         }
       }
 
-      // Emit instanced trees & streetlamps in a handful of draw calls
+      // Emit ALL district street props in compact GPU-instanced batches (massive mobile draw-call savings!)
       this.createInstancedBatch(TREE_TRUNK_GEO, TREE_TRUNK_MAT, treeTrunkMats, group, disposableInstanced);
       for (let c = 0; c < TREE_CROWN_MATS.length; c++) {
         this.createInstancedBatch(TREE_CROWN_GEO, TREE_CROWN_MATS[c], treeCrownMats[c], group, disposableInstanced);
       }
       this.createInstancedBatch(TREE_CROWN_OUTLINE_GEO, OUTLINE_MAT, treeCrownOutMats, group, disposableInstanced);
+      this.createInstancedBatch(CYPRESS_GEO, CYPRESS_MAT, cypressMats, group, disposableInstanced);
+      this.createInstancedBatch(CYPRESS_OUTLINE_GEO, OUTLINE_MAT, cypressOutMats, group, disposableInstanced);
       this.createInstancedBatch(LAMP_POLE_GEO, LAMP_POST_MAT, lampPoleMats, group, disposableInstanced);
       this.createInstancedBatch(LAMP_ARM_GEO, LAMP_POST_MAT, lampArmMats, group, disposableInstanced);
       this.createInstancedBatch(LAMP_BULB_GEO, LAMP_BULB_MAT, lampBulbMats, group, disposableInstanced);
+      this.createInstancedBatch(UNIT_BOX, HISTORIC_LAMP_MAT, histPoleMats, group, disposableInstanced);
+      this.createInstancedBatch(UNIT_BOX, HISTORIC_BULB_MAT, histBulbMats, group, disposableInstanced);
+      this.createInstancedBatch(UNIT_BOX, BENCH_WOOD_MAT, benchMats, group, disposableInstanced);
+      this.createInstancedBatch(UNIT_BOX, OUTLINE_MAT, benchOutMats, group, disposableInstanced);
+      this.createInstancedBatch(UNIT_BOX, BUS_STOP_BLUE_MAT, busRoofMats, group, disposableInstanced);
+      this.createInstancedBatch(UNIT_BOX, BUS_STOP_GLASS_MAT, busGlassMats, group, disposableInstanced);
+      this.createInstancedBatch(UNIT_BOX, LAMP_POST_MAT, billboardFrameMats, group, disposableInstanced);
+      for (let bp = 0; bp < BILLBOARD_PANEL_MATS.length; bp++) {
+        this.createInstancedBatch(UNIT_BOX, BILLBOARD_PANEL_MATS[bp], billboardPanelMats[bp], group, disposableInstanced);
+      }
+      for (let cu = 0; cu < CAFE_UMBRELLA_MATS.length; cu++) {
+        this.createInstancedBatch(UMBRELLA_GEO, CAFE_UMBRELLA_MATS[cu], umbrellaTopMats[cu], group, disposableInstanced);
+      }
+      this.createInstancedBatch(UNIT_BOX, CRATE_WOOD_MAT, crateWoodMats, group, disposableInstanced);
+      this.createInstancedBatch(UNIT_BOX, CRATE_METAL_MAT, crateMetalMats, group, disposableInstanced);
 
       const tlPoleMats: THREE.Matrix4[] = [];
       const tlArmMats: THREE.Matrix4[] = [];
@@ -2728,76 +2844,6 @@ export class CityRenderer {
     addBatchMesh(whiteLineBatch, this.roadWhiteLineMat, 3);
   }
 
-  private addStreetPropToChunk(group: THREE.Group, prop: StreetProp): void {
-    const y = getAnkaraElevation(prop.x, prop.z) + 0.05;
-    if (prop.kind === 'tree') {
-      const sc = prop.scale;
-      const trunk = new THREE.Mesh(TREE_TRUNK_GEO, TREE_TRUNK_MAT);
-      trunk.scale.set(sc, sc, sc);
-      trunk.position.set(prop.x, y + 1.05 * sc, prop.z);
-      const crown = new THREE.Mesh(TREE_CROWN_GEO, TREE_CROWN_MATS[prop.variant % TREE_CROWN_MATS.length]);
-      crown.scale.set(sc, sc * 0.92, sc);
-      crown.position.set(prop.x, y + 2.95 * sc, prop.z);
-      const crownOut = new THREE.Mesh(TREE_CROWN_OUTLINE_GEO, OUTLINE_MAT);
-      crownOut.scale.set(sc, sc * 0.92, sc);
-      crownOut.position.set(prop.x, y + 2.95 * sc, prop.z);
-      group.add(trunk, crown, crownOut);
-      return;
-    }
-
-    if (prop.kind === 'lamp') {
-      const lamp = new THREE.Group();
-      lamp.position.set(prop.x, y, prop.z);
-      lamp.rotation.y = prop.rot;
-      const pole = new THREE.Mesh(LAMP_POLE_GEO, LAMP_POST_MAT);
-      pole.position.y = 2.7;
-      const arm = new THREE.Mesh(LAMP_ARM_GEO, LAMP_POST_MAT);
-      arm.position.set(0, 5.3, 0.55);
-      const bulb = new THREE.Mesh(LAMP_BULB_GEO, LAMP_BULB_MAT);
-      bulb.position.set(0, 5.15, 1.15);
-      lamp.add(pole, arm, bulb);
-      group.add(lamp);
-      return;
-    }
-
-    if (prop.kind === 'bus_stop') {
-      const stop = new THREE.Group();
-      stop.position.set(prop.x, y, prop.z);
-      stop.rotation.y = prop.rot;
-      const roof = new THREE.Mesh(UNIT_BOX, BUS_STOP_BLUE_MAT);
-      roof.scale.set(3.2, 0.24, 1.5);
-      roof.position.set(0, 2.55, 0);
-      const roofOut = new THREE.Mesh(UNIT_BOX, OUTLINE_MAT);
-      roofOut.scale.set(3.38, 0.36, 1.66);
-      roofOut.position.copy(roof.position);
-      const backGlass = new THREE.Mesh(UNIT_BOX, BUS_STOP_GLASS_MAT);
-      backGlass.scale.set(2.9, 2.1, 0.12);
-      backGlass.position.set(0, 1.35, -0.55);
-      const pL = new THREE.Mesh(UNIT_BOX, LAMP_POST_MAT);
-      pL.scale.set(0.14, 2.4, 0.14);
-      pL.position.set(-1.38, 1.25, -0.5);
-      const pR = pL.clone();
-      pR.position.x = 1.38;
-      const bench = new THREE.Mesh(UNIT_BOX, BENCH_WOOD_MAT);
-      bench.scale.set(2.1, 0.16, 0.45);
-      bench.position.set(0, 0.55, -0.2);
-      stop.add(roof, roofOut, backGlass, pL, pR, bench);
-      group.add(stop);
-      return;
-    }
-
-    // Sidewalk bench
-    const bench = new THREE.Mesh(UNIT_BOX, BENCH_WOOD_MAT);
-    bench.scale.set(1.9, 0.45, 0.58);
-    bench.position.set(prop.x, y + 0.32, prop.z);
-    bench.rotation.y = prop.rot;
-    const benchOut = new THREE.Mesh(UNIT_BOX, OUTLINE_MAT);
-    benchOut.scale.set(2.04, 0.56, 0.7);
-    benchOut.position.copy(bench.position);
-    benchOut.rotation.y = prop.rot;
-    group.add(bench, benchOut);
-  }
-
   private buildInstancedBuildingsForChunk(
     group: THREE.Group,
     buildings: WorldBuilding[],
@@ -2867,57 +2913,74 @@ export class CityRenderer {
       if (highDetail) {
         pushM(boxOutlines, b.x, midY, b.z, -b.rot, b.w + 0.32, totalH + 0.22, b.d + 0.32);
 
-        const roofType = b.styleIdx % 5;
-        if (roofType === 0 || roofType === 2 || roofType === 3) {
-          // 1. Classic Ankara hipped terracotta kiremit roof ("kırma çatı") with horizontal ridge beam & grounded chimney!
-          // Orient ridge cleanly along the building's longer axis (b.w vs b.d) so proportions never distort!
+        const zoneIdx = Math.floor(styleSlot / 3); // 0=Kızılay, 1=Ulus, 2=Çankaya, 3=Dikmen, 4=OSTİM, 5=Esenboğa
+        const roofHash = Math.abs(Math.round(b.x * 7 + b.z * 11 + b.styleIdx));
+        // District-authentic roof silhouettes:
+        // Ulus (1): predominantly traditional hipped red-tile roofs; Dikmen (3): colorful mixed hipped + çekme kat;
+        // OSTİM (4): low-pitch steel warehouse roofs + vented flat roofs; Kızılay (0) / Çankaya (2) / Esenboğa (5): modern parapets + terraces!
+        const usePitchedRoof =
+          zoneIdx === 1
+            ? roofHash % 5 !== 0
+            : zoneIdx === 3
+            ? roofHash % 3 !== 0
+            : zoneIdx === 4
+            ? roofHash % 2 === 0
+            : zoneIdx === 2
+            ? roofHash % 4 === 0
+            : zoneIdx === 0
+            ? roofHash % 5 === 0
+            : false;
+        const useSteppedAttic = !usePitchedRoof && (zoneIdx === 2 || zoneIdx === 3 || zoneIdx === 0) && roofHash % 2 === 0;
+
+        if (usePitchedRoof) {
+          // Classic hipped roof ("kırma çatı") — lower pitch on OSTİM industrial halls, steeper on historic Ulus!
           const swapRidgeAxis = b.d > b.w * 1.05;
           const roofRot = swapRidgeAxis ? -b.rot + Math.PI * 0.5 : -b.rot;
           const longSpan = swapRidgeAxis ? b.d : b.w;
           const shortSpan = swapRidgeAxis ? b.w : b.d;
-          const roofH = Math.min(2.75, Math.max(1.35, shortSpan * 0.26));
+          const pitchFactor = zoneIdx === 4 ? 0.16 : zoneIdx === 1 ? 0.31 : 0.26;
+          const roofH = Math.min(2.95, Math.max(1.1, shortSpan * pitchFactor));
           const roofW = longSpan + 0.52;
           const roofD = shortSpan + 0.52;
           const roofY = roofTop + roofH * 0.5 - 0.06;
           pushM(hipRoofByStyle[styleSlot], b.x, roofY, b.z, roofRot, roofW, roofH, roofD);
           pushM(hipRoofOutlines, b.x, roofY, b.z, roofRot, roofW, roofH, roofD);
 
-          // Crisp terracotta ridge cap beam running neatly along the roof crest
+          // Crisp ridge cap beam running neatly along the roof crest
           pushM(ridgeCaps, b.x, roofTop + roofH - 0.02, b.z, roofRot, roofW * 0.49, 0.22, 0.28);
 
-          // Grounded brick chimney + dark chimney cap (seated firmly INTO roof volume -> zero floating!)
-          const chimOx = b.w * 0.16;
-          const chimOz = -b.d * 0.12;
-          const cx = b.x + chimOx * cosR - chimOz * sinR;
-          const cz = b.z + chimOx * sinR + chimOz * cosR;
-          const chimH = roofH * 0.72 + 0.85;
-          const chimCenterY = roofTop + chimH * 0.5;
-          pushM(chimneys, cx, chimCenterY, cz, -b.rot, 0.92, chimH, 0.92);
-          pushM(chimneyCaps, cx, roofTop + chimH + 0.08, cz, -b.rot, 1.08, 0.18, 1.08);
+          // Grounded brick chimney on residential/historic roofs (skipped on industrial steel sheds)
+          if (zoneIdx !== 4) {
+            const chimOx = b.w * 0.16;
+            const chimOz = -b.d * 0.12;
+            const cx = b.x + chimOx * cosR - chimOz * sinR;
+            const cz = b.z + chimOx * sinR + chimOz * cosR;
+            const chimH = roofH * 0.72 + 0.85;
+            const chimCenterY = roofTop + chimH * 0.5;
+            pushM(chimneys, cx, chimCenterY, cz, -b.rot, 0.92, chimH, 0.92);
+            pushM(chimneyCaps, cx, roofTop + chimH + 0.08, cz, -b.rot, 1.08, 0.18, 1.08);
+          }
         } else {
-          // 2 & 3. Classic nostalgic Ankara flat travertine parapet apartment & stepped mansard terrace!
-          // Build 4 hollow perimeter parapet walls so the detailed flat-roof texture shines inside with ZERO z-fighting!
+          // Flat travertine / modern parapet apartment, commercial office, or industrial warehouse roof
           const rimT = 0.44;
-          const rimH = 0.46;
+          const rimH = zoneIdx === 0 || zoneIdx === 5 ? 0.62 : 0.46;
           const rimY = roofTop + rimH * 0.5 - 0.04;
           const halfW = b.w * 0.5 - rimT * 0.5 + 0.08;
           const halfD = b.d * 0.5 - rimT * 0.5 + 0.08;
 
-          // Front & back parapet walls
           for (const sz of [-halfD, halfD]) {
             const wx = b.x - sz * sinR;
             const wz = b.z + sz * cosR;
             pushM(parapets, wx, rimY, wz, -b.rot, b.w + 0.22, rimH, rimT);
           }
-          // Left & right parapet walls
           for (const sx of [-halfW, halfW]) {
             const wx = b.x + sx * cosR;
             const wz = b.z + sx * sinR;
             pushM(parapets, wx, rimY, wz, -b.rot, rimT, rimH, Math.max(0.5, b.d - rimT * 1.6));
           }
 
-          if (roofType === 4 && b.w >= 7 && b.d >= 6.5) {
-            // Stepped nostalgic Ankara attic terrace ("çekme kat" with warm tiled mini-roof!)
+          if (useSteppedAttic && b.w >= 7 && b.d >= 6.5) {
+            // Stepped nostalgic Ankara attic terrace ("çekme kat")
             const attW = b.w * 0.64;
             const attD = b.d * 0.64;
             const attH = 1.65;
@@ -2949,10 +3012,10 @@ export class CityRenderer {
               (swapAtt ? attW : attD) + 0.45
             );
           } else if (b.w >= 6.5 && b.d >= 6) {
-            // Classic Ankara stairwell penthouse ("çatı çıkışı") + grounded brick chimney
+            // Classic stairwell penthouse / industrial roof exhaust box + grounded chimney
             const pentW = Math.min(3.3, b.w * 0.31);
             const pentD = Math.min(3.1, b.d * 0.31);
-            const pentH = 1.4;
+            const pentH = zoneIdx === 0 ? 1.8 : 1.35;
             const pentOx = b.w * 0.18;
             const pentOz = b.d * 0.16;
             const px = b.x + pentOx * cosR - pentOz * sinR;

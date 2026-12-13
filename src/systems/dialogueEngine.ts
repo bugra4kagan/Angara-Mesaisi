@@ -2272,18 +2272,37 @@ export function evaluateFreeConversation(
     return finish(pickFresh(pool, seed, used), 'chat', 'rivalry', 'happy', 10);
   }
 
-  // 16. Specific Ankara landmarks & districts
+  // 16. Specific Ankara landmarks & distinct district character (Kızılay, Ulus/Hamamönü, Çankaya, Dikmen, OSTİM, Esenboğa)
   if (
     hasAny(norm, [
       'kizilay', 'tunali', 'anitkabir', 'atakule', 'ulus', 'sihhiye', 'bahceli', 'cankaya',
-      'dikmen', 'kecioren', 'asti', 'gar', 'kocatepe', 'guvenpark', 'kale', 'kugulu', 'hamamonu', 'hitit', 'esat',
+      'dikmen', 'kecioren', 'asti', 'gar', 'kocatepe', 'guvenpark', 'kale', 'kugulu', 'hamamonu', 'hitit', 'esat', 'ostim', 'sanayi', 'tamir',
     ])
   ) {
-    const pool: CandidateReply[] = [
-      { key: 'ak_1', text: `Ankara’nın her semtinin ayrı hatırası var valla! Şu an ${curDist} tarafından geçip ${destName}'e süzülmek bile keyifli. En çok hangi durağı seviyorsun?`, followUpTopic: 'ankara' },
-      { key: 'ak_2', text: 'Anıtkabir’in vakarı, Ankara Kalesi’nin taş sokakları, Atakule’nin manzarası... Bu şehrin kıymetini bilen bilir kaptan!', followUpTopic: 'ankara' },
-      { key: 'ak_3', text: 'Bak o tarafta yıllar önce harika bir pastane vardı, hâlâ duruyor mu acaba? Senin bildiğin eski bir mekan var mı?', followUpTopic: 'food' },
-    ];
+    const pAddrDist = resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory);
+    const pool: CandidateReply[] = hasAny(norm, ['ostim', 'sanayi', 'tamir'])
+      ? [
+          { key: 'ak_ostim1', text: `OSTİM’de aradığın her parçayı beş dakikada bulursun ${pAddrDist}, Ankara’nın üretim kalbi orası valla!`, followUpTopic: 'work' },
+          { key: 'ak_ostim2', text: `Sanayide ustaların çayı bir başka demli oluyor ${pAddrDist}, yolun düşerse uğramadan geçme!`, followUpTopic: 'food' },
+        ]
+      : hasAny(norm, ['ulus', 'hamamonu', 'kale'])
+      ? [
+          { key: 'ak_ulus1', text: `Ulus ve Hamamönü’nün eski Ankara evleri, taş sokakları insanı başka zamana götürüyor ${pAddrDist}!`, followUpTopic: 'ankara' },
+          { key: 'ak_ulus2', text: `Ankara Kalesi’nden gün batımını izleyip eski kahvede çay içmek gibisi yok ${pAddrDist}!`, followUpTopic: 'food' },
+        ]
+      : hasAny(norm, ['dikmen'])
+      ? [
+          { key: 'ak_dik1', text: `Dikmen yokuşları dik ama manzarası ve mahalle fırınının sıcacık ekmeği her şeye değer ${pAddrDist}!`, followUpTopic: 'food' },
+        ]
+      : hasAny(norm, ['cankaya', 'tunali', 'kugulu', 'atakule'])
+      ? [
+          { key: 'ak_can1', text: `Çankaya ve Tunalı’nın parkları, ağaçlı sokakları, şık kafeleri Ankara’ya ayrı zarafet katıyor ${pAddrDist}!`, followUpTopic: 'ankara' },
+        ]
+      : [
+          { key: 'ak_1', text: `Ankara’nın her semtinin ayrı karakteri var ${pAddrDist}! Şu an ${curDist} tarafından geçip ${destName}'e süzülmek bile keyifli. En çok hangi semti seviyorsun?`, followUpTopic: 'ankara' },
+          { key: 'ak_2', text: `Anıtkabir’in vakarı, Ankara Kalesi’nin taş sokakları, Atakule’nin manzarası... Bu şehrin kıymetini bilen bilir ${pAddrDist}!`, followUpTopic: 'ankara' },
+          { key: 'ak_3', text: `Bak ${curDist} tarafında yıllar önce harika bir pastane vardı, hâlâ duruyor mu acaba? Senin bildiğin eski bir mekan var mı?`, followUpTopic: 'food' },
+        ];
     return finish(pickFresh(pool, seed, used), 'chat', 'ankara', 'happy', 11);
   }
 

@@ -23,6 +23,7 @@ import {
   getChunkData,
   getDistrictAtPosition,
   getDistrictById,
+  getDistrictVisualZone,
   getLandmarkCollidersNear,
   getNearestRoadNode,
   getNearestRoadSegment,
@@ -278,6 +279,7 @@ const TAG_DEMAND_ZONE_POOL: Array<{ district: DistrictId; reason: string; mult: 
   { district: 'eryaman', reason: 'Eryaman stadyum & semt talebi', mult: 1.32, bonus: 40 },
   { district: 'sihhiye', reason: 'Sıhhiye & CSO Ada çıkışı', mult: 1.27, bonus: 30 },
   { district: 'gaziosmanpasa', reason: 'GOP rezidans talebi', mult: 1.32, bonus: 45 },
+  { district: 'ostim', reason: 'OSTİM sanayi iş çıkışı', mult: 1.28, bonus: 35 },
 ];
 
 const TAG_CANCEL_EXCUSES = [
@@ -321,8 +323,8 @@ export function computeVehicleNormalMaxSpeed(veh: VehicleDef): number {
 }
 
 export function computeFairArrivalSeconds(distanceKm: number): number {
-  // Fair calm urban arrival timer calibrated for relaxed city driving speed (~46s per km + 26s buffer, min 42s)
-  return Math.round(Math.max(42, distanceKm * 46 + 26));
+  // Compact-map calibrated calm arrival timer (~42s per km + 24s buffer, min 40s)
+  return Math.round(Math.max(40, distanceKm * 42 + 24));
 }
 
 export class GameSimulation {
@@ -3560,11 +3562,23 @@ export class GameSimulation {
         ? 'hotel'
         : 'standard');
 
-    // Match specialized authentic Ankara passengers to live city events!
+    // Match specialized authentic Ankara passengers to live city events & distinct district character!
     const arabTourist = PASSENGER_ARCHETYPES.find((a) => a.id === 'arab_tourist_tarik');
     const agFan = PASSENGER_ARCHETYPES.find((a) => a.id === 'ag_taraftar_serkan');
     const gbFan = PASSENGER_ARCHETYPES.find((a) => a.id === 'gb_taraftar_deniz');
     const eventGuest = PASSENGER_ARCHETYPES.find((a) => a.id === 'etkinlik_selin');
+    const ostimUsta = PASSENGER_ARCHETYPES.find((a) => a.id === 'ostim_usta_ismail');
+    const pickupZone = getDistrictVisualZone(anchor.x, anchor.z);
+
+    const pickByPersonalities = (types: PassengerArchetype['personality'][]): PassengerArchetype => {
+      const pool = PASSENGER_ARCHETYPES.filter((a) => types.includes(a.personality) && !this.lastArchetypeIds.includes(a.id));
+      const src = pool.length > 0 ? pool : PASSENGER_ARCHETYPES.filter((a) => types.includes(a.personality));
+      if (src.length === 0) return this.pickDistinctArchetype();
+      const chosen = src[Math.floor(Math.random() * src.length)];
+      this.lastArchetypeIds.push(chosen.id);
+      if (this.lastArchetypeIds.length > 14) this.lastArchetypeIds.shift();
+      return chosen;
+    };
 
     let arch: PassengerArchetype;
     if (storyPick) {
@@ -3578,6 +3592,15 @@ export class GameSimulation {
       arch = eventGuest;
     } else if (arabTourist && (missionKind === 'airport' || missionKind === 'hotel') && Math.random() < 0.42) {
       arch = arabTourist;
+    } else if (pickupZone === 'ostim' && ostimUsta && Math.random() < 0.55) {
+      arch = ostimUsta;
+    } else if (Math.random() < 0.48) {
+      if (pickupZone === 'ostim') arch = pickByPersonalities(['worker', 'business']);
+      else if (pickupZone === 'ulus') arch = pickByPersonalities(['retiree', 'auntie', 'tourist']);
+      else if (pickupZone === 'cankaya') arch = pickByPersonalities(['vip', 'business', 'artist']);
+      else if (pickupZone === 'dikmen') arch = pickByPersonalities(['auntie', 'worker', 'student']);
+      else if (pickupZone === 'esenboga') arch = pickByPersonalities(['traveler', 'tourist', 'vip']);
+      else arch = pickByPersonalities(['civil_servant', 'business', 'student']);
     } else {
       arch = this.pickDistinctArchetype();
     }
