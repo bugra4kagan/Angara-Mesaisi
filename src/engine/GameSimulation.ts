@@ -51,10 +51,14 @@ import {
   Difficulty,
   DistrictId,
   ExpenseLedger,
+  FareNegotiationAction,
   FloatingTextEvent,
   GameHudSnapshot,
   GpsGuidanceState,
   LandmarkDef,
+  LostItemInfo,
+  LostItemKind,
+  MissionKind,
   NavRoutePoint,
   PassengerArchetype,
   PassengerRequestAction,
@@ -65,6 +69,7 @@ import {
   RivalEncounter,
   RoadEventState,
   SessionMode,
+  ShiftSummarySnapshot,
   TagRideOffer,
   TaxiRadioCall,
   VehicleDef,
@@ -75,10 +80,14 @@ import { CityRenderer, PedestrianRenderState, TrafficCarRenderState } from './Ci
 import {
   applyCabinRequestAction,
   buildContextualChoices,
+  buildEventRideOpener,
   buildInRideOpener,
+  buildNegotiationChoices,
   buildPersonalityGreetingTail,
   buildReturningGreeting,
+  computeRideStarRating,
   createDefaultCabinState,
+  createFareNegotiation,
   evaluateFreeConversation,
   generateFictionalTagCode,
   inferTopicFromPassengerText,
@@ -119,14 +128,7 @@ interface PedestrianEntity extends PedestrianRenderState {
   speed: number;
 }
 
-export interface DaySummaryReport {
-  earned: number;
-  expenses: ExpenseLedger;
-  netProfit: number;
-  trips: number;
-  career: CareerMode;
-  rank: string;
-}
+export type DaySummaryReport = ShiftSummarySnapshot;
 
 export interface SimulationCallbacks {
   onHudUpdate: (snapshot: GameHudSnapshot) => void;
@@ -153,41 +155,110 @@ const TRAFFIC_COLORS = ['#e6e9ef', '#c4cbd4', '#38465e', '#b53939', '#3d7052', '
 
 const ROAD_EVENTS: Array<Omit<RoadEventState, 'endsAt'>> = [
   {
-    id: 'ev_asti',
-    title: 'AŞTİ Otobüs Akını!',
-    description: 'Şehirlerarası otobüsler yanaştı, AŞTİ ve Kızılay ücretleri +%25 arttı!',
-    district: 'asti',
-    trafficBoost: 0.15,
-    demandBoost: 0.35,
+    id: 'ev_match_ag',
+    kind: 'matchday',
+    teamTag: 'ankaragucu',
+    title: 'Ankaragücü Maç Günü!',
+    shortLabel: '⚽ Ankaragücü Maç Günü',
+    description: 'Sarı-lacivert taraftarlar stadyuma akıyor! Stadyum seferleri +%30 kazandırıyor!',
+    district: 'eryaman',
+    targetDistrict: 'eryaman',
+    trafficBoost: 0.24,
+    demandBoost: 0.45,
+    fareBoost: 1.3,
+  },
+  {
+    id: 'ev_match_gb',
+    kind: 'matchday',
+    teamTag: 'genclerbirligi',
+    title: 'Gençlerbirliği Maç Günü!',
+    shortLabel: '⚽ Gençlerbirliği Maç Günü',
+    description: 'Kırmızı-kara Alkaralar sahada! Maç yolu ve Ulus–Eryaman seferleri +%28!',
+    district: 'eryaman',
+    targetDistrict: 'eryaman',
+    trafficBoost: 0.22,
+    demandBoost: 0.42,
+    fareBoost: 1.28,
+  },
+  {
+    id: 'ev_match_derby',
+    kind: 'matchday',
+    teamTag: 'derby',
+    title: 'Başkent Derbisi: Ankaragücü – Gençlerbirliği!',
+    shortLabel: '⚽ Başkent Derbisi',
+    description: 'Bütün Ankara stat yolunda! Derbi seferleri +%35 ve bahşişler coştu!',
+    district: 'eryaman',
+    targetDistrict: 'eryaman',
+    trafficBoost: 0.28,
+    demandBoost: 0.5,
+    fareBoost: 1.35,
+  },
+  {
+    id: 'ev_wedding',
+    kind: 'wedding',
+    title: 'Ankara Düğün & Konvoy Akşamı!',
+    shortLabel: '💍 Düğün & Konvoy',
+    description: 'Çankaya, Tunalı ve Keçiören düğün salonları doldu — ücretler +%25!',
+    district: 'cankaya',
+    targetDistrict: 'cankaya',
+    trafficBoost: 0.2,
+    demandBoost: 0.38,
     fareBoost: 1.25,
   },
   {
-    id: 'ev_kizilay_simit',
-    title: 'Kızılay Simit & Kültür Şenliği!',
-    description: 'Merkezde turist sayısı arttı, bahşişler coştu!',
-    district: 'kizilay',
-    trafficBoost: 0.2,
-    demandBoost: 0.3,
-    fareBoost: 1.2,
+    id: 'ev_concert',
+    kind: 'concert',
+    title: 'CSO Ada & Congresium Konser Gecesi!',
+    shortLabel: '🎵 Konser Gecesi',
+    description: 'Konser çıkışı Sıhhiye, Ulus ve Kızılay çağrıları +%28 arttı!',
+    district: 'sihhiye',
+    targetDistrict: 'sihhiye',
+    trafficBoost: 0.22,
+    demandBoost: 0.4,
+    fareBoost: 1.28,
   },
   {
-    id: 'ev_protokol',
-    title: 'Atatürk Bulvarı Protokol Geçişi',
-    description: 'Merkezde trafik yoğunlaştı, taksimetre hızlı işliyor!',
-    district: 'sihhiye',
-    trafficBoost: 0.35,
-    demandBoost: 0.15,
-    fareBoost: 1.15,
+    id: 'ev_holiday',
+    kind: 'holiday',
+    title: 'Başkent Bayram & Resmi Tatil Hareketi!',
+    shortLabel: '🇹🇷 Bayram & Tatil',
+    description: 'Akraba ziyareti ve gar-otogar seferleri hızlandı — ücretler +%30!',
+    district: 'kizilay',
+    targetDistrict: 'asti',
+    trafficBoost: 0.18,
+    demandBoost: 0.42,
+    fareBoost: 1.3,
+  },
+  {
+    id: 'ev_airport',
+    kind: 'airport',
+    title: 'Esenboğa Havalimanı Uçuş Yoğunluğu!',
+    shortLabel: '✈️ Esenboğa Yoğun',
+    description: 'Uçuşlar peş peşe indi — Esenboğa transferleri +%35 prim veriyor!',
+    district: 'esenboga',
+    targetDistrict: 'esenboga',
+    trafficBoost: 0.16,
+    demandBoost: 0.4,
+    fareBoost: 1.35,
   },
   {
     id: 'ev_tunali',
+    kind: 'city',
     title: 'Tunalı & Bahçeli Akşam Hareketi!',
-    description: 'Kafeler doldu, Tunalı ve Bahçelievler çağrıları +%30 kazandı!',
+    shortLabel: '☕ Tunalı Akşamı',
+    description: 'Kafeler doldu, Tunalı ve Bahçelievler çağrıları +%25 kazandı!',
     district: 'tunali',
-    trafficBoost: 0.2,
-    demandBoost: 0.4,
-    fareBoost: 1.3,
+    targetDistrict: 'tunali',
+    trafficBoost: 0.18,
+    demandBoost: 0.36,
+    fareBoost: 1.25,
   },
+];
+
+const LOST_ITEM_TEMPLATES: Array<{ kind: LostItemKind; label: string; minReward: number; maxReward: number }> = [
+  { kind: 'telefon', label: 'Akıllı Telefon', minReward: 120, maxReward: 175 },
+  { kind: 'cuzdan', label: 'Deri Cüzdan', minReward: 135, maxReward: 195 },
+  { kind: 'canta', label: 'El Çantası', minReward: 110, maxReward: 165 },
 ];
 
 export function isWithinPickupRangeAndStopped(
@@ -243,8 +314,14 @@ export class GameSimulation {
   private nextWeatherChangeSec = 55;
   private lastRushAnnounced = '';
   private sessionEarned = 0;
+  private sessionTips = 0;
   private sessionExpenses: ExpenseLedger = createEmptyLedger();
   private tripsCompleted = 0;
+  private sessionRatingSum = 0;
+  private sessionRatingCount = 0;
+  private sessionLostItemsReturned = 0;
+  private sessionSpecialRides = 0;
+  private recentReviewNote = '';
 
   // Operating expense timers (Taxi has Plate Rental + Stand Fee; TAG does NOT!)
   private lastPlateRentalHour = 5;
@@ -315,7 +392,20 @@ export class GameSimulation {
   private nextFamiliarDriverIdx = 0;
   private lastStandGreetSec = -99;
   private nextRivalCheckSec = 26;
-  private nextEventSec = 48;
+  private nextEventSec = 42;
+  private recentEventIds: string[] = [];
+  private usedNiyaziLines: string[] = [];
+  private lastColleagueOpenerById: Record<string, string> = {};
+  private ridesSinceNegotiation = 1;
+  private ridesSinceLostItem = 0;
+  private pendingLostItem: {
+    triggerAtSec: number;
+    arch: PassengerArchetype;
+    item: LostItemInfo;
+    dropDistrict: DistrictId;
+    dropX: number;
+    dropZ: number;
+  } | null = null;
   private lastArchetypeIds: string[] = [];
   private recentRequestTypes: PassengerRequestType[] = [];
   private autoOpenCooldown = 0;
@@ -409,13 +499,73 @@ export class GameSimulation {
       difficulty: this.difficulty,
       timeMinutes: this.timeMinutes,
       sessionEarned: this.sessionEarned,
+      sessionTips: this.sessionTips,
       sessionExpenses: { ...this.sessionExpenses },
       tripsCompleted: this.tripsCompleted,
+      sessionRatingSum: this.sessionRatingSum,
+      sessionRatingCount: this.sessionRatingCount,
+      sessionLostItemsReturned: this.sessionLostItemsReturned,
+      sessionSpecialRides: this.sessionSpecialRides,
+      recentReviewNote: this.recentReviewNote || undefined,
       playerX: this.playerX,
       playerZ: this.playerZ,
       playerAngle: this.playerAngle,
     };
     saveProfile(this.profile);
+  }
+
+  getActiveCareerRating(): { rating: number; count: number } {
+    if (this.career === 'taxi') {
+      return {
+        rating: Number((this.profile.taxiReputation ?? 4.5).toFixed(2)),
+        count: this.profile.taxiRatingCount ?? this.profile.taxiTrips ?? 0,
+      };
+    }
+    return {
+      rating: Number((this.profile.tagReputation ?? 4.7).toFixed(2)),
+      count: this.profile.tagRatingCount ?? this.profile.tagTrips ?? 0,
+    };
+  }
+
+  getShiftSummaryReport(): ShiftSummarySnapshot {
+    const totalExp = sumLedger(this.sessionExpenses);
+    const netProfit = Math.round(this.sessionEarned - totalExp);
+    const overall = this.getActiveCareerRating();
+    const shiftAvgRating =
+      this.sessionRatingCount > 0
+        ? Number((this.sessionRatingSum / this.sessionRatingCount).toFixed(1))
+        : null;
+    const rank =
+      netProfit >= 750 || (overall.rating >= 4.8 && this.tripsCompleted >= 6)
+        ? 'Angara Mesaisi Efsanesi'
+        : netProfit >= 450 || (overall.rating >= 4.5 && this.tripsCompleted >= 4)
+        ? 'Kızılay Ustası'
+        : netProfit >= 200 || this.tripsCompleted >= 2
+        ? 'Sıkı Kaptan'
+        : 'Ankara Çaylağı';
+
+    return {
+      career: this.career,
+      earned: Math.round(this.sessionEarned),
+      tips: Math.round(this.sessionTips),
+      expenses: { ...this.sessionExpenses },
+      netProfit,
+      money: Math.round(this.profile.money),
+      trips: this.tripsCompleted,
+      specialRides: this.sessionSpecialRides,
+      lostItemsReturned: this.sessionLostItemsReturned,
+      shiftAvgRating,
+      shiftRatingCount: this.sessionRatingCount,
+      overallRating: overall.rating,
+      overallRatingCount: overall.count,
+      recentReviewNote: this.recentReviewNote || undefined,
+      activeEventTitle: this.activeEvent?.title,
+      rank,
+    };
+  }
+
+  endShiftNow(): void {
+    this.finishQuickDay();
   }
 
   saveCurrentProgress(): void {
@@ -434,8 +584,14 @@ export class GameSimulation {
     this.startSession(saved.career, saved.sessionMode, saved.difficulty, true);
     this.timeMinutes = saved.timeMinutes;
     this.sessionEarned = saved.sessionEarned;
+    this.sessionTips = saved.sessionTips ?? 0;
     this.sessionExpenses = { ...createEmptyLedger(), ...saved.sessionExpenses };
     this.tripsCompleted = saved.tripsCompleted;
+    this.sessionRatingSum = saved.sessionRatingSum ?? 0;
+    this.sessionRatingCount = saved.sessionRatingCount ?? 0;
+    this.sessionLostItemsReturned = saved.sessionLostItemsReturned ?? 0;
+    this.sessionSpecialRides = saved.sessionSpecialRides ?? 0;
+    this.recentReviewNote = saved.recentReviewNote ?? '';
     // Snap restored coordinates cleanly onto the nearest clear real OSM road so saves never spawn inside buildings or monuments
     const snapped = getNearestRoadSegment(saved.playerX, saved.playerZ);
     this.playerX = snapped.projX;
@@ -621,8 +777,17 @@ export class GameSimulation {
     this.nextWeatherChangeSec = this.elapsedSec + 55;
     this.lastRushAnnounced = '';
     this.sessionEarned = 0;
+    this.sessionTips = 0;
     this.sessionExpenses = createEmptyLedger();
     this.tripsCompleted = 0;
+    this.sessionRatingSum = 0;
+    this.sessionRatingCount = 0;
+    this.sessionLostItemsReturned = 0;
+    this.sessionSpecialRides = 0;
+    this.recentReviewNote = '';
+    this.pendingLostItem = null;
+    this.ridesSinceLostItem = 0;
+    this.ridesSinceNegotiation = 1;
     this.lastPlateRentalHour = 5;
     this.lastStandFeeHour = 5;
     this.lastMaintenanceDist = 0;
@@ -930,13 +1095,66 @@ export class GameSimulation {
     return isValidSidewalkSpawn(a.x, a.z);
   }
 
+  private pickFreshNiyaziLine(pool: string[]): string {
+    const fresh = pool.filter((line) => !this.usedNiyaziLines.includes(line));
+    const source = fresh.length > 0 ? fresh : pool;
+    const chosen = source[Math.floor(Math.random() * source.length)] ?? pool[0];
+    this.usedNiyaziLines.push(chosen);
+    if (this.usedNiyaziLines.length > 8) this.usedNiyaziLines.shift();
+    return chosen;
+  }
+
+  private missionKindFromActiveEvent(): MissionKind | null {
+    if (!this.activeEvent?.kind) return null;
+    if (this.activeEvent.kind === 'matchday') return 'matchday';
+    if (this.activeEvent.kind === 'wedding') return 'wedding';
+    if (this.activeEvent.kind === 'concert') return 'concert';
+    if (this.activeEvent.kind === 'holiday') return 'holiday';
+    if (this.activeEvent.kind === 'airport') return 'airport';
+    return null;
+  }
+
   private generateIncomingTaxiRadioCall(manual = false): void {
     if (this.career !== 'taxi' || this.activeRide || this.dialogueActive) return;
     if (!manual && this.incomingRadioCall) return;
 
-    // Niyazi Abi prioritizes his special recurring story customers & active multi-shift storylines!
+    // Priority 1: Pending Lost-Property Return call via Niyazi Abi!
+    if (this.pendingLostItem && (manual || this.elapsedSec >= this.pendingLostItem.triggerAtSec)) {
+      const pending = this.pendingLostItem;
+      this.pendingLostItem = null;
+      const distKm = Math.max(0.5, worldDistToKm(Math.hypot(pending.dropX - this.playerX, pending.dropZ - this.playerZ)));
+      const radioQuip = this.pickFreshNiyaziLine(NIYAZI_ABI.radioLinesLostItem);
+      this.incomingRadioCall = {
+        id: `radio_lost_${this.nextEntityId++}`,
+        archetype: pending.arch,
+        standName: NIYAZI_ABI.standName,
+        managerName: NIYAZI_ABI.name,
+        radioQuip,
+        missionKind: 'lost_item',
+        missionLabel: `📦 Unutulan ${pending.item.label} İadesi`,
+        lostItem: pending.item,
+        pickupDistrict: pending.dropDistrict,
+        dropoffDistrict: pending.dropDistrict,
+        pickupStreet: getDistrictById(pending.dropDistrict).name,
+        pickupX: pending.dropX,
+        pickupZ: pending.dropZ,
+        dropoffX: pending.dropX,
+        dropoffZ: pending.dropZ,
+        pickupDistanceKm: distKm,
+        tripDistanceKm: distKm,
+        estimatedFare: pending.item.rewardAmount,
+        expiresAt: performance.now() + 30000,
+      };
+      this.nextRadioCallSec = this.elapsedSec + 42 + Math.random() * 20;
+      sound.playRadioDispatch();
+      this.callbacks.onToast(`Niyazi Abi (Telsiz): "${radioQuip}"`, 'gold');
+      this.pushHudSnapshot();
+      return;
+    }
+
+    // Priority 2: Niyazi Abi prioritizes his special recurring story customers & active multi-shift storylines!
     const pendingStory = getNextPendingStoryChapter(this.profile.storyProgress, true);
-    const useStoryCall = Boolean(pendingStory && (manual ? Math.random() < 0.55 : Math.random() < 0.42));
+    const useStoryCall = Boolean(pendingStory && (manual ? Math.random() < 0.48 : Math.random() < 0.36));
 
     let chosenAnchor: SidewalkAnchor | undefined;
     if (useStoryCall && pendingStory) {
@@ -959,15 +1177,24 @@ export class GameSimulation {
     }
     if (!chosenAnchor) return;
 
-    // Niyazi Abi frequently dispatches lucrative Esenboğa Airport & Ankara Hotel VIP missions!
+    // Align Niyazi Abi's dispatches with active Living Ankara city events (Match-day, Wedding, Concert, Holiday, Airport!)
+    const activeEventMission = this.missionKindFromActiveEvent();
     const roll = Math.random();
-    const forcedMission: 'standard' | 'airport' | 'hotel' =
+    const forcedMission: MissionKind =
       useStoryCall && pendingStory
         ? pendingStory.chapter.missionKind
-        : roll < 0.28
+        : activeEventMission && roll < 0.62
+        ? activeEventMission
+        : roll < 0.24
         ? 'airport'
-        : roll < 0.52
+        : roll < 0.44
         ? 'hotel'
+        : roll < 0.56
+        ? 'matchday'
+        : roll < 0.66
+        ? 'wedding'
+        : roll < 0.74
+        ? 'concert'
         : 'standard';
 
     const wp = this.createPassengerAtAnchor(
@@ -984,18 +1211,34 @@ export class GameSimulation {
         ? NIYAZI_ABI.radioLinesAirport
         : forcedMission === 'hotel'
         ? NIYAZI_ABI.radioLinesHotel
+        : forcedMission === 'matchday'
+        ? NIYAZI_ABI.radioLinesMatchday
+        : forcedMission === 'wedding'
+        ? NIYAZI_ABI.radioLinesWedding
+        : forcedMission === 'concert'
+        ? NIYAZI_ABI.radioLinesConcert
+        : forcedMission === 'holiday'
+        ? NIYAZI_ABI.radioLinesHoliday
         : NIYAZI_ABI.radioLinesStandard;
     const radioQuip =
       useStoryCall && pendingStory
         ? `Özel müşterimiz ${pendingStory.story.archetype.name} aradı evlat! ${pendingStory.chapter.title} — sakın kaçırma!`
-        : quipPool[Math.floor(Math.random() * quipPool.length)];
+        : this.pickFreshNiyaziLine(quipPool);
     const missionLabel =
       useStoryCall && pendingStory
         ? `★ ${pendingStory.chapter.title}`
         : forcedMission === 'airport'
-        ? 'Esenboğa Havalimanı Transferi'
+        ? '✈️ Esenboğa Havalimanı Transferi'
         : forcedMission === 'hotel'
-        ? 'Ankara Otel VIP Transferi'
+        ? '🏨 Ankara Otel VIP Transferi'
+        : forcedMission === 'matchday'
+        ? '⚽ Maç Günü Stadyum Seferi'
+        : forcedMission === 'wedding'
+        ? '💍 Ankara Düğün Transferi'
+        : forcedMission === 'concert'
+        ? '🎵 Konser Akşamı Transferi'
+        : forcedMission === 'holiday'
+        ? '🇹🇷 Bayram & Tatil Seferi'
         : undefined;
 
     this.incomingRadioCall = {
@@ -1006,6 +1249,7 @@ export class GameSimulation {
       radioQuip,
       missionKind: forcedMission,
       missionLabel,
+      eventContextId: this.activeEvent?.id,
       storyId: wp.storyId,
       storyChapter: wp.storyChapter,
       pickupDistrict: wp.pickupDistrict,
@@ -1031,8 +1275,52 @@ export class GameSimulation {
     if (!call || this.activeRide) return;
     this.incomingRadioCall = null;
 
-    // Place a single clean waiting passenger at the pickup curb so the driver sees them waving upon arrival
     const pickupUid = call.id;
+
+    // Lost-property mission: item is already in the back seat, drive straight to return it to the passenger!
+    if (call.missionKind === 'lost_item' && call.lostItem) {
+      this.activeRide = {
+        uid: pickupUid,
+        archetype: call.archetype,
+        career: 'taxi',
+        pickupDistrict: call.pickupDistrict,
+        dropoffDistrict: call.dropoffDistrict,
+        pickupX: this.playerX,
+        pickupZ: this.playerZ,
+        dropoffX: call.dropoffX,
+        dropoffZ: call.dropoffZ,
+        phase: 'carrying',
+        distanceKm: call.tripDistanceKm,
+        estimatedFare: call.lostItem.rewardAmount,
+        meterFare: call.lostItem.rewardAmount,
+        fixedFare: call.lostItem.rewardAmount,
+        satisfaction: 95,
+        startTime: this.elapsedSec,
+        topicsAsked: 0,
+        chattedCount: 0,
+        sessionTopics: ['lost_item'],
+        missionKind: 'lost_item',
+        missionLabel: call.missionLabel,
+        lostItem: call.lostItem,
+        estimatedArrivalSec: computeFairArrivalSeconds(call.tripDistanceKm) + 25,
+        elapsedRideSec: 0,
+        delayWarningShown: false,
+        greetingDialogShown: true,
+        crashCount: 0,
+        hardBrakeCount: 0,
+      };
+      sound.playCash();
+      this.updateNavigationRoute(true);
+      const dName = getDistrictById(call.dropoffDistrict).name;
+      this.callbacks.onToast(
+        `📦 ${call.lostItem.label} arka koltukta! ${call.archetype.name} (${dName}) konumuna teslim et (Ödül ₺${call.lostItem.rewardAmount}).`,
+        'gold'
+      );
+      this.pushHudSnapshot();
+      return;
+    }
+
+    // Place a single clean waiting passenger at the pickup curb so the driver sees them waving upon arrival
     this.waitingPassengers = this.waitingPassengers.filter(
       (w) => w.uid !== pickupUid && Math.hypot(w.x - call.pickupX, w.z - call.pickupZ) > 12
     );
@@ -1050,6 +1338,9 @@ export class GameSimulation {
       spawnTime: this.elapsedSec,
       wavePhase: 0,
       fromStand: true,
+      missionKind: call.missionKind,
+      missionLabel: call.missionLabel,
+      eventContextId: call.eventContextId,
       storyId: call.storyId,
       storyChapter: call.storyChapter,
     });
@@ -1076,9 +1367,11 @@ export class GameSimulation {
       sessionTopics: [],
       missionKind: call.missionKind ?? 'standard',
       missionLabel: call.missionLabel,
+      eventContextId: call.eventContextId,
       storyId: call.storyId,
       storyChapter: call.storyChapter,
       crashCount: 0,
+      hardBrakeCount: 0,
     };
     sound.playCash();
     this.updateNavigationRoute(true);
@@ -1145,9 +1438,17 @@ export class GameSimulation {
     const openerPool = isNiyazi
       ? NIYAZI_ABI.standOpeners
       : hasMet
-      ? fam!.returningOpeners
+      ? [...fam!.returningOpeners, ...fam!.stopOpeners]
       : fam!.stopOpeners;
-    const openerText = openerPool[Math.floor(Math.random() * openerPool.length)];
+    const prevOpener = this.lastColleagueOpenerById[arch.id];
+    const freshOpeners = openerPool.filter((line) => line !== prevOpener);
+    const chosenPool = freshOpeners.length > 0 ? freshOpeners : openerPool;
+    const baseOpener = chosenPool[Math.floor(Math.random() * chosenPool.length)];
+    this.lastColleagueOpenerById[arch.id] = baseOpener;
+    const openerText =
+      this.activeEvent && Math.random() < 0.55
+        ? `${baseOpener} Bu arada duydun mu: ${this.activeEvent.title}`
+        : baseOpener;
     const curDist = getDistrictAtPosition(this.playerX, this.playerZ).name;
 
     const chatHistory: Array<{ sender: 'driver' | 'passenger'; text: string }> = [
@@ -1221,6 +1522,9 @@ export class GameSimulation {
           usedReplyKeys: usedKeys,
           pendingQuestionTopic: pendingTopic,
           history: chatHistory,
+          eventTitle: this.activeEvent?.title,
+          driverAge: this.getEffectiveDriverAge(),
+          driverRating: this.getActiveCareerRating().rating,
         });
         if (res.topicTag && !sessionTopics.includes(res.topicTag)) sessionTopics.push(res.topicTag);
         if (res.replyKey) usedKeys.push(res.replyKey);
@@ -1347,6 +1651,38 @@ export class GameSimulation {
     return updated.statusLabel;
   }
 
+  private applyFareNegotiationAction(ride: ActiveRide, action: FareNegotiationAction): string {
+    const neg = ride.negotiation;
+    if (!neg) return '';
+    if (action.outcome === 'accept_offer' || action.outcome === 'counter_fair') {
+      const agreed = Math.max(45, Math.round(action.agreedFare ?? neg.counterFare));
+      neg.status = 'agreed';
+      neg.agreedFare = agreed;
+      ride.fixedFare = agreed;
+      ride.estimatedFare = agreed;
+      if (ride.career === 'taxi') {
+        ride.meterFare = agreed;
+      }
+      this.pushHudSnapshot();
+      return `Anlaşılan Ücret: ₺${agreed}`;
+    }
+    if (action.outcome === 'use_meter') {
+      neg.status = 'meter';
+      neg.agreedFare = neg.originalFare;
+      return ride.career === 'tag' ? `Uygulama Tarifesi: ₺${neg.originalFare}` : 'Taksimetre Açıldı';
+    }
+    neg.status = 'declined';
+    neg.agreedFare = neg.originalFare;
+    return `Normal Tarife: ₺${neg.originalFare}`;
+  }
+
+  private shouldTriggerFareNegotiation(ride: ActiveRide, seed: number): boolean {
+    if (ride.storyId || ride.missionKind === 'lost_item' || ride.negotiation) return false;
+    if (this.ridesSinceNegotiation < 2) return false;
+    if (ride.estimatedFare < 85) return false;
+    return Math.abs(seed) % 10 < 4; // ~40% of eligible rides after cooldown (non-repetitive!)
+  }
+
   openInRideDialogue(options?: { autoGreeting?: boolean; initialGreetingText?: string }): void {
     if (this.dialogueActive) return;
     if (!this.activeRide || this.activeRide.phase !== 'carrying') {
@@ -1379,7 +1715,46 @@ export class GameSimulation {
         );
       const memory = this.profile.conversationMemory[arch.id];
       const baseLine = buildReturningGreeting(arch, memory, rawWelcome);
-      if (!activeStory && !ride.passengerRequest && Math.abs(reqSeed) % 10 < 7) {
+      const eventOpener =
+        !activeStory && ride.missionKind && ride.missionKind !== 'standard'
+          ? buildEventRideOpener(ride.missionKind, arch, {
+              destinationName: destName,
+              eventTitle: this.activeEvent?.title,
+              driverAge: this.getEffectiveDriverAge(),
+              memory,
+              seed: reqSeed,
+            })
+          : null;
+
+      if (this.shouldTriggerFareNegotiation(ride, reqSeed)) {
+        this.ridesSinceNegotiation = 0;
+        const neg = createFareNegotiation(arch, {
+          originalFare: ride.estimatedFare,
+          career: this.career,
+          destinationName: destName,
+          driverAge: this.getEffectiveDriverAge(),
+          memory,
+          seed: reqSeed,
+        });
+        ride.negotiation = neg;
+        initialText = `${baseLine} ${neg.promptText}`;
+        initialChoices = buildNegotiationChoices(neg, arch, {
+          career: this.career,
+          driverAge: this.getEffectiveDriverAge(),
+          memory,
+        });
+        ride.pendingQuestionTopic = 'negotiation';
+      } else if (eventOpener) {
+        initialText = `${baseLine} ${eventOpener.prompt}`;
+        initialChoices = buildContextualChoices(eventOpener.topic, arch, {
+          destinationName: destName,
+          career: this.career,
+          seed: reqSeed,
+          driverAge: this.getEffectiveDriverAge(),
+          memory,
+        });
+        ride.pendingQuestionTopic = eventOpener.topic;
+      } else if (!activeStory && !ride.passengerRequest && Math.abs(reqSeed) % 10 < 7) {
         const req = this.attachOrganicPassengerRequest(ride, arch, reqSeed);
         initialText = `${baseLine} ${req.promptText}`;
         initialChoices = req.choices;
@@ -1402,6 +1777,10 @@ export class GameSimulation {
         ride.pendingQuestionTopic = greetTopic;
       }
       ride.chatHistory.push({ sender: 'passenger', text: initialText });
+    } else if (ride.missionKind === 'lost_item' && ride.lostItem) {
+      initialText = `Arka koltukta ${ride.archetype.name} yolcusunun unuttuğu ${ride.lostItem.label} duruyor! ${destName} buluşma noktasına sağ salim ulaştıralım.`;
+      initialChoices = [];
+      ride.pendingQuestionTopic = 'lost_item';
     } else if (cabin.quietRide) {
       // Respect active quiet-ride request without inventing new topics or nagging prompts
       initialText = 'Sakin sakin dinleniyorum kaptan, yolun açık olsun.';
@@ -1455,14 +1834,25 @@ export class GameSimulation {
         lastPassenger?.text ??
         formatDistrictText(arch.greetings[0], ride.dropoffDistrict);
       const resumeTopic =
-        ride.passengerRequest?.status === 'pending'
+        ride.negotiation?.status === 'pending'
+          ? 'negotiation'
+          : ride.passengerRequest?.status === 'pending'
           ? `req_${ride.passengerRequest.type}`
           : ride.pendingQuestionTopic || inferTopicFromPassengerText(initialText, 'ankara');
-      initialChoices = buildContextualChoices(resumeTopic, arch, {
-        destinationName: destName,
-        career: this.career,
-        seed: ride.chattedCount * 17 + arch.name.length * 5,
-      });
+      initialChoices =
+        resumeTopic === 'negotiation' && ride.negotiation
+          ? buildNegotiationChoices(ride.negotiation, arch, {
+              career: this.career,
+              driverAge: this.getEffectiveDriverAge(),
+              memory: this.profile.conversationMemory[arch.id],
+            })
+          : buildContextualChoices(resumeTopic, arch, {
+              destinationName: destName,
+              career: this.career,
+              seed: ride.chattedCount * 17 + arch.name.length * 5,
+              driverAge: this.getEffectiveDriverAge(),
+              memory: this.profile.conversationMemory[arch.id],
+            });
     }
 
     this.dialogueActive = true;
@@ -1507,7 +1897,9 @@ export class GameSimulation {
         ride.topicsAsked++;
         ride.chattedCount++;
         ride.satisfaction = Math.max(15, Math.min(100, ride.satisfaction + choice.satisfactionDelta));
-        const cabinTag = choice.requestAction
+        const cabinTag = choice.negotiationAction
+          ? this.applyFareNegotiationAction(ride, choice.negotiationAction)
+          : choice.requestAction
           ? this.applyRideRequestAction(ride, choice.requestAction)
           : undefined;
         ride.chatHistory!.push({ sender: 'driver', text: choice.label });
@@ -1558,9 +1950,16 @@ export class GameSimulation {
           history: ride.chatHistory,
           cabinState: this.ensureCabinState(ride),
           activeRequest: ride.passengerRequest,
+          negotiation: ride.negotiation,
+          missionKind: ride.missionKind,
+          eventTitle: this.activeEvent?.title,
+          lostItem: ride.lostItem,
+          driverRating: this.getActiveCareerRating().rating,
           driverAge: this.getEffectiveDriverAge(),
         });
-        const cabinTag = res.requestAction
+        const cabinTag = res.negotiationAction
+          ? this.applyFareNegotiationAction(ride, res.negotiationAction)
+          : res.requestAction
           ? this.applyRideRequestAction(ride, res.requestAction)
           : res.matchedLearned
           ? 'Özel cevap'
@@ -1572,7 +1971,9 @@ export class GameSimulation {
           ride.usedReplyKeys!.push(res.replyKey);
         }
         const nextTopic =
-          ride.passengerRequest?.status === 'pending' && !res.requestAction
+          ride.negotiation?.status === 'pending' && !res.negotiationAction
+            ? 'negotiation'
+            : ride.passengerRequest?.status === 'pending' && !res.requestAction
             ? `req_${ride.passengerRequest.type}`
             : res.followUpTopic ?? inferTopicFromPassengerText(res.reply, 'ankara');
         ride.pendingQuestionTopic = nextTopic;
@@ -1589,10 +1990,18 @@ export class GameSimulation {
         session.choices =
           res.followUpChoices && res.followUpChoices.length > 0 && !(ride.passengerRequest?.status === 'pending' && !res.requestAction)
             ? res.followUpChoices
+            : nextTopic === 'negotiation' && ride.negotiation
+            ? buildNegotiationChoices(ride.negotiation, arch, {
+                career: this.career,
+                driverAge: this.getEffectiveDriverAge(),
+                memory: this.profile.conversationMemory[arch.id],
+              })
             : buildContextualChoices(nextTopic, arch, {
                 destinationName: destName,
                 career: this.career,
                 seed: ride.chattedCount * 19 + 5,
+                driverAge: this.getEffectiveDriverAge(),
+                memory: this.profile.conversationMemory[arch.id],
               });
         session.awaitingContinue = false;
         speakTurkish(res.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
@@ -1619,6 +2028,51 @@ export class GameSimulation {
     this.callbacks.onTagOffersChanged([...this.tagOffers]);
 
     sound.playCash();
+
+    // Lost-item return offer in TAG mode: item is already in the back seat, drive straight to return it!
+    if (offer.missionKind === 'lost_item' && offer.lostItem) {
+      this.waitingPassengers = [];
+      this.activeRide = {
+        uid: offer.id,
+        archetype: offer.archetype,
+        career: 'tag',
+        pickupDistrict: offer.pickupDistrict,
+        dropoffDistrict: offer.dropoffDistrict,
+        pickupX: this.playerX,
+        pickupZ: this.playerZ,
+        dropoffX: offer.dropoffX,
+        dropoffZ: offer.dropoffZ,
+        phase: 'carrying',
+        distanceKm: offer.tripDistanceKm,
+        estimatedFare: offer.lostItem.rewardAmount,
+        meterFare: offer.lostItem.rewardAmount,
+        fixedFare: offer.lostItem.rewardAmount,
+        satisfaction: 95,
+        startTime: this.elapsedSec,
+        topicsAsked: 0,
+        chattedCount: 0,
+        sessionTopics: ['lost_item'],
+        missionKind: 'lost_item',
+        missionLabel: offer.missionLabel,
+        lostItem: offer.lostItem,
+        verified: true,
+        greetingDialogShown: true,
+        estimatedArrivalSec: computeFairArrivalSeconds(offer.tripDistanceKm) + 25,
+        elapsedRideSec: 0,
+        delayWarningShown: false,
+        crashCount: 0,
+        hardBrakeCount: 0,
+      };
+      this.updateNavigationRoute(true);
+      const dropName = getDistrictById(offer.dropoffDistrict).name;
+      this.callbacks.onToast(
+        `📦 ${offer.lostItem.label} iadesi kabul edildi! ${offer.archetype.name} (${dropName}) konumuna teslim et (Ödül ₺${offer.lostItem.rewardAmount}).`,
+        'gold'
+      );
+      this.pushHudSnapshot();
+      return;
+    }
+
     // Place the single pickup passenger at the TAG pickup curb & clear any stray street sprites
     this.waitingPassengers = [
       {
@@ -1634,6 +2088,9 @@ export class GameSimulation {
         estimatedFare: offer.guaranteedFare,
         spawnTime: this.elapsedSec,
         wavePhase: 0,
+        missionKind: offer.missionKind,
+        missionLabel: offer.missionLabel,
+        eventContextId: offer.eventContextId,
         storyId: offer.storyId,
         storyChapter: offer.storyChapter,
       },
@@ -1658,11 +2115,15 @@ export class GameSimulation {
       topicsAsked: 0,
       chattedCount: 0,
       sessionTopics: [],
+      missionKind: offer.missionKind,
       missionLabel: offer.missionLabel,
+      eventContextId: offer.eventContextId,
       storyId: offer.storyId,
       storyChapter: offer.storyChapter,
       verificationCode: generateFictionalTagCode(),
       verified: false,
+      crashCount: 0,
+      hardBrakeCount: 0,
     };
 
     this.updateNavigationRoute(true);
@@ -1800,10 +2261,13 @@ export class GameSimulation {
         topicsAsked: 0,
         chattedCount: 0,
         sessionTopics: pickedTopics,
-        missionKind: wpStory?.chapter.missionKind,
-        missionLabel: wpStory ? `★ ${wpStory.chapter.title}` : undefined,
+        missionKind: wpStory?.chapter.missionKind ?? wp.missionKind,
+        missionLabel: wpStory ? `★ ${wpStory.chapter.title}` : wp.missionLabel,
+        eventContextId: wp.eventContextId,
         storyId: wp.storyId,
         storyChapter: wp.storyChapter,
+        crashCount: 0,
+        hardBrakeCount: 0,
         estimatedArrivalSec: computeFairArrivalSeconds(wp.distanceKm),
         elapsedRideSec: 0,
         delayWarningShown: false,
@@ -2909,36 +3373,68 @@ export class GameSimulation {
   private createPassengerAtAnchor(
     anchor: SidewalkAnchor,
     fromStand = false,
-    forcedMission?: 'standard' | 'airport' | 'hotel',
+    forcedMission?: MissionKind,
     forcedStory?: ReturnType<typeof getNextPendingStoryChapter>
   ): WaitingPassenger {
     let storyPick = forcedStory ?? null;
     if (!storyPick && !forcedMission) {
       const hasWaitingStory = this.waitingPassengers.some((w) => Boolean(w.storyId));
       const hasActiveStory = Boolean(this.activeRide?.storyId);
-      if (!hasWaitingStory && !hasActiveStory && Math.random() < 0.24) {
+      if (!hasWaitingStory && !hasActiveStory && Math.random() < 0.22) {
         storyPick = getNextPendingStoryChapter(this.profile.storyProgress, false);
       }
     }
 
-    const missionKind: 'standard' | 'airport' | 'hotel' =
+    const activeEventMission = this.missionKindFromActiveEvent();
+    const missionKind: MissionKind =
       storyPick?.chapter.missionKind ??
       forcedMission ??
-      (Math.random() < 0.16 ? 'airport' : Math.random() < 0.24 ? 'hotel' : 'standard');
+      (activeEventMission && Math.random() < 0.45
+        ? activeEventMission
+        : Math.random() < 0.14
+        ? 'airport'
+        : Math.random() < 0.22
+        ? 'hotel'
+        : 'standard');
 
-    // Arab tourist Tarık Bey frequently requests Hotel & Esenboğa Airport transfers!
+    // Match specialized authentic Ankara passengers to live city events!
     const arabTourist = PASSENGER_ARCHETYPES.find((a) => a.id === 'arab_tourist_tarik');
-    const arch = storyPick
-      ? storyPick.story.archetype
-      : arabTourist && (missionKind === 'airport' || missionKind === 'hotel') && Math.random() < 0.42
-      ? arabTourist
-      : this.pickDistinctArchetype();
+    const agFan = PASSENGER_ARCHETYPES.find((a) => a.id === 'ag_taraftar_serkan');
+    const gbFan = PASSENGER_ARCHETYPES.find((a) => a.id === 'gb_taraftar_deniz');
+    const eventGuest = PASSENGER_ARCHETYPES.find((a) => a.id === 'etkinlik_selin');
+
+    let arch: PassengerArchetype;
+    if (storyPick) {
+      arch = storyPick.story.archetype;
+    } else if (missionKind === 'matchday' && (agFan || gbFan) && Math.random() < 0.72) {
+      const team = this.activeEvent?.teamTag;
+      if (team === 'ankaragucu' && agFan) arch = agFan;
+      else if (team === 'genclerbirligi' && gbFan) arch = gbFan;
+      else arch = Math.random() < 0.5 && agFan ? agFan : gbFan ?? this.pickDistinctArchetype();
+    } else if ((missionKind === 'wedding' || missionKind === 'concert') && eventGuest && Math.random() < 0.45) {
+      arch = eventGuest;
+    } else if (arabTourist && (missionKind === 'airport' || missionKind === 'hotel') && Math.random() < 0.42) {
+      arch = arabTourist;
+    } else {
+      arch = this.pickDistinctArchetype();
+    }
 
     let dropoffDistrict: DistrictId;
     let dropAnchor: SidewalkAnchor;
 
     const airportAnchor = this.anchors.find((a) => a.landmarkId === 'lm_esenboga' || a.district === 'esenboga');
     const hotelDistricts: DistrictId[] = ['cankaya', 'tunali', 'kizilay', 'gaziosmanpasa'];
+    const stadiumDistricts: DistrictId[] = ['eryaman', 'ulus'];
+    const weddingDistricts: DistrictId[] = ['cankaya', 'tunali', 'kecioren', 'gaziosmanpasa'];
+    const concertDistricts: DistrictId[] = ['sihhiye', 'ulus', 'kizilay', 'cankaya'];
+    const holidayDistricts: DistrictId[] = ['asti', 'gar', 'kizilay', 'anitkabir', 'cankaya'];
+
+    const pickAnchorInDistricts = (districts: DistrictId[]): SidewalkAnchor => {
+      const pool = this.anchors.filter(
+        (a) => districts.includes(a.district) && a.district !== anchor.district && Math.hypot(a.x - anchor.x, a.z - anchor.z) > 105
+      );
+      return pool[Math.floor(Math.random() * pool.length)] ?? this.anchors[0];
+    };
 
     if (storyPick) {
       dropoffDistrict = storyPick.chapter.dropoffDistrict;
@@ -2954,11 +3450,20 @@ export class GameSimulation {
     } else if (missionKind === 'airport' && airportAnchor && anchor.district !== 'esenboga') {
       dropAnchor = airportAnchor;
       dropoffDistrict = 'esenboga';
+    } else if (missionKind === 'matchday') {
+      dropAnchor = pickAnchorInDistricts(stadiumDistricts);
+      dropoffDistrict = dropAnchor.district;
+    } else if (missionKind === 'wedding') {
+      dropAnchor = pickAnchorInDistricts(weddingDistricts);
+      dropoffDistrict = dropAnchor.district;
+    } else if (missionKind === 'concert') {
+      dropAnchor = pickAnchorInDistricts(concertDistricts);
+      dropoffDistrict = dropAnchor.district;
+    } else if (missionKind === 'holiday') {
+      dropAnchor = pickAnchorInDistricts(holidayDistricts);
+      dropoffDistrict = dropAnchor.district;
     } else if (missionKind === 'hotel') {
-      const hotelPool = this.anchors.filter(
-        (a) => hotelDistricts.includes(a.district) && a.district !== anchor.district && Math.hypot(a.x - anchor.x, a.z - anchor.z) > 110
-      );
-      dropAnchor = hotelPool[Math.floor(Math.random() * hotelPool.length)] ?? this.anchors[0];
+      dropAnchor = pickAnchorInDistricts(hotelDistricts);
       dropoffDistrict = dropAnchor.district;
     } else {
       const useLandmarkDest = Math.random() < 0.34;
@@ -2991,11 +3496,31 @@ export class GameSimulation {
     const rushMult = this.isRushHour() ? 1.18 : 1;
     const weatherMult = this.weather === 'rain' ? 1.15 : 1;
     const touristMult = arch.isTourist || arch.isVip ? 1.3 : 1;
-    const missionMult = missionKind === 'airport' ? 1.45 : missionKind === 'hotel' ? 1.25 : 1;
+    const missionMult =
+      missionKind === 'airport'
+        ? 1.45
+        : missionKind === 'matchday'
+        ? 1.32
+        : missionKind === 'wedding' || missionKind === 'concert' || missionKind === 'holiday' || missionKind === 'hotel'
+        ? 1.25
+        : 1;
     // Rebalanced +25% passenger fares so Taxi & TAG careers are genuinely rewarding and profitable!
     const estimatedFare = Math.round(
       (52 + distanceKm * 43 * distDef.fareMultiplier) * eventMult * rushMult * weatherMult * touristMult * missionMult
     );
+
+    const autoMissionLabel =
+      missionKind === 'matchday'
+        ? '⚽ Maç Günü Seferi'
+        : missionKind === 'wedding'
+        ? '💍 Düğün Transferi'
+        : missionKind === 'concert'
+        ? '🎵 Konser Transferi'
+        : missionKind === 'holiday'
+        ? '🇹🇷 Bayram & Tatil Seferi'
+        : missionKind === 'airport'
+        ? '✈️ Esenboğa Transferi'
+        : undefined;
 
     return {
       uid: `wp_${this.nextEntityId++}`,
@@ -3011,6 +3536,9 @@ export class GameSimulation {
       spawnTime: this.elapsedSec,
       wavePhase: Math.random() * Math.PI * 2,
       fromStand,
+      missionKind,
+      missionLabel: autoMissionLabel,
+      eventContextId: this.activeEvent?.id,
       storyId: storyPick?.story.id,
       storyChapter: storyPick?.chapter.chapter,
     };
@@ -3101,7 +3629,9 @@ export class GameSimulation {
         durationMs,
         storyId: wp.storyId,
         storyChapter: wp.storyChapter,
-        missionLabel: wpStoryMeta ? `★ ${wpStoryMeta.chapter.title}` : undefined,
+        missionKind: wp.missionKind,
+        missionLabel: wpStoryMeta ? `★ ${wpStoryMeta.chapter.title}` : wp.missionLabel,
+        eventContextId: wp.eventContextId,
       });
       added++;
     }
@@ -3131,6 +3661,49 @@ export class GameSimulation {
     if (this.incomingRadioCall && nowMs >= this.incomingRadioCall.expiresAt) {
       this.incomingRadioCall = null;
       this.pushHudSnapshot();
+    }
+
+    // Trigger pending Lost-Property mission cleanly once player is free!
+    if (
+      this.pendingLostItem &&
+      !this.activeRide &&
+      !this.dialogueActive &&
+      this.elapsedSec >= this.pendingLostItem.triggerAtSec
+    ) {
+      if (this.career === 'taxi' && !this.incomingRadioCall) {
+        this.generateIncomingTaxiRadioCall(false);
+      } else if (this.career === 'tag') {
+        const pending = this.pendingLostItem;
+        this.pendingLostItem = null;
+        const distKm = Math.max(0.5, worldDistToKm(Math.hypot(pending.dropX - this.playerX, pending.dropZ - this.playerZ)));
+        this.tagOffers.unshift({
+          id: `tag_lost_${this.nextEntityId++}`,
+          archetype: pending.arch,
+          pickupDistrict: pending.dropDistrict,
+          dropoffDistrict: pending.dropDistrict,
+          pickupX: this.playerX,
+          pickupZ: this.playerZ,
+          dropoffX: pending.dropX,
+          dropoffZ: pending.dropZ,
+          pickupDistanceKm: 0,
+          tripDistanceKm: distKm,
+          guaranteedFare: pending.item.rewardAmount,
+          surgeMultiplier: 1.0,
+          pricingKind: 'sabit',
+          rating: 5.0,
+          expiresAt: performance.now() + 55000,
+          durationMs: 55000,
+          missionKind: 'lost_item',
+          missionLabel: `📦 Unutulan ${pending.item.label} İadesi`,
+          lostItem: pending.item,
+        });
+        sound.playPhonePing();
+        this.callbacks.onTagOffersChanged([...this.tagOffers]);
+        this.callbacks.onToast(
+          `📦 ${pending.arch.name} arka koltukta ${pending.item.label.toLocaleLowerCase('tr-TR')} unutmuş! TAG telefonundan iade et (+₺${pending.item.rewardAmount}).`,
+          'gold'
+        );
+      }
     }
 
     // Periodically generate incoming Taxi Stand radio calls when free in Taxi mode!
@@ -3385,7 +3958,45 @@ export class GameSimulation {
       let fullWelcome = '';
       let welcomeChoices: DialogueChoice[] = [];
       let welcomeTopic = 'greeting';
-      if (!ride.storyId && !ride.passengerRequest && Math.abs(tagSeed) % 10 < 7) {
+      const tagEventOpener =
+        !ride.storyId && ride.missionKind && ride.missionKind !== 'standard'
+          ? buildEventRideOpener(ride.missionKind, arch, {
+              destinationName: destName,
+              eventTitle: this.activeEvent?.title,
+              driverAge,
+              memory,
+              seed: tagSeed,
+            })
+          : null;
+      if (this.shouldTriggerFareNegotiation(ride, tagSeed)) {
+        this.ridesSinceNegotiation = 0;
+        const neg = createFareNegotiation(arch, {
+          originalFare: ride.fixedFare,
+          career: 'tag',
+          destinationName: destName,
+          driverAge,
+          memory,
+          seed: tagSeed,
+        });
+        ride.negotiation = neg;
+        fullWelcome = `${welcomeReply} ${neg.promptText}`;
+        welcomeChoices = buildNegotiationChoices(neg, arch, {
+          career: 'tag',
+          driverAge,
+          memory,
+        });
+        welcomeTopic = 'negotiation';
+      } else if (tagEventOpener) {
+        fullWelcome = `${welcomeReply} ${tagEventOpener.prompt}`;
+        welcomeChoices = buildContextualChoices(tagEventOpener.topic, arch, {
+          destinationName: destName,
+          career: 'tag',
+          seed: tagSeed,
+          driverAge,
+          memory,
+        });
+        welcomeTopic = tagEventOpener.topic;
+      } else if (!ride.storyId && !ride.passengerRequest && Math.abs(tagSeed) % 10 < 7) {
         const req = this.attachOrganicPassengerRequest(ride, arch, tagSeed);
         fullWelcome = `${welcomeReply} ${req.promptText}`;
         welcomeChoices = req.choices;
@@ -3397,6 +4008,8 @@ export class GameSimulation {
           destinationName: destName,
           career: 'tag',
           seed: tagSeed,
+          driverAge,
+          memory,
         });
       }
       ride.pendingQuestionTopic = welcomeTopic;
@@ -3493,7 +4106,9 @@ export class GameSimulation {
           ride.topicsAsked++;
           ride.chattedCount++;
           ride.satisfaction = Math.max(15, Math.min(100, ride.satisfaction + choice.satisfactionDelta));
-          const cabinTag = choice.requestAction
+          const cabinTag = choice.negotiationAction
+            ? this.applyFareNegotiationAction(ride, choice.negotiationAction)
+            : choice.requestAction
             ? this.applyRideRequestAction(ride, choice.requestAction)
             : undefined;
           ride.chatHistory!.push({ sender: 'driver', text: choice.label });
@@ -3621,14 +4236,22 @@ export class GameSimulation {
             history: ride.chatHistory,
             cabinState: this.ensureCabinState(ride),
             activeRequest: ride.passengerRequest,
+            negotiation: ride.negotiation,
+            missionKind: ride.missionKind,
+            eventTitle: this.activeEvent?.title,
+            driverAge,
           });
-          const cabinTag = res.requestAction
+          const cabinTag = res.negotiationAction
+            ? this.applyFareNegotiationAction(ride, res.negotiationAction)
+            : res.requestAction
             ? this.applyRideRequestAction(ride, res.requestAction)
             : undefined;
           if (res.topicTag && !ride.sessionTopics.includes(res.topicTag)) ride.sessionTopics.push(res.topicTag);
           if (res.replyKey) ride.usedReplyKeys!.push(res.replyKey);
           const nextTagFreeTopic =
-            ride.passengerRequest?.status === 'pending' && !res.requestAction
+            ride.negotiation?.status === 'pending' && !res.negotiationAction
+              ? 'negotiation'
+              : ride.passengerRequest?.status === 'pending' && !res.requestAction
               ? `req_${ride.passengerRequest.type}`
               : res.followUpTopic ?? inferTopicFromPassengerText(res.reply, 'ankara');
           ride.pendingQuestionTopic = nextTagFreeTopic;
@@ -3644,10 +4267,18 @@ export class GameSimulation {
           session.choices =
             res.followUpChoices && res.followUpChoices.length > 0 && !(ride.passengerRequest?.status === 'pending' && !res.requestAction)
               ? res.followUpChoices
+              : nextTagFreeTopic === 'negotiation' && ride.negotiation
+              ? buildNegotiationChoices(ride.negotiation, arch, {
+                  career: 'tag',
+                  driverAge,
+                  memory,
+                })
               : buildContextualChoices(nextTagFreeTopic, arch, {
                   destinationName: destName,
                   career: 'tag',
                   seed: ride.chattedCount * 23 + 11,
+                  driverAge,
+                  memory,
                 });
           speakTurkish(res.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
           this.callbacks.onOpenDialogue({ ...session });
@@ -3682,6 +4313,9 @@ export class GameSimulation {
     storyRewardMoney: number;
     storyToast?: string;
     farewellLine: string;
+    rideStars: number;
+    reviewLine: string;
+    lostItem?: LostItemInfo;
   }): void {
     const {
       arch,
@@ -3695,35 +4329,41 @@ export class GameSimulation {
       storyRewardMoney,
       storyToast,
       farewellLine,
+      rideStars,
+      reviewLine,
+      lostItem,
     } = params;
     this.dialogueActive = true;
     this.clearInputs();
     this.playerSpeed = 0;
 
-    const mood: PortraitMood = satisfaction >= 75 ? 'happy' : satisfaction >= 48 ? 'neutral' : 'annoyed';
-    const satLabel =
-      satisfaction >= 75
-        ? `Teşekkür & Bol Bahşiş (+₺${tip})`
-        : wasDelayed
-        ? `Gecikme Şikayeti (Bahşiş ₺${tip})`
-        : satisfaction >= 48
-        ? `Keyifli Varış (Bahşiş +₺${tip})`
-        : `Sürüş Şikayeti (Bahşiş ₺${tip})`;
+    const mood: PortraitMood = lostItem || satisfaction >= 75 ? 'happy' : satisfaction >= 48 ? 'neutral' : 'annoyed';
+    const satLabel = lostItem
+      ? `📦 ${lostItem.label} İadesi Ödülü (+₺${totalPay})`
+      : satisfaction >= 75
+      ? `Teşekkür & Bol Bahşiş (+₺${tip})`
+      : wasDelayed
+      ? `Gecikme Şikayeti (Bahşiş ₺${tip})`
+      : satisfaction >= 48
+      ? `Keyifli Varış (Bahşiş +₺${tip})`
+      : `Sürüş Şikayeti (Bahşiş ₺${tip})`;
     const storyLine = storyRewardMoney > 0 && storyToast ? ` · ${storyToast}` : '';
     const careerTag = career === 'tag' ? 'TAG şoförü' : '06 taksici';
     const driverAge = this.getEffectiveDriverAge();
     const memory = this.profile.conversationMemory[arch.id];
     const pAddr = resolvePassengerAddressToDriver(arch, driverAge, memory);
     const dAddr = resolveDriverAddressToPassenger(arch, driverAge, memory);
+    const starBadge = `★ ${rideStars.toFixed(1)}/5`;
 
-    const ankaraFarewell =
-      satisfaction >= 75
-        ? `${farewellLine} Helal olsun ${careerTag}, eline koluna sağlık ${pAddr}! (Ücret ₺${Math.round(baseFare)} + Bahşiş ₺${tip})`
-        : wasDelayed
-        ? `Valla ${pAddr} biraz geciktik, işim az aksadı ama sağ salim geldik. ${farewellLine} (Toplam ₺${totalPay})`
-        : satisfaction >= 48
-        ? `${farewellLine} Eyvallah ${pAddr}, hayırlı işler bol kazançlar! (Toplam ₺${totalPay})`
-        : `Aman ${pAddr}, Kızılay ayazında bile bu kadar sarsılmadım! ${farewellLine} (Toplam ₺${totalPay})`;
+    const ankaraFarewell = lostItem
+      ? `Allah razı olsun ${pAddr}! ${lostItem.label} emanetimi eksiksiz getirdin — gerçek Ankara esnafısın! Şu ₺${totalPay} helali hoş olsun, benden sana tam 5 yıldız!`
+      : satisfaction >= 75
+      ? `${farewellLine} Helal olsun ${careerTag}, eline koluna sağlık ${pAddr}! (Ücret ₺${Math.round(baseFare)} + Bahşiş ₺${tip} · ${starBadge})`
+      : wasDelayed
+      ? `Valla ${pAddr} biraz geciktik, işim az aksadı ama sağ salim geldik. ${farewellLine} (Toplam ₺${totalPay} · ${starBadge})`
+      : satisfaction >= 48
+      ? `${farewellLine} Eyvallah ${pAddr}, hayırlı işler bol kazançlar! (Toplam ₺${totalPay} · ${starBadge})`
+      : `Aman ${pAddr}, Kızılay ayazında bile bu kadar sarsılmadım! ${farewellLine} (Toplam ₺${totalPay} · ${starBadge})`;
 
     const farewellHistory: Array<{ sender: 'driver' | 'passenger'; text: string }> = [
       { sender: 'passenger', text: ankaraFarewell },
@@ -3773,13 +4413,15 @@ export class GameSimulation {
 
     const session: DialogueSession = {
       kind: 'in_ride',
-      locationCaption: `VARIŞ: ${destName.toLocaleUpperCase('tr-TR')} · +₺${totalPay + storyRewardMoney}`,
+      locationCaption: lostItem
+        ? `📦 EMANET TESLİM: ${destName.toLocaleUpperCase('tr-TR')} · +₺${totalPay}`
+        : `VARIŞ: ${destName.toLocaleUpperCase('tr-TR')} · +₺${totalPay + storyRewardMoney}`,
       speakerName: arch.name,
       speakerPortrait: arch.portrait,
       speakerMood: mood,
       driverMood: satisfaction >= 48 ? 'happy' : 'neutral',
       text: ankaraFarewell,
-      subInfo: `${satLabel} · Memnuniyet: %${Math.round(satisfaction)}${storyLine}`,
+      subInfo: `${starBadge} · ${satLabel} · "${reviewLine}"${storyLine}`,
       choices,
       chatHistory: [...farewellHistory],
       allowFreeChat: true,
@@ -3834,10 +4476,14 @@ export class GameSimulation {
     const veh = this.getActiveVehicle();
     const destName = getDistrictById(ride.dropoffDistrict).name;
 
-    const baseFare =
-      ride.career === 'taxi'
-        ? Math.max(ride.estimatedFare * 0.8, Math.round(ride.meterFare))
-        : ride.fixedFare;
+    const isLostItemReturn = ride.missionKind === 'lost_item' && Boolean(ride.lostItem);
+    const baseFare = isLostItemReturn
+      ? ride.lostItem!.rewardAmount
+      : ride.negotiation?.status === 'agreed' && ride.negotiation.agreedFare
+      ? ride.negotiation.agreedFare
+      : ride.career === 'taxi'
+      ? Math.max(ride.estimatedFare * 0.8, Math.round(ride.meterFare))
+      : ride.fixedFare;
 
     const satFactor = Math.max(0, (ride.satisfaction - 42) / 58);
     const chatBonus =
@@ -3847,7 +4493,10 @@ export class GameSimulation {
     // Generous smooth & safe driving tip bonus + passenger cabin request fulfillment/decline impact!
     const isSmoothDrive = (ride.crashCount ?? 0) === 0 && ride.satisfaction >= 66;
     const smoothTipBonus = isSmoothDrive
-      ? baseFare * (ride.missionKind === 'airport' || ride.missionKind === 'hotel' ? 0.24 : 0.16)
+      ? baseFare *
+        (ride.missionKind === 'airport' || ride.missionKind === 'hotel' || ride.missionKind === 'matchday'
+          ? 0.24
+          : 0.16)
       : 0;
     let requestTipDelta = 0;
     let requestFarewellNote = '';
@@ -3877,19 +4526,34 @@ export class GameSimulation {
       requestTipDelta = -baseFare * 0.05;
     }
 
-    const rawTip =
-      Math.max(0, baseFare * 0.28 * satFactor + chatBonus + smoothTipBonus + requestTipDelta) *
-      ride.archetype.tipGenerosity *
-      (1 + veh.tipBonus);
+    const rawTip = isLostItemReturn
+      ? 0
+      : Math.max(0, baseFare * 0.28 * satFactor + chatBonus + smoothTipBonus + requestTipDelta) *
+        ride.archetype.tipGenerosity *
+        (1 + veh.tipBonus);
     const tip = Math.round(Math.max(0, rawTip));
     const totalPay = Math.round(baseFare + tip);
 
     this.profile.money += totalPay;
     this.profile.totalEarned += totalPay;
     this.sessionEarned += totalPay;
+    this.sessionTips += tip;
     this.tripsCompleted++;
+    this.ridesSinceNegotiation++;
+    if (isLostItemReturn) {
+      this.sessionLostItemsReturned++;
+      this.profile.lostItemsReturned = (this.profile.lostItemsReturned ?? 0) + 1;
+      this.ridesSinceLostItem = 0;
+    } else {
+      this.ridesSinceLostItem++;
+      if (ride.missionKind && ride.missionKind !== 'standard') {
+        this.sessionSpecialRides++;
+      }
+    }
 
-    const xpGain = 35 + Math.round(ride.distanceKm * 12) + (ride.chattedCount > 0 ? 15 : 0);
+    const xpGain = isLostItemReturn
+      ? 55
+      : 35 + Math.round(ride.distanceKm * 12) + (ride.chattedCount > 0 ? 15 : 0);
     const prevLevel = this.profile.tagLevel;
     this.profile.xp += xpGain;
 
@@ -3926,13 +4590,66 @@ export class GameSimulation {
       lastTip: tip,
     };
 
-    const repDelta = ride.satisfaction >= 78 ? 0.06 : ride.satisfaction < 45 ? -0.08 : 0.02;
+    const wasDelayed = Boolean(
+      ride.estimatedArrivalSec && (ride.elapsedRideSec ?? 0) > ride.estimatedArrivalSec + 3
+    );
+    const starEval = computeRideStarRating({
+      satisfaction: ride.satisfaction,
+      crashCount: ride.crashCount ?? 0,
+      hardBrakeCount: ride.hardBrakeCount ?? 0,
+      chattedCount: ride.chattedCount,
+      wasDelayed,
+      requestStatus: ride.passengerRequest?.status,
+      negotiationStatus: ride.negotiation?.status,
+      isLostItemReturn,
+    });
+    ride.rideStarRating = starEval.stars;
+    this.sessionRatingSum += starEval.stars;
+    this.sessionRatingCount += 1;
+    this.recentReviewNote = `${ride.archetype.name} (★ ${starEval.stars.toFixed(1)}): "${starEval.reviewLine}"`;
+
+    // Smooth persistent 1–5 star weighted rolling average per career (Taxi & TAG strictly isolated!)
     if (ride.career === 'taxi') {
       this.profile.taxiTrips++;
-      this.profile.taxiReputation = Number(Math.max(1, Math.min(5, this.profile.taxiReputation + repDelta)).toFixed(2));
+      const prevCount = this.profile.taxiRatingCount ?? Math.max(0, this.profile.taxiTrips - 1);
+      const weight = Math.min(18, Math.max(2, prevCount));
+      const nextRating = (this.profile.taxiReputation * weight + starEval.stars) / (weight + 1);
+      this.profile.taxiReputation = Number(Math.max(1, Math.min(5, nextRating)).toFixed(2));
+      this.profile.taxiRatingCount = prevCount + 1;
     } else {
       this.profile.tagTrips++;
-      this.profile.tagReputation = Number(Math.max(1, Math.min(5, this.profile.tagReputation + repDelta)).toFixed(2));
+      const prevCount = this.profile.tagRatingCount ?? Math.max(0, this.profile.tagTrips - 1);
+      const weight = Math.min(18, Math.max(2, prevCount));
+      const nextRating = (this.profile.tagReputation * weight + starEval.stars) / (weight + 1);
+      this.profile.tagReputation = Number(Math.max(1, Math.min(5, nextRating)).toFixed(2));
+      this.profile.tagRatingCount = prevCount + 1;
+    }
+
+    // Occasionally schedule a realistic Lost-Property mission (~10s after dropoff, strict anti-repeat cooldown!)
+    if (
+      !isLostItemReturn &&
+      !this.pendingLostItem &&
+      this.tripsCompleted >= 2 &&
+      this.ridesSinceLostItem >= 3 &&
+      Math.random() < 0.34
+    ) {
+      const tpl = LOST_ITEM_TEMPLATES[Math.floor(Math.random() * LOST_ITEM_TEMPLATES.length)];
+      const rewardAmount =
+        tpl.minReward + Math.round((Math.random() * (tpl.maxReward - tpl.minReward)) / 5) * 5;
+      this.pendingLostItem = {
+        triggerAtSec: this.elapsedSec + 10,
+        arch: ride.archetype,
+        item: {
+          kind: tpl.kind,
+          label: tpl.label,
+          rewardAmount,
+          ownerName: ride.archetype.name,
+        },
+        dropDistrict: ride.dropoffDistrict,
+        dropX: ride.dropoffX,
+        dropZ: ride.dropoffZ,
+      };
+      this.ridesSinceLostItem = 0;
     }
 
     this.persistShiftSnapshot();
@@ -3974,10 +4691,6 @@ export class GameSimulation {
     if (this.dialogueActive) {
       this.closeDialogue();
     }
-    const wasDelayed = Boolean(
-      finishedRide.estimatedArrivalSec &&
-        (finishedRide.elapsedRideSec ?? 0) > finishedRide.estimatedArrivalSec + 3
-    );
     this.openFarewellDialogue({
       arch: finishedRide.archetype,
       destName,
@@ -3990,6 +4703,9 @@ export class GameSimulation {
       storyRewardMoney,
       storyToast: completedStory?.chapter.completionToast,
       farewellLine: farewell,
+      rideStars: starEval.stars,
+      reviewLine: starEval.reviewLine,
+      lostItem: finishedRide.lostItem,
     });
   }
 
@@ -4347,8 +5063,8 @@ export class GameSimulation {
       }
     }
 
-    // Balanced NPC traffic (5/7/9 vehicles) across all hours — smooth flow with zero congestion!
-    const baseTraffic = this.difficulty === 'easy' ? 5 : this.difficulty === 'hard' ? 9 : 7;
+    // Balanced NPC traffic (10/14/18 vehicles) across all hours — smooth flow with zero congestion!
+    const baseTraffic = this.difficulty === 'easy' ? 10 : this.difficulty === 'hard' ? 18 : 14;
     if (curHr === 6 && this.lastRushAnnounced !== 'morning') {
       this.lastRushAnnounced = 'morning';
       this.syncTrafficPool(baseTraffic + 1);
@@ -4359,11 +5075,11 @@ export class GameSimulation {
       this.callbacks.onToast('Öğle saatleri: Ankara bulvarları tertemiz!', 'dark');
     } else if (curHr === 17 && this.lastRushAnnounced !== 'evening') {
       this.lastRushAnnounced = 'evening';
-      this.syncTrafficPool(baseTraffic + 1);
+      this.syncTrafficPool(baseTraffic + 2);
       this.callbacks.onToast('Akşam iş çıkışı: Ücretler ve çağrılar hareketlendi!', 'gold');
     } else if (curHr === 21 && this.lastRushAnnounced !== 'night') {
       this.lastRushAnnounced = 'night';
-      this.syncTrafficPool(Math.max(3, baseTraffic - 1));
+      this.syncTrafficPool(Math.max(8, baseTraffic - 2));
       this.callbacks.onToast('Ankara gecesi başladı! Tunalı, Bahçeli ve Esenboğa yolcuları hareketlendi.', 'dark');
     }
   }
@@ -4373,18 +5089,23 @@ export class GameSimulation {
       this.activeEvent = null;
     }
     if (!this.activeEvent && this.elapsedSec >= this.nextEventSec) {
-      const ev = ROAD_EVENTS[Math.floor(Math.random() * ROAD_EVENTS.length)];
-      this.activeEvent = { ...ev, endsAt: this.elapsedSec + 36 };
-      this.nextEventSec = this.elapsedSec + 75;
+      const freshPool = ROAD_EVENTS.filter((e) => !this.recentEventIds.includes(e.id));
+      const pool = freshPool.length > 0 ? freshPool : ROAD_EVENTS;
+      const ev = pool[Math.floor(Math.random() * pool.length)];
+      this.recentEventIds.push(ev.id);
+      if (this.recentEventIds.length > Math.min(4, ROAD_EVENTS.length - 1)) {
+        this.recentEventIds.shift();
+      }
+      this.activeEvent = { ...ev, endsAt: this.elapsedSec + 58 };
+      this.nextEventSec = this.elapsedSec + 92;
       this.callbacks.onToast(`${ev.title} ${ev.description}`, 'gold');
     }
   }
 
   private finishQuickDay(): void {
     this.paused = true;
-    const totalExp = sumLedger(this.sessionExpenses);
-    const netProfit = Math.round(this.sessionEarned - totalExp);
-    const score = Math.max(0, netProfit);
+    const summary = this.getShiftSummaryReport();
+    const score = Math.max(0, summary.netProfit);
 
     const entry = {
       username: this.profile.username,
@@ -4400,23 +5121,7 @@ export class GameSimulation {
     saveProfile(this.profile);
     this.callbacks.onProfileChanged(this.profile);
 
-    const rank =
-      netProfit >= 750
-        ? 'Angara Mesaisi Efsanesi'
-        : netProfit >= 450
-        ? 'Kızılay Ustası'
-        : netProfit >= 200
-        ? 'Sıkı Kaptan'
-        : 'Ankara Çaylağı';
-
-    this.callbacks.onDayEnd({
-      earned: Math.round(this.sessionEarned),
-      expenses: { ...this.sessionExpenses },
-      netProfit,
-      trips: this.tripsCompleted,
-      career: this.career,
-      rank,
-    });
+    this.callbacks.onDayEnd(summary);
   }
 
   private getCurrentDestinationVisual(): { x: number; z: number; color: string } | null {
@@ -4448,11 +5153,15 @@ export class GameSimulation {
 
   pushHudSnapshot(): void {
     const lvl = computeTagLevel(this.profile.xp);
+    const ratingInfo = this.getActiveCareerRating();
     const district = getDistrictAtPosition(this.playerX, this.playerZ);
     const snap: GameHudSnapshot = {
       money: Math.round(this.profile.money),
       sessionEarned: Math.round(this.sessionEarned),
+      sessionTips: Math.round(this.sessionTips),
       sessionExpenses: { ...this.sessionExpenses },
+      driverRating: ratingInfo.rating,
+      ratingCount: ratingInfo.count,
       timeMinutes: this.timeMinutes,
       trafficLabel: this.getTrafficLabel(),
       weather: this.weather,

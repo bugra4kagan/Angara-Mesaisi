@@ -6,7 +6,7 @@ import '@fontsource/barlow-condensed/800-italic.css';
 import '@fontsource/barlow-condensed/900-italic.css';
 import './styles/main.css';
 import { CareerMode, Difficulty, GameHudSnapshot, SessionMode, TagRideOffer } from './types/game';
-import { createEmptyLedger, loadProfile, saveProfile, switchCareerProfile } from './systems/storage';
+import { loadProfile, saveProfile, switchCareerProfile } from './systems/storage';
 import { sound } from './systems/audio';
 import { exitNativeApp, initNativeBridge, isNativeApp } from './systems/nativeBridge';
 import { GameSimulation } from './engine/GameSimulation';
@@ -139,11 +139,8 @@ function bootstrap(): void {
   });
 
   const openFinanceModal = () => {
-    modals.openFinanceReport({
-      career: lastSessionConfig.career,
-      sessionEarned: latestHudSnap?.sessionEarned ?? 0,
-      sessionExpenses: latestHudSnap?.sessionExpenses ?? createEmptyLedger(),
-      money: Math.round(profile.money),
+    modals.openFinanceReport(sim.getShiftSummaryReport(), () => {
+      sim.endShiftNow();
     });
   };
 

@@ -7,9 +7,9 @@ import { DaySummaryReport } from '../engine/GameSimulation';
 import {
   CareerMode,
   Difficulty,
-  ExpenseLedger,
   PlayerProfile,
   SessionMode,
+  ShiftSummarySnapshot,
   TagRideOffer,
   VehicleCustomizationState,
 } from '../types/game';
@@ -176,7 +176,7 @@ export class ModalManager {
   private storeDlg = createDialogShell('MAĞAZA');
   private leaderboardDlg = createDialogShell('SIRALAMA');
   private tagPhoneDlg = createDialogShell('TAG · ÇAĞRILAR', 'tag-phone-header');
-  private financeDlg = createDialogShell('GÜNLÜK GELİR VE GİDER');
+  private financeDlg = createDialogShell('VARDİYA ÖZETİ · KASA');
   private pauseDlg = createDialogShell('MENÜ');
   private helpDlg = createDialogShell('NASIL OYNANIR?');
   private outcomeDlg = createDialogShell('SONUÇ');
@@ -1237,7 +1237,10 @@ export class ModalManager {
 
           const route = document.createElement('div');
           route.className = 'tag-offer-route';
-          route.textContent = `Alım: ${getDistrictById(offer.pickupDistrict).name}  →  Hedef: ${getDistrictById(offer.dropoffDistrict).name}`;
+          route.textContent =
+            offer.missionKind === 'lost_item' && offer.lostItem
+              ? `📦 ${offer.lostItem.label} İadesi → ${getDistrictById(offer.dropoffDistrict).name}`
+              : `${offer.missionLabel ? `${offer.missionLabel} · ` : ''}Alım: ${getDistrictById(offer.pickupDistrict).name}  →  Hedef: ${getDistrictById(offer.dropoffDistrict).name}`;
 
           // Explicit Pickup Distance & Trip Distance comparison chips!
           const distChips = document.createElement('div');
@@ -1295,20 +1298,20 @@ export class ModalManager {
     this.show(dialog);
   }
 
-  // ==================== 5. LIVE ECONOMY / GİDER RAPORU ====================
-  openFinanceReport(params: {
-    career: CareerMode;
-    sessionEarned: number;
-    sessionExpenses: ExpenseLedger;
-    money: number;
-  }): void {
+  private renderStarBar(rating: number): string {
+    const filled = Math.max(1, Math.min(5, Math.round(rating)));
+    return '★'.repeat(filled) + '☆'.repeat(5 - filled);
+  }
+
+  // ==================== 5. SHIFT SUMMARY & LIVE ECONOMY REPORT ====================
+  openFinanceReport(params: ShiftSummarySnapshot, onEndShift?: () => void): void {
     const { dialog, body, footer } = this.financeDlg;
     body.replaceChildren();
     footer.replaceChildren();
 
-    const exp = params.sessionExpenses;
+    const exp = params.expenses;
     const totalOut = sumLedger(exp);
-    const net = params.sessionEarned - totalOut;
+    const net = params.netProfit;
 
     const plateText =
       params.career === 'tag'
@@ -1323,41 +1326,98 @@ export class ModalManager {
         ? `-₺${exp.standFee}`
         : '₺0 (Durak payı ₺30)';
 
+    const ratingCard = document.createElement('div');
+    ratingCard.className = 'settings-box';
+    ratingCard.style.background = '#fff9df';
+    const shiftStarText =
+      params.shiftAvgRating !== null
+        ? `★ ${params.shiftAvgRating.toFixed(1)} (${params.shiftRatingCount} değerlendirme)`
+        : 'Henüz değerlendirme yok';
+    ratingCard.innerHTML = `
+      <div class="settings-box-title">${params.career === 'taxi' ? '06 TAKSİ · SÜRÜCÜ PUANI & VARDİYA' : 'TAG · SÜRÜCÜ PUANI & VARDİYA'}</div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+        <div style="font-size:20px;font-weight:900;color:#d98200;letter-spacing:1px;">
+          ${this.renderStarBar(params.overallRating)} <span style="color:#141218;">${params.overallRating.toFixed(1)}/5.0</span>
+        </div>
+        <span style="font-size:11.5px;font-weight:800;color:#3b4252;">Toplam ${params.overallRatingCount} puan</span>
+      </div>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;font-weight:800;">
+        <div>Tamamlanan: <span style="color:#15519c;">${params.trips} sefer</span></div>
+        <div>Bahşişler: <span style="color:#168545;">+₺${params.tips}</span></div>
+        <div>Vardiya Puanı: <span style="color:#b45309;">${shiftStarText}</span></div>
+        <div>Özel / İade: <span style="color:#7c3aed;">${params.specialRides} özel · ${params.lostItemsReturned} iade</span></div>
+      </div>
+      ${
+        params.recentReviewNote
+          ? `<p style="margin:7px 0 0;padding-top:6px;border-top:1.5px dashed rgba(20,18,24,0.2);font-size:11.5px;font-weight:700;color:#2b303a;">Son Yorum · ${params.recentReviewNote}</p>`
+          : ''
+      }
+      ${
+        params.activeEventTitle
+          ? `<p style="margin:5px 0 0;font-size:11.5px;font-weight:800;color:#b45309;">Aktif Etkinlik: ${params.activeEventTitle}</p>`
+          : ''
+      }
+    `;
+
     const card = document.createElement('div');
     card.className = 'settings-box';
     card.innerHTML = `
-      <div class="settings-box-title">${params.career === 'taxi' ? 'SARI TAKSİ GÜNLÜK BÜTÇESİ' : 'TAG GÜNLÜK BÜTÇESİ'}</div>
-      <div class="ledger-row"><span>Günlük Brüt Gelir</span><span style="color:#168545;">+₺${params.sessionEarned}</span></div>
+      <div class="settings-box-title">${params.career === 'taxi' ? 'SARI TAKSİ VARDİYA BÜTÇESİ' : 'TAG VARDİYA BÜTÇESİ'}</div>
+      <div class="ledger-row"><span>Vardiya Brüt Gelir (Bahşiş Dahil)</span><span style="color:#168545;">+₺${params.earned}</span></div>
+      <div class="ledger-row"><span>Müşteri Bahşişleri</span><span style="color:#168545;">+₺${params.tips}</span></div>
       <div class="ledger-row"><span>Yakıt Gideri</span><span style="color:#c92a2a;">-₺${exp.fuel}</span></div>
       <div class="ledger-row"><span>Araç Bakım &amp; Hasar</span><span style="color:#c92a2a;">-₺${exp.maintenance}</span></div>
       <div class="ledger-row"><span>Plaka Kirası (Sadece Taksi)</span><span style="color:${params.career === 'tag' ? '#168545' : '#c92a2a'};">${plateText}</span></div>
       <div class="ledger-row"><span>Durak Aidatı (Sadece Taksi)</span><span style="color:${params.career === 'tag' ? '#168545' : '#c92a2a'};">${standText}</span></div>
       <div class="ledger-row"><span>Radar / Durak Cezaları</span><span style="color:#c92a2a;">-₺${exp.fines}</span></div>
-      <div class="ledger-row"><span><strong>Toplam Günlük Gider</strong></span><span style="color:#c92a2a;"><strong>-₺${totalOut}</strong></span></div>
-      <div class="ledger-row is-total"><span>Günlük Net Kâr</span><span style="color:${net >= 0 ? '#168545' : '#c92a2a'};">${net >= 0 ? '+' : '-'}₺${Math.abs(net)}</span></div>
+      <div class="ledger-row"><span><strong>Toplam Gider</strong></span><span style="color:#c92a2a;"><strong>-₺${totalOut}</strong></span></div>
+      <div class="ledger-row is-total"><span>Vardiya Net Kâr</span><span style="color:${net >= 0 ? '#168545' : '#c92a2a'};">${net >= 0 ? '+' : '-'}₺${Math.abs(net)}</span></div>
       <div class="ledger-row"><span>Güncel Kasa</span><span>₺${params.money}</span></div>
     `;
 
-    const tipBox = document.createElement('div');
-    tipBox.className = 'settings-box';
-    tipBox.style.background = '#fff9df';
-    tipBox.innerHTML = `
-      <p style="margin:0;font-size:12px;font-weight:700;">
-        <strong>Ekonomi Dengesi:</strong> Sarı Taksi sürekli yolcu bulur ve taksimetreyle yüksek brüt kazanır ama plaka kirası + durak aidatı öder. TAG plaka/durak gideri ödemez ve yüksek ücretli çağrı seçebilir, ancak talep değişkendir ve rakip taksi riski taşır.
-      </p>
-    `;
+    body.append(ratingCard, card);
 
-    body.append(card, tipBox);
+    if (onEndShift && params.trips > 0) {
+      const row = document.createElement('div');
+      row.style.display = 'grid';
+      row.style.gridTemplateColumns = '1fr 1fr';
+      row.style.gap = '8px';
 
-    const okBtn = document.createElement('button');
-    okBtn.type = 'button';
-    okBtn.className = 'comic-btn comic-btn--yellow continue-big-btn';
-    okBtn.textContent = 'TAMAM';
-    okBtn.addEventListener('click', () => {
-      sound.playClick();
-      dialog.close();
-    });
-    footer.appendChild(okBtn);
+      const endBtn = document.createElement('button');
+      endBtn.type = 'button';
+      endBtn.className = 'comic-btn';
+      endBtn.style.padding = '10px';
+      endBtn.style.fontSize = '15px';
+      endBtn.textContent = 'VARDİYAYI BİTİR';
+      endBtn.addEventListener('click', () => {
+        sound.playClick();
+        dialog.close();
+        onEndShift();
+      });
+
+      const okBtn = document.createElement('button');
+      okBtn.type = 'button';
+      okBtn.className = 'comic-btn comic-btn--yellow';
+      okBtn.style.padding = '10px';
+      okBtn.style.fontSize = '17px';
+      okBtn.textContent = 'DEVAM ET';
+      okBtn.addEventListener('click', () => {
+        sound.playClick();
+        dialog.close();
+      });
+      row.append(endBtn, okBtn);
+      footer.appendChild(row);
+    } else {
+      const okBtn = document.createElement('button');
+      okBtn.type = 'button';
+      okBtn.className = 'comic-btn comic-btn--yellow continue-big-btn';
+      okBtn.textContent = 'TAMAM';
+      okBtn.addEventListener('click', () => {
+        sound.playClick();
+        dialog.close();
+      });
+      footer.appendChild(okBtn);
+    }
 
     this.show(dialog);
   }
@@ -1533,28 +1593,48 @@ export class ModalManager {
 
   openDayEnd(summary: DaySummaryReport, onRestart: () => void, onMenu: () => void): void {
     const { dialog, body, footer, titleEl } = this.outcomeDlg;
-    titleEl.textContent = 'MESAİ SONU RAPORU';
+    titleEl.textContent = 'VARDİYA SONU ÖZETİ';
     body.replaceChildren();
     footer.replaceChildren();
 
     const exp = summary.expenses;
+    const totalOut = sumLedger(exp);
+    const shiftRatingStr =
+      summary.shiftAvgRating !== null
+        ? `★ ${summary.shiftAvgRating.toFixed(1)} (${summary.shiftRatingCount} yolcu)`
+        : '—';
     body.innerHTML = `
       <div class="settings-box" style="text-align:center;">
         <div class="settings-box-title">${summary.rank}</div>
-        <div style="font-family:var(--font-display);font-size:40px;font-weight:900;color:${summary.netProfit >= 0 ? '#178a47' : '#c92a2a'};line-height:1;">
+        <div style="font-family:var(--font-display);font-size:38px;font-weight:900;color:${summary.netProfit >= 0 ? '#178a47' : '#c92a2a'};line-height:1;">
           ${summary.netProfit >= 0 ? '+' : '-'}₺${Math.abs(summary.netProfit)} NET
         </div>
-        <div style="font-size:13px;font-weight:800;">
-          Yolculuk: ${summary.trips} · Meslek: ${summary.career === 'taxi' ? 'Sarı Taksi' : 'TAG'}
+        <div style="font-size:13px;font-weight:800;margin-top:4px;">
+          Yolculuk: ${summary.trips} · Bahşiş: +₺${summary.tips} · ${summary.career === 'taxi' ? 'Sarı Taksi' : 'TAG'}
         </div>
+        <div style="font-size:14px;font-weight:900;color:#d98200;margin-top:4px;">
+          ${this.renderStarBar(summary.overallRating)} Genel Puan: ${summary.overallRating.toFixed(1)}/5.0 · Vardiya: ${shiftRatingStr}
+        </div>
+        ${
+          summary.lostItemsReturned > 0 || summary.specialRides > 0
+            ? `<div style="font-size:12px;font-weight:800;color:#5b21b6;margin-top:3px;">Özel Sefer: ${summary.specialRides} · Unutulan Eşya İadesi: ${summary.lostItemsReturned}</div>`
+            : ''
+        }
+        ${
+          summary.recentReviewNote
+            ? `<p style="margin:6px 0 0;font-size:11.5px;font-weight:700;color:#334155;">${summary.recentReviewNote}</p>`
+            : ''
+        }
       </div>
       <div class="settings-box">
-        <div class="ledger-row"><span>Brüt Gelir</span><span style="color:#168545;">+₺${summary.earned}</span></div>
+        <div class="ledger-row"><span>Brüt Gelir (Bahşiş Dahil)</span><span style="color:#168545;">+₺${summary.earned}</span></div>
+        <div class="ledger-row"><span>Müşteri Bahşişleri</span><span style="color:#168545;">+₺${summary.tips}</span></div>
         <div class="ledger-row"><span>Yakıt</span><span style="color:#c92a2a;">-₺${exp.fuel}</span></div>
         <div class="ledger-row"><span>Bakım / Hasar</span><span style="color:#c92a2a;">-₺${exp.maintenance}</span></div>
         <div class="ledger-row"><span>Plaka Kirası</span><span style="color:#c92a2a;">-₺${exp.plateRental}</span></div>
         <div class="ledger-row"><span>Durak Aidatı</span><span style="color:#c92a2a;">-₺${exp.standFee}</span></div>
         <div class="ledger-row"><span>Cezalar</span><span style="color:#c92a2a;">-₺${exp.fines}</span></div>
+        <div class="ledger-row"><span><strong>Toplam Gider</strong></span><span style="color:#c92a2a;"><strong>-₺${totalOut}</strong></span></div>
       </div>
     `;
 

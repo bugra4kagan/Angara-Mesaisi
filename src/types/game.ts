@@ -188,8 +188,14 @@ export interface SavedShiftSnapshot {
   difficulty: Difficulty;
   timeMinutes: number;
   sessionEarned: number;
+  sessionTips?: number;
   sessionExpenses: ExpenseLedger;
   tripsCompleted: number;
+  sessionRatingSum?: number;
+  sessionRatingCount?: number;
+  sessionLostItemsReturned?: number;
+  sessionSpecialRides?: number;
+  recentReviewNote?: string;
   playerX: number;
   playerZ: number;
   playerAngle: number;
@@ -212,6 +218,8 @@ export interface CareerSlotData {
   xp: number;
   level: number;
   reputation: number; // 1.0 - 5.0
+  ratingCount?: number;
+  lostItemsReturned?: number;
   unlockedVehicles: string[];
   activeVehicle: string;
   discoveredDistricts: DistrictId[];
@@ -239,6 +247,9 @@ export interface PlayerProfile {
   tagLevel: number;
   taxiReputation: number; // 1.0 - 5.0
   tagReputation: number; // 1.0 - 5.0
+  taxiRatingCount?: number;
+  tagRatingCount?: number;
+  lostItemsReturned?: number;
   unlockedVehicles: string[];
   activeTaxiVehicle: string;
   activeTagVehicle: string;
@@ -355,6 +366,39 @@ export interface PassengerRequestAction {
   outcome: 'fulfill' | 'decline';
 }
 
+export type MissionKind =
+  | 'standard'
+  | 'airport'
+  | 'hotel'
+  | 'matchday'
+  | 'wedding'
+  | 'concert'
+  | 'holiday'
+  | 'lost_item';
+
+export type LostItemKind = 'telefon' | 'cuzdan' | 'canta';
+
+export interface LostItemInfo {
+  kind: LostItemKind;
+  label: string;
+  rewardAmount: number;
+  ownerName: string;
+}
+
+export interface FareNegotiationState {
+  status: 'pending' | 'agreed' | 'meter' | 'declined';
+  originalFare: number;
+  proposedFare: number;
+  counterFare: number;
+  agreedFare?: number;
+  promptText: string;
+}
+
+export interface FareNegotiationAction {
+  outcome: 'accept_offer' | 'counter_fair' | 'use_meter' | 'decline';
+  agreedFare?: number;
+}
+
 export interface DialogueChoice {
   id: string;
   label: string;
@@ -367,6 +411,7 @@ export interface DialogueChoice {
   resolvesRival?: 'peaceful' | 'escape' | 'cancel_passenger';
   followUpTopic?: string;
   requestAction?: PassengerRequestAction;
+  negotiationAction?: FareNegotiationAction;
 }
 
 export interface PassengerArchetype {
@@ -423,6 +468,9 @@ export interface WaitingPassenger {
   spawnTime: number;
   wavePhase: number;
   fromStand?: boolean;
+  missionKind?: MissionKind;
+  missionLabel?: string;
+  eventContextId?: string;
   storyId?: string;
   storyChapter?: number;
 }
@@ -452,11 +500,16 @@ export interface ActiveRide {
   topicsAsked: number;
   chattedCount: number;
   sessionTopics: string[];
-  missionKind?: 'standard' | 'airport' | 'hotel';
+  missionKind?: MissionKind;
   missionLabel?: string;
+  eventContextId?: string;
+  lostItem?: LostItemInfo;
+  negotiation?: FareNegotiationState | null;
   storyId?: string;
   storyChapter?: number;
   crashCount?: number;
+  hardBrakeCount?: number;
+  rideStarRating?: number;
   chatHistory?: ChatMessage[];
   usedReplyKeys?: string[];
   pendingQuestionTopic?: string | null;
@@ -490,7 +543,10 @@ export interface TagRideOffer {
   durationMs: number;
   storyId?: string;
   storyChapter?: number;
+  missionKind?: MissionKind;
   missionLabel?: string;
+  eventContextId?: string;
+  lostItem?: LostItemInfo;
 }
 
 export interface TaxiRadioCall {
@@ -499,8 +555,10 @@ export interface TaxiRadioCall {
   standName: string;
   managerName?: string;
   radioQuip?: string;
-  missionKind?: 'standard' | 'airport' | 'hotel';
+  missionKind?: MissionKind;
   missionLabel?: string;
+  eventContextId?: string;
+  lostItem?: LostItemInfo;
   storyId?: string;
   storyChapter?: number;
   pickupDistrict: DistrictId;
@@ -571,21 +629,49 @@ export interface FloatingTextEvent {
   duration: number;
 }
 
+export type CityEventKind = 'matchday' | 'wedding' | 'concert' | 'holiday' | 'airport' | 'city';
+
 export interface RoadEventState {
   id: string;
+  kind?: CityEventKind;
+  teamTag?: 'ankaragucu' | 'genclerbirligi' | 'derby';
   title: string;
+  shortLabel?: string;
   description: string;
   district?: DistrictId;
+  targetDistrict?: DistrictId;
   trafficBoost: number;
   demandBoost: number;
   fareBoost: number;
   endsAt: number;
 }
 
+export interface ShiftSummarySnapshot {
+  career: CareerMode;
+  earned: number;
+  tips: number;
+  expenses: ExpenseLedger;
+  netProfit: number;
+  money: number;
+  trips: number;
+  specialRides: number;
+  lostItemsReturned: number;
+  shiftAvgRating: number | null;
+  shiftRatingCount: number;
+  overallRating: number;
+  overallRatingCount: number;
+  recentReviewNote?: string;
+  activeEventTitle?: string;
+  rank: string;
+}
+
 export interface GameHudSnapshot {
   money: number;
   sessionEarned: number;
+  sessionTips: number;
   sessionExpenses: ExpenseLedger;
+  driverRating: number;
+  ratingCount: number;
   timeMinutes: number; // 0..1440 (300 = 05:00)
   trafficLabel: string;
   weather: WeatherMood;

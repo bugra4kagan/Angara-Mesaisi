@@ -50,6 +50,8 @@ export function createDefaultCareerSlot(career: CareerMode): CareerSlotData {
     xp: 0,
     level: 1,
     reputation: career === 'taxi' ? 4.5 : 4.7,
+    ratingCount: 0,
+    lostItemsReturned: 0,
     unlockedVehicles: [starterVeh],
     activeVehicle: starterVeh,
     discoveredDistricts: ['kizilay', 'guvenpark'],
@@ -90,6 +92,16 @@ function hydrateCareerSlot(career: CareerMode, raw: Partial<CareerSlotData> | un
       typeof raw.reputation === 'number' && Number.isFinite(raw.reputation)
         ? Math.max(1, Math.min(5, raw.reputation))
         : def.reputation,
+    ratingCount:
+      typeof raw.ratingCount === 'number' && Number.isFinite(raw.ratingCount) && raw.ratingCount >= 0
+        ? Math.floor(raw.ratingCount)
+        : typeof raw.trips === 'number' && Number.isFinite(raw.trips) && raw.trips > 0
+        ? Math.floor(raw.trips)
+        : 0,
+    lostItemsReturned:
+      typeof raw.lostItemsReturned === 'number' && Number.isFinite(raw.lostItemsReturned) && raw.lostItemsReturned >= 0
+        ? Math.floor(raw.lostItemsReturned)
+        : 0,
     unlockedVehicles: Array.isArray(raw.unlockedVehicles)
       ? Array.from(new Set([starterVeh, ...raw.unlockedVehicles.filter((v) => v.startsWith(career === 'taxi' ? 'taxi_' : 'tag_'))]))
       : def.unlockedVehicles,
@@ -153,6 +165,9 @@ function applySlotToProfileView(profile: PlayerProfile, career: CareerMode): voi
   profile.tagLevel = computeTagLevel(slot.xp).level;
   profile.taxiReputation = taxiSlot.reputation;
   profile.tagReputation = tagSlot.reputation;
+  profile.taxiRatingCount = taxiSlot.ratingCount ?? taxiSlot.trips ?? 0;
+  profile.tagRatingCount = tagSlot.ratingCount ?? tagSlot.trips ?? 0;
+  profile.lostItemsReturned = slot.lostItemsReturned ?? 0;
   profile.unlockedVehicles = Array.from(new Set([...taxiSlot.unlockedVehicles, ...tagSlot.unlockedVehicles]));
   profile.activeTaxiVehicle = taxiSlot.activeVehicle;
   profile.activeTagVehicle = tagSlot.activeVehicle;
@@ -197,6 +212,11 @@ export function syncProfileToActiveCareer(profile: PlayerProfile): void {
     xp: profile.xp,
     level: computeTagLevel(profile.xp).level,
     reputation: active === 'taxi' ? profile.taxiReputation : profile.tagReputation,
+    ratingCount:
+      active === 'taxi'
+        ? (profile.taxiRatingCount ?? prevSlot.ratingCount ?? profile.taxiTrips)
+        : (profile.tagRatingCount ?? prevSlot.ratingCount ?? profile.tagTrips),
+    lostItemsReturned: profile.lostItemsReturned ?? prevSlot.lostItemsReturned ?? 0,
     unlockedVehicles: activeUnlocked,
     activeVehicle: activeVeh.startsWith(prefix) ? activeVeh : starterVeh,
     discoveredDistricts: [...profile.discoveredDistricts],
@@ -245,6 +265,9 @@ export function createDefaultProfile(): PlayerProfile {
     tagLevel: 1,
     taxiReputation: taxiSlot.reputation,
     tagReputation: tagSlot.reputation,
+    taxiRatingCount: 0,
+    tagRatingCount: 0,
+    lostItemsReturned: 0,
     unlockedVehicles: ['taxi_emektar', 'tag_hatchback'],
     activeTaxiVehicle: 'taxi_emektar',
     activeTagVehicle: 'tag_hatchback',

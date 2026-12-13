@@ -38,6 +38,7 @@ export class HudView {
   readonly touchStick: HTMLElement;
   readonly touchKnob: HTMLElement;
 
+  private kasaLbl: HTMLElement;
   private kasaVal: HTMLElement;
   private clockTimeEl: HTMLElement;
   private clockTrafficEl: HTMLElement;
@@ -148,13 +149,13 @@ export class HudView {
     plate06.textContent = '06';
     const kasaStat = document.createElement('div');
     kasaStat.className = 'hud-stat';
-    const kasaLbl = document.createElement('span');
-    kasaLbl.className = 'hud-stat-label';
-    kasaLbl.textContent = 'KASA · RAPOR';
+    this.kasaLbl = document.createElement('span');
+    this.kasaLbl.className = 'hud-stat-label';
+    this.kasaLbl.textContent = '★ 4.5 · RAPOR';
     this.kasaVal = document.createElement('span');
     this.kasaVal.className = 'hud-stat-val';
     this.kasaVal.textContent = '₺150';
-    kasaStat.append(kasaLbl, this.kasaVal);
+    kasaStat.append(this.kasaLbl, this.kasaVal);
     kasaBtn.append(plate06, kasaStat);
     kasaBtn.addEventListener('click', () => {
       sound.playClick();
@@ -626,6 +627,7 @@ export class HudView {
 
   update(snap: GameHudSnapshot): void {
     const sign = snap.money < 0 ? '-' : '';
+    this.kasaLbl.textContent = `★ ${(snap.driverRating ?? 4.5).toFixed(1)} · RAPOR`;
     this.kasaVal.textContent = `${sign}₺${Math.abs(snap.money)}`;
     this.kasaVal.classList.toggle('is-negative', snap.money < 0);
 
@@ -661,11 +663,16 @@ export class HudView {
         : '';
 
     if (snap.activeRide) {
+      const isLost = snap.activeRide.missionKind === 'lost_item' && Boolean(snap.activeRide.lostItem);
       const storyStar = snap.activeRide.storyId ? '★ ' : '';
       if (snap.activeRide.phase === 'going_to_pickup') {
         const pName = getDistrictById(snap.activeRide.pickupDistrict).shortName;
         this.tickerRouteEl.textContent = `${storyStar}AL (2m DUR): ${snap.activeRide.archetype.name} (${pName})${distTag}`;
         this.tickerMeterEl.textContent = `₺${snap.activeRide.fixedFare}`;
+      } else if (isLost) {
+        const dName = getDistrictById(snap.activeRide.dropoffDistrict).shortName;
+        this.tickerRouteEl.textContent = `📦 EMANET İADE ▸ ${snap.activeRide.archetype.name} (${dName})${distTag}`;
+        this.tickerMeterEl.textContent = `ÖDÜL ₺${snap.activeRide.fixedFare}`;
       } else {
         const dName = getDistrictById(snap.activeRide.dropoffDistrict).shortName;
         let etaTag = '';
@@ -677,13 +684,22 @@ export class HudView {
           etaTag = rem >= 0 ? ` · ${mm}:${ss}` : ` · +${mm}:${ss} GEÇ`;
         }
         this.tickerRouteEl.textContent = `${storyStar}${snap.activeRide.archetype.name} ▸ ${dName}${distTag}`;
-        const fareStr =
-          snap.career === 'taxi' ? `₺${Math.round(snap.activeRide.meterFare)}` : `₺${snap.activeRide.fixedFare}`;
+        const agreedFare =
+          snap.activeRide.negotiation?.status === 'agreed' ? snap.activeRide.negotiation.agreedFare : undefined;
+        const fareStr = agreedFare
+          ? `₺${agreedFare}`
+          : snap.career === 'taxi'
+          ? `₺${Math.round(snap.activeRide.meterFare)}`
+          : `₺${snap.activeRide.fixedFare}`;
         this.tickerMeterEl.textContent = `${fareStr}${etaTag}`;
       }
     } else if (snap.customNavTarget) {
       this.tickerRouteEl.textContent = `GPS ▸ ${snap.customNavTarget.label}${distTag}`;
       this.tickerMeterEl.textContent = `${snap.activeRouteDistanceKm.toFixed(1).replace('.', ',')}km`;
+    } else if (snap.activeEvent) {
+      const boostPct = Math.round((snap.activeEvent.fareBoost - 1) * 100);
+      this.tickerRouteEl.textContent = snap.activeEvent.shortLabel ?? snap.activeEvent.title;
+      this.tickerMeterEl.textContent = boostPct > 0 ? `+%${boostPct}` : 'ETKİNLİK';
     } else {
       const roadShort = snap.currentRoadName.replace(/\s*\(.*?\)\s*/g, '');
       this.tickerRouteEl.textContent = roadShort;

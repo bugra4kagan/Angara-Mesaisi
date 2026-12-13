@@ -83,20 +83,47 @@ export const NIYAZI_ABI = {
     'Alo merkez! Niyazi Abin konuşuyor — bizim duraktan müşteriye hızlı uzan bakalım!',
     'Gardaş boş gezme, mis gibi yolcu düştü! Güler yüzlü karşıla, durağın namı yürüsün!',
     'Evladım Kızılay hattı açıldı, şu müşteriyi alıver de akşama semaveri tazeleyelim!',
+    'Merkezden anons: Efendi bir müşterimiz araç bekliyor, yıldız puanını parlatma zamanı!',
+    'Alo kaptan! Bizim durağın eski müşterisi aradı, temiz sürüşle gönlünü fethet bakalım!',
   ],
   radioLinesAirport: [
     'Kaptan müjde! Esenboğa Havalimanı yolcusu düştü — tarife ballı, temiz sür bahşişi kap!',
     'Alo evlat, uçağa yetişecek misafir var! Esenboğa hattı senin, sakin ve güvenli sür!',
     'Niyazi Abin sana kıyak geçti: Esenboğa Havalimanı transferi! Çaylar akşam senden artık!',
+    'Esenboğa uçuşu iniş yaptı evlat! Valizli misafir hazır bekliyor, kaçırma şu seferi!',
   ],
   radioLinesHotel: [
     'Oğlum otel kapısından VIP misafir çağırdı! Nazik ol, yumuşak sür — bahşiş bol olur!',
     'Telsizden özel çağrı: Ankara Otel misafiri bekliyor! Arabayı parlatıp yanaş bakalım!',
+    'Çankaya resepsiyonundan aradılar evlat, seçkin bir konuk var — 5 yıldızlık hizmet isterim!',
+  ],
+  radioLinesMatchday: [
+    'Alo kaptan! Maç günü tribünler coştu, atkılı taraftar stadyuma yetişecek — kap gel!',
+    'Evladım bugün Ankara’da maç havası var! Stadyum hattında tarife bereketli, kaçırma!',
+    'Merkezden maç anonsu: Taraftar yolda bekliyor, dostça muhabbetle bol bahşişi kaparsın!',
+  ],
+  radioLinesWedding: [
+    'Evlat düğün mevsimi açıldı! Şık giyinmiş misafirler düğün salonuna yetişecek, tertemiz götür!',
+    'Alo kaptan! Ankara düğününe çağrı düştü — misket çalmadan misafiri kapıya bırakıver!',
+  ],
+  radioLinesConcert: [
+    'Kaptan CSO Ada ve Congresium hattı canlandı! Konser yolcusu bekliyor, kaçırma!',
+    'Alo merkez! Akşam konser çıkışı hareketli, kültürlü misafirimiz seni bekliyor evlat!',
+  ],
+  radioLinesHoliday: [
+    'Bayram ve tatil bereketi başladı evlat! Akraba ziyaretine giden yolcu bekliyor, güler yüzle al!',
+    'Alo kaptan! Resmi tatilde herkes yollarda — baklava kutusunu devirmeden yumuşak sür!',
+  ],
+  radioLinesLostItem: [
+    'Alo evlat, acil durum! Az önceki yolcu arka koltukta eşyasını unutmuş — dürüstlük durağımızın şerefidir, hemen ulaştıralım!',
+    'Kaptan telsize kulak ver! Müşteri eşyasını arabada unuttuğunu fark etti, götürüp teslim et de hem helallik hem güzel ödül al!',
   ],
   standOpeners: [
     'Hoş geldin evlat! Çay yeni demlendi, bir bardak içmeden çıkma! Mesai nasıl gidiyor bakalım?',
     'Aferin kaptan, durağa uğramayı unutmamışsın! Şaban az önce telsizi açık unuttu, bütün Ankara türkü dinledi haha!',
     'Gel otur soluklan gardaşım! Esenboğa ve otel çağrıları bugün bereketli, akıllı sürersen cebin dolar!',
+    'Hoş geldin aslanım! Müşteri yıldız puanların kulağıma geliyor — efendi şoför her zaman kazanır!',
+    'Gel hele bir soluklan evlat! Bugün şehirde maç, düğün, konser derken Ankara hiç durmuyor maşallah!',
   ],
   archetype: makeColleagueArchetype(
     'stand_manager_niyazi',
@@ -132,6 +159,18 @@ export const NIYAZI_ABI = {
         reply: 'Sorma evlat! Şaban yine piyango çıkarsa durağa helikopter alacağım diyordu, Cemil gülmekten çayını döktü!',
         satisfactionDelta: 10,
         mood: 'smug',
+      },
+      {
+        label: 'Bugün şehirde maç, düğün ya da özel bir hareket var mı abi?',
+        reply: 'Olmaz mı evlat! Maç günleri Eryaman-Ulus hattı, akşamları düğün ve konser çıkışları acayip bereketli. Telsizden hiç ayrılma!',
+        satisfactionDelta: 12,
+        mood: 'happy',
+      },
+      {
+        label: 'Unutulan eşya falan olursa hemen haber et abi!',
+        reply: 'Helal olsun benim dürüst şoförüme! Geçen ay Fikret Abi unutulan cüzdanı götürdü, adam durağa bir tepsi baklava yolladı!',
+        satisfactionDelta: 14,
+        mood: 'happy',
       },
     ]
   ),
@@ -172,9 +211,11 @@ export const FAMILIAR_DRIVERS: FamiliarDriverDef[] = [
     stopOpeners: [
       'Vay gardaşım durmuşsun! İki dakika soluklanalım — sence bugün piyango çıksa durağa kaç tane lüks taksi alırız?',
       'Kaptan hele bi bak, az önce Kızılay’da turist bir abiye simit tarif ettim, adam bana iki kat bahşiş verdi! Sende işler nasıl?',
+      'Gardaş geçen bir yolcu arka koltukta telefonunu unutmuş, koştura koştura götürdüm — adam bana 5 yıldız üstüne çay ısmarladı! Sende işler nasıl?',
     ],
     returningOpeners: [
       'Ooo yine denk geldik gardaş! Geçen sohbetten sonra Niyazi Abi bana yine çay ısmarladı haha! Nasıl gidiyor mesai?',
+      'Vay benim kadim dostum! Bugün Ankara’da maç mı var düğün mü bilmem ama herkesin keyfi yerinde, sende durumlar ne?',
     ],
     archetype: makeColleagueArchetype(
       'fam_saban',
@@ -211,6 +252,12 @@ export const FAMILIAR_DRIVERS: FamiliarDriverDef[] = [
           satisfactionDelta: 10,
           mood: 'smug',
         },
+        {
+          label: 'Bugün Ankaragücü mü Gençlerbirliği mi daha formda sence?',
+          reply: 'İkisi de Başkentimizin göz bebeği gardaş! Maç günleri stadyum hattı bize de yarıyor, taraftarlar bol bahşiş bırakıyor!',
+          satisfactionDelta: 12,
+          mood: 'happy',
+        },
       ]
     ),
   },
@@ -244,9 +291,11 @@ export const FAMILIAR_DRIVERS: FamiliarDriverDef[] = [
     stopOpeners: [
       'Selam ortak! Güzel yerde durmuşsun. Ben az önce Çankaya otel önünden Esenboğa’ya bir yolcu attım, tertemiz iş! Sende durumlar ne?',
       'Kaptan, Ankara’nın bütün kestirmelerini ikimizden iyi bilen yok! Bugün hangi semt daha bereketli sence?',
+      'Ortak, az önce bir yolcuyla ufak bir ücret pazarlığı yaptık, ortada anlaştık — adam hem 5 yıldız verdi hem gülerek indi!',
     ],
     returningOpeners: [
       'Vay benim kadim mesai ortağım! Yine yolda buluştuk — bugün kaç sefer devirdin bakalım?',
+      'Selam ortak! Düğün ve konser akşamları Çankaya-Tunalı hattı hiç boş kalmıyor, sende kasa nasıl?',
     ],
     archetype: makeColleagueArchetype(
       'fam_cemil',
@@ -283,6 +332,12 @@ export const FAMILIAR_DRIVERS: FamiliarDriverDef[] = [
           satisfactionDelta: 10,
           mood: 'happy',
         },
+        {
+          label: 'Yolcular pazarlık açınca ne yapıyorsun ortak?',
+          reply: 'Makul bir orta yolda buluşursan hem yolcu mutlu oluyor hem yıldız puanın tavan yapıyor kaptan!',
+          satisfactionDelta: 12,
+          mood: 'smug',
+        },
       ]
     ),
   },
@@ -315,9 +370,11 @@ export const FAMILIAR_DRIVERS: FamiliarDriverDef[] = [
     stopOpeners: [
       'Merhaba evlat, acele etmeden durman hoşuma gitti. 1986’da bu sokaklarda az direksiyon sallamadık — şimdi bile aynı sıcaklık var!',
       'Selam kaptan! Bir bardak demli çay gibi muhabbeti özledim. Yolcular bugün güler yüzlü mü?',
+      'Hoş bulduk evlat! Eski 19 Mayıs Stadyumu günlerini hatırlarım, Gençlerbirliği ile Ankaragücü derbilerinde bütün Ulus sarı-lacivert kırmızı-kara olurdu!',
     ],
     returningOpeners: [
       'Yine denk geldik evlat! Eski Ankara sokakları senin gibi efendi şoförlerle güzel oluyor. Nasılsın bakalım?',
+      'Merhaba evlat! Arka koltuğu her seferden sonra kontrol etmeyi unutma, yolcu bir şey unutursa hemen yetiştirmek şoförlüğün namusudur!',
     ],
     archetype: makeColleagueArchetype(
       'fam_fikret',
@@ -354,6 +411,12 @@ export const FAMILIAR_DRIVERS: FamiliarDriverDef[] = [
           satisfactionDelta: 10,
           mood: 'happy',
         },
+        {
+          label: '5 yıldız almanın sırrı ne Fikret Abi?',
+          reply: 'Ani fren yapma, yolcunun yaşına göre hürmetle hitap et, bir de güler yüzlü ol — 5 yıldız kendiliğinden gelir evlat!',
+          satisfactionDelta: 14,
+          mood: 'happy',
+        },
       ]
     ),
   },
@@ -384,11 +447,13 @@ export const FAMILIAR_DRIVERS: FamiliarDriverDef[] = [
       'Murat el salladı: "Kolay gelsin kaptan! Angara havası son ses mi?"',
     ],
     stopOpeners: [
-      'Selam abi! Az durmuşsun diye yanaştım — bu hafta Ankara maçı ne olur sence? Bir de yeni araba almayı düşünüyorum mağazadan!',
-      'Kaptan naber ya! Gece Tunalı ve Bahçeli yolcuları acayip keyifli oluyor, müzik açınca bahşişler uçuyor!',
+      'Selam abi! Az durmuşsun diye yanaştım — bu hafta Ankaragücü ile Gençlerbirliği maçları ne olur sence? Stadyum hattı şimdiden kıpır kıpır!',
+      'Kaptan naber ya! Gece Tunalı ve Bahçeli yolcuları acayip keyifli oluyor, konser çıkışı müzik açınca bahşişler uçuyor!',
+      'Selam kaptan! Az önce düğün konvoyunun yanından geçtim, herkes misket havasında! Sende vardiya nasıl akıyor?',
     ],
     returningOpeners: [
       'Ooo abi yine karşılaştık! Geçen konuşmamızdan beri radyo hiç susmadı bende haha! Nasıl gidiyor?',
+      'Vay kaptan! Yıldız puanın yükselmiş diyorlar durakta, sırrını bana da ver hele!',
     ],
     archetype: makeColleagueArchetype(
       'fam_murat',
@@ -424,6 +489,12 @@ export const FAMILIAR_DRIVERS: FamiliarDriverDef[] = [
           reply: 'Ağzından bal damlıyor abi, stada yolcu taşırken marş söyleriz!',
           satisfactionDelta: 14,
           mood: 'happy',
+        },
+        {
+          label: 'Ankaragücü mü Gençlerbirliği mi Murat, sen hangicisin?',
+          reply: 'Valla abi ben Başkent derbisinde ikisine de alkış tutuyorum, yeter ki Ankara futbolu kazansın!',
+          satisfactionDelta: 13,
+          mood: 'smug',
         },
       ]
     ),

@@ -2,7 +2,11 @@ import {
   CareerMode,
   ChatMessage,
   DialogueChoice,
+  FareNegotiationAction,
+  FareNegotiationState,
   LearnedResponse,
+  LostItemInfo,
+  MissionKind,
   PassengerArchetype,
   PassengerMemoryEntry,
   PassengerRequestAction,
@@ -32,6 +36,11 @@ export interface FreeChatContext {
   history?: ChatMessage[];
   cabinState?: RideCabinState;
   activeRequest?: PassengerRequestState | null;
+  negotiation?: FareNegotiationState | null;
+  missionKind?: MissionKind;
+  eventTitle?: string;
+  lostItem?: LostItemInfo;
+  driverRating?: number;
   driverAge?: number;
 }
 
@@ -46,6 +55,7 @@ export interface FreeChatResult {
   followUpChoices?: DialogueChoice[];
   matchedLearned?: boolean;
   requestAction?: PassengerRequestAction;
+  negotiationAction?: FareNegotiationAction;
 }
 
 interface CandidateReply {
@@ -883,8 +893,13 @@ export function inferTopicFromPassengerText(text: string, fallback = 'ankara'): 
   if (hasAny(norm, ['sesini biraz kis', 'sesi biraz yuksek', 'azicik kis'])) return 'req_volume_down';
   if (hasAny(norm, ['sessiz sakin gidebilir', 'sessiz bir yolculuk', 'dinleneyim'])) return 'req_quiet';
   if (hasAny(norm, ['ani fren', 'pamuk gibi rahat', 'sakin ve rahat surelim'])) return 'req_smooth_drive';
+  if (hasAny(norm, ['dugun', 'konvoy', 'gelin', 'damat', 'misket', 'taki'])) return 'wedding';
+  if (hasAny(norm, ['konser', 'cso', 'congresium', 'sahne', 'bilet'])) return 'concert';
+  if (hasAny(norm, ['bayram', 'baklava', 'tatil', 'ziyaret', '29 ekim', '23 nisan', 'cumhuriyet'])) return 'holiday';
+  if (hasAny(norm, ['esenboga', 'ucak', 'ucus', 'valiz', 'havalimani', 'terminal'])) return 'airport';
+  if (hasAny(norm, ['pazarlik', 'yuvarlayalim', 'anlasalim', 'olur mu', 'sabit ucret'])) return 'negotiation';
   if (hasAny(norm, ['aspava', 'simit', 'cay', 'kahve', 'yemek', 'durum', 'helva', 'corba', 'lokanta', 'acik', 'tok', 'kahvalti', 'borek', 'pide'])) return 'food';
-  if (hasAny(norm, ['futbol', 'mac', 'stad', 'tribun', 'sampiyon', 'derbi', 'gol', 'takim', 'skor'])) return 'football';
+  if (hasAny(norm, ['futbol', 'mac', 'stad', 'tribun', 'sampiyon', 'derbi', 'gol', 'takim', 'skor', 'ankaragucu', 'genclerbirligi', 'alkaralar', 'gecekondu'])) return 'football';
   if (hasAny(norm, ['muzik', 'sarki', 'radyo', 'turku', 'angara havasi', 'baglari', 'dinle', '90 lar'])) return 'music';
   if (hasAny(norm, ['ayaz', 'hava', 'soguk', 'yagmur', 'kar', 'gunes', 'usut', 'sicacik', 'kalorifer', 'klima', 'mevsim'])) return 'weather';
   if (hasAny(norm, ['trafik', 'kestirme', 'yetis', 'toplanti', 'acele', 'kirmizi', 'isik', 'hizli', 'yavas', 'radar', 'direksiyon'])) return 'traffic';
@@ -959,12 +974,136 @@ export function buildContextualChoices(
     return [
       {
         id: `ch_qack_${seed}`,
-        label: 'Tamamdır, hiç rahatsız etmiyorum — iyi dinlenmeler.',
+        label: `Tamamdır ${dAddr}, hiç rahatsız etmiyorum — iyi dinlenmeler.`,
         tone: 'friendly',
-        reply: 'Sağ olasın kaptan, teşekkürler.',
+        reply: `Sağ olasın ${pAddr}, teşekkürler.`,
         moodAfter: 'happy',
         satisfactionDelta: 2,
         followUpTopic: 'quiet_ack',
+      },
+    ];
+  }
+  if (topic === 'wedding') {
+    return [
+      {
+        id: `ch_wed1_${seed}`,
+        label: `Hayırlı olsun ${dAddr}! Ankara düğününde misket çalmadan olur mu hiç!`,
+        tone: 'ankara',
+        reply: `Haha aynen öyle ${pAddr}! Çiftlere mutluluklar dileyip pisti açacağız, eline sağlık!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'music',
+      },
+      {
+        id: `ch_wed2_${seed}`,
+        label: `Şık giyinmişsiniz ${dAddr}, hiç sarsmadan pamuk gibi ulaştırıyorum!`,
+        tone: 'friendly',
+        reply: `Ne kadar naziksin ${pAddr}, çok teşekkürler — güzel bir bahşiş hak ettin!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'ankara',
+      },
+      {
+        id: `ch_wed3_${seed}`,
+        label: 'Konvoy trafiğine girmeden temiz yoldan geçelim.',
+        tone: 'friendly',
+        reply: `En iyisi o ${pAddr}, zamanında yetişelim yeter!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 8,
+        followUpTopic: 'traffic',
+      },
+    ];
+  }
+  if (topic === 'concert') {
+    return [
+      {
+        id: `ch_con1_${seed}`,
+        label: `İyi eğlenceler ${dAddr}! CSO Ada ve Ankara konser geceleri bambaşka oluyor!`,
+        tone: 'friendly',
+        reply: `Gerçekten öyle ${pAddr}! Ankara’nın kültür sanat akşamlarını hiçbir şeye değişmem!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'music',
+      },
+      {
+        id: `ch_con2_${seed}`,
+        label: `İsterseniz yolda hafif bir müzik açayım ${dAddr}, havaya girelim.`,
+        tone: 'ankara',
+        reply: `Harika fikir ${pAddr}, konser öncesi güzel gider!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 10,
+        followUpTopic: 'music',
+      },
+      {
+        id: `ch_con3_${seed}`,
+        label: `Merak etmeyin ${dAddr}, kapı açılışına rahat rahat yetişiriz.`,
+        tone: 'friendly',
+        reply: `Süpersin ${pAddr}, vaktinde inmek en güzeli!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 8,
+        followUpTopic: 'traffic',
+      },
+    ];
+  }
+  if (topic === 'holiday') {
+    return [
+      {
+        id: `ch_hol1_${seed}`,
+        label: `İyi bayramlar ${dAddr}! Bayramda Ankara’nın tadı bir başka oluyor!`,
+        tone: 'ankara',
+        reply: `Sana da iyi bayramlar ${pAddr}, bol kazançlı ve huzurlu mesailer dilerim!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 13,
+        followUpTopic: 'food',
+      },
+      {
+        id: `ch_hol2_${seed}`,
+        label: `Baklava kutusu varsa hiç sarsmadan sürüyorum ${dAddr}, merak etmeyin!`,
+        tone: 'funny',
+        reply: `Haha ağzını öpeyim ${pAddr}, evet elde tepsiyle biniyoruz valla, sağ olasın!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'ankara',
+      },
+      {
+        id: `ch_hol3_${seed}`,
+        label: `Tatil günleri yollar akıcı, keyifle ulaştırayım ${dAddr}.`,
+        tone: 'friendly',
+        reply: `Çok sağ olasın ${pAddr}, huzurlu bir yolculuk oluyor.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 9,
+        followUpTopic: 'work',
+      },
+    ];
+  }
+  if (topic === 'airport') {
+    return [
+      {
+        id: `ch_air1_${seed}`,
+        label: `Hayırlı yolculuklar ${dAddr}! Esenboğa hattında hiç stres yok, rahat rahat yetiştiriyorum.`,
+        tone: 'friendly',
+        reply: `Çok teşekkürler ${pAddr}! Uçuş öncesi böyle sakin ve güven veren şoför ilaç gibi!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'work',
+      },
+      {
+        id: `ch_air2_${seed}`,
+        label: `Valizler sağlamda ${dAddr}, isterseniz klimayı ya da müziği ayarlayayım.`,
+        tone: 'ankara',
+        reply: `Çok incesin ${pAddr}, gerçekten 5 yıldızlık hizmet veriyorsun!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'ankara',
+      },
+      {
+        id: `ch_air3_${seed}`,
+        label: `Ankara’ya yine bekleriz ${dAddr}, iyi uçuşlar şimdiden!`,
+        tone: 'friendly',
+        reply: `Sağ olasın ${pAddr}, Ankara’nın sıcak insanları hep akılda kalıyor!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 10,
+        followUpTopic: 'food',
       },
     ];
   }
@@ -1579,6 +1718,130 @@ export function evaluateFreeConversation(
     };
   }
 
+  // 3A. Pending Fare Negotiation resolution via natural Turkish free-text!
+  if (context.phase === 'in_ride' && context.negotiation?.status === 'pending') {
+    const neg = context.negotiation;
+    const pAddrNeg = resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory);
+    const numMatch = norm.match(/\b(\d{2,4})\b/);
+    const driverNum = numMatch ? Number(numMatch[1]) : null;
+    const mentionsMeter = hasAny(norm, ['taksimetre', 'metre', 'tarife', 'uygulama ne yazarsa', 'resmi tarife']);
+    const isAccept = hasAny(norm, ['tamam', 'olur', 'anlastik', 'kabul', 'peki', 'eyvallah', 'hay hay', 'uyar', 'soz', 'helal']);
+    const isMiddle = hasAny(norm, ['ortada', 'orta yol', 'ikimizin dedigi', 'yarisi', 'biraz daha', 'az daha']);
+    const isDecline = hasAny(norm, ['olmaz', 'hayir', 'kurtarmaz', 'imkansiz', 'yapamam', 'zarar', 'dusuk', 'az o']);
+
+    if (driverNum !== null && driverNum >= 35 && driverNum <= 2500) {
+      const maxAcceptable = Math.round(neg.originalFare * 1.06);
+      if (driverNum <= neg.proposedFare + 3) {
+        const agreed = Math.max(40, driverNum);
+        const base = finish(
+          {
+            key: `neg_free_low_${agreed}`,
+            text: `Valla helal olsun ${pAddrNeg}, ₺${agreed} dedin gönlümü aldın! Anlaştık, yolumuz açık olsun!`,
+            followUpTopic: 'ankara',
+          },
+          'chat',
+          'money',
+          'happy',
+          12
+        );
+        return { ...base, negotiationAction: { outcome: 'accept_offer', agreedFare: agreed } };
+      }
+      if (driverNum <= maxAcceptable) {
+        const base = finish(
+          {
+            key: `neg_free_mid_${driverNum}`,
+            text: `Tamamdır ${pAddrNeg}, ₺${driverNum} ikimiz için de makul! Helalleşelim, hayırlı sürüşler!`,
+            followUpTopic: 'ankara',
+          },
+          'chat',
+          'money',
+          'happy',
+          7
+        );
+        return { ...base, negotiationAction: { outcome: 'counter_fair', agreedFare: driverNum } };
+      }
+      const base = finish(
+        {
+          key: `neg_free_high_${driverNum}`,
+          text: `Ohoo ${pAddrNeg}, ₺${driverNum} biraz yüksek kaldı sanki! Normal tarifeden ₺${neg.counterFare} civarı anlaşalım, ne dersin?`,
+          followUpTopic: 'negotiation',
+        },
+        'chat',
+        'money',
+        'neutral',
+        -3
+      );
+      return {
+        ...base,
+        followUpChoices: buildNegotiationChoices(neg, passenger, {
+          career: context.career ?? 'taxi',
+          driverAge: context.driverAge,
+          memory: context.memory,
+        }),
+      };
+    }
+
+    if (mentionsMeter) {
+      const meterReply =
+        context.career === 'tag'
+          ? `Tamamdır ${pAddrNeg}, uygulama tarifesinden devam edelim — temiz sürüş olsun yeter.`
+          : `Haklısın ${pAddrNeg}, en doğrusu taksimetre ne yazarsa o! Yolumuz açık olsun.`;
+      const base = finish(
+        { key: 'neg_free_meter', text: meterReply, followUpTopic: 'ankara' },
+        'chat',
+        'money',
+        'neutral',
+        2
+      );
+      return { ...base, negotiationAction: { outcome: 'use_meter', agreedFare: neg.originalFare } };
+    }
+
+    if (isMiddle) {
+      const base = finish(
+        {
+          key: 'neg_free_middle',
+          text: `İşte güzel teklif ${pAddrNeg}! Ortada ₺${neg.counterFare} olsun, ikimizin de gönlü hoş olsun!`,
+          followUpTopic: 'ankara',
+        },
+        'chat',
+        'money',
+        'happy',
+        8
+      );
+      return { ...base, negotiationAction: { outcome: 'counter_fair', agreedFare: neg.counterFare } };
+    }
+
+    if (isAccept && !isDecline) {
+      const base = finish(
+        {
+          key: 'neg_free_accept',
+          text: `Çok sağ olasın ${pAddrNeg}! ₺${neg.proposedFare} anlaştık, gönlün bol olsun — yıldızın benden 5!`,
+          followUpTopic: 'ankara',
+        },
+        'chat',
+        'money',
+        'happy',
+        11
+      );
+      return { ...base, negotiationAction: { outcome: 'accept_offer', agreedFare: neg.proposedFare } };
+    }
+
+    if (isDecline) {
+      const base = finish(
+        {
+          key: 'neg_free_decline',
+          text: `Peki ${pAddrNeg}, yakıt masrafı malum — normal tarifeden gidelim o zaman, sorun değil.`,
+          followUpTopic: 'traffic',
+        },
+        'chat',
+        'money',
+        'neutral',
+        -3
+      );
+      return { ...base, negotiationAction: { outcome: 'decline', agreedFare: neg.originalFare } };
+    }
+  }
+
   // 3B. Pending Passenger Cabin Request resolution via natural free-text (accept / decline)
   if (context.phase === 'in_ride' && context.activeRequest?.status === 'pending') {
     const reqType = context.activeRequest.type;
@@ -1921,19 +2184,73 @@ export function evaluateFreeConversation(
     return finish(pickFresh(pool, seed, used), 'chat', 'weather', 'happy', 10);
   }
 
-  // 13. Football
-  if (hasAny(norm, ['futbol', 'mac', 'ankaragucu', 'genclerbirligi', 'gol', 'takim', 'sampiyon', 'derbi', 'tribun', 'stad'])) {
-    const pool: CandidateReply[] =
-      passenger.personality === 'football_fan'
-        ? [
-            { key: 'fb_f1', text: 'Başkent takımı deyince akan sular durur kaptan! Sarı-lacivert ya da kırmızı-kara fark etmez, Ankara tribünü ölmez! Bu hafta skor tahminin ne?', delta: 16, followUpTopic: 'football' },
-            { key: 'fb_f2', text: 'Valla 90+3’te atılan gol gibi sevindim bu muhabbete! İnerken bahşişin benden şampiyonluk primi gibi olacak!', delta: 15, followUpTopic: 'football' },
-          ]
-        : [
-            { key: 'fb_d1', text: 'Ankara’da maç günü stat etrafında korna senfonisi oluyor, haha! Sen sıkı takip ediyor musun ligi?', delta: 9, followUpTopic: 'football' },
-            { key: 'fb_d2', text: 'Pek maç izlemem ama Ankara takımları kazanınca şehirde herkesin yüzü gülüyor, o hoşuma gidiyor!', delta: 8, followUpTopic: 'ankara' },
-          ];
-    return finish(pickFresh(pool, seed, used), 'chat', 'football', 'happy', 10);
+  // 13. Football (Ankaragücü, Gençlerbirliği & Başkent Derbisi!)
+  if (hasAny(norm, ['futbol', 'mac', 'ankaragucu', 'genclerbirligi', 'alkaralar', 'gecekondu', 'sari lacivert', 'kirmizi kara', 'gol', 'takim', 'sampiyon', 'derbi', 'tribun', 'stad', 'eryaman', '19 mayis'])) {
+    const pAddrFb = resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory);
+    const mentionsAg = hasAny(norm, ['ankaragucu', 'gecekondu', 'sari lacivert', 'imalat']);
+    const mentionsGb = hasAny(norm, ['genclerbirligi', 'alkaralar', 'kirmizi kara']);
+    const pool: CandidateReply[] = mentionsAg
+      ? [
+          { key: 'fb_ag1', text: `Sarı-lacivert aşkı bambaşka ${pAddrFb}! Ankaragücü sahaya çıkınca bütün Ankara’da nabız yükseliyor, Eryaman tribünleri inliyor valla!`, delta: 15, followUpTopic: 'football' },
+          { key: 'fb_ag2', text: `İmalat-ı Harbiye ruhu başka ${pAddrFb}! Maç günü Ulus’tan Kızılay’a herkes sarı-lacivert atkıyla geziyor — sence bugün gol gelir mi?`, delta: 14, followUpTopic: 'football' },
+        ]
+      : mentionsGb
+      ? [
+          { key: 'fb_gb1', text: `Alkaralar deyince Ankara’nın köklü beyefendi kültürü akla gelir ${pAddrFb}! Kırmızı-kara atkı bu şehre çok yakışıyor!`, delta: 15, followUpTopic: 'football' },
+          { key: 'fb_gb2', text: `Gençlerbirliği’nin 19 Mayıs akşamları unutulmazdı ${pAddrFb}! Şimdi Eryaman’da da aynı kırmızı-kara tutku sürüyor, skor tahminin ne?`, delta: 14, followUpTopic: 'football' },
+        ]
+      : passenger.personality === 'football_fan'
+      ? [
+          { key: 'fb_f1', text: `Başkent takımı deyince akan sular durur ${pAddrFb}! Ankaragücü de Gençlerbirliği de bu şehrin kalbi, dostça rekabet en güzeli! Bu hafta skor tahminin ne?`, delta: 16, followUpTopic: 'football' },
+          { key: 'fb_f2', text: `Valla 90+3’te atılan gol gibi sevindim bu muhabbete ${pAddrFb}! İnerken bahşişin benden şampiyonluk primi gibi olacak!`, delta: 15, followUpTopic: 'football' },
+        ]
+      : [
+          { key: 'fb_d1', text: `Ankara’da maç günü stat etrafında korna senfonisi oluyor ${pAddrFb}, haha! Sen sıkı takip ediyor musun Başkent takımlarını?`, delta: 9, followUpTopic: 'football' },
+          { key: 'fb_d2', text: `Ankaragücü de Gençlerbirliği de kazanınca şehirde herkesin yüzü gülüyor ${pAddrFb}, o hava çok hoşuma gidiyor!`, delta: 10, followUpTopic: 'ankara' },
+        ];
+    return finish(pickFresh(pool, seed, used), 'chat', 'football', 'happy', 11);
+  }
+
+  // 13B. Living Ankara City Events (Weddings, Concerts, Holidays, Airport, Lost Property)
+  if (hasAny(norm, ['dugun', 'konvoy', 'gelin', 'damat', 'misket', 'halay', 'taki'])) {
+    const pAddrEv = resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory);
+    const pool: CandidateReply[] = [
+      { key: 'ev_wed1', text: `Ankara düğününde misket çalmadan olur mu hiç ${pAddrEv}! Konvoy kornaları bile şehre ayrı neşe katıyor!`, followUpTopic: 'wedding' },
+      { key: 'ev_wed2', text: `Çok şükür sarsmadan götürüyorsun ${pAddrEv}, düğün kıyafeti kırışmadan salona inelim yeter!`, followUpTopic: 'music' },
+    ];
+    return finish(pickFresh(pool, seed, used), 'chat', 'wedding', 'happy', 11);
+  }
+  if (hasAny(norm, ['konser', 'cso', 'congresium', 'tiyatro', 'sahne', 'bilet'])) {
+    const pAddrEv = resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory);
+    const pool: CandidateReply[] = [
+      { key: 'ev_con1', text: `CSO Ada ve Congresium akşamları Ankara’yı bambaşka canlandırıyor ${pAddrEv}! Sen de fırsat buldukça konsere gider misin?`, followUpTopic: 'concert' },
+      { key: 'ev_con2', text: `Canlı müzik dinlemek bütün haftanın yorgunluğunu alıyor ${pAddrEv}, iyi ki vaktinde yetiştiriyorsun!`, followUpTopic: 'music' },
+    ];
+    return finish(pickFresh(pool, seed, used), 'chat', 'concert', 'happy', 11);
+  }
+  if (hasAny(norm, ['bayram', 'baklava', 'tatil', '29 ekim', '23 nisan', 'cumhuriyet', 'ziyaret'])) {
+    const pAddrEv = resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory);
+    const pool: CandidateReply[] = [
+      { key: 'ev_hol1', text: `İyi bayramlar ${pAddrEv}! Başkent’te bayram sabahları çay, baklava ve büyükleri ziyaret bambaşka güzel!`, followUpTopic: 'holiday' },
+      { key: 'ev_hol2', text: `Resmi tatillerde Anıtkabir ve Kızılay dolup taşıyor ${pAddrEv}, insanın içi açılıyor gerçekten!`, followUpTopic: 'ankara' },
+    ];
+    return finish(pickFresh(pool, seed, used), 'chat', 'holiday', 'happy', 12);
+  }
+  if (hasAny(norm, ['esenboga', 'ucak', 'ucus', 'havalimani', 'valiz', 'bavul', 'terminal'])) {
+    const pAddrEv = resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory);
+    const pool: CandidateReply[] = [
+      { key: 'ev_air1', text: `Esenboğa yolu uzun ama senin gibi sakin şoförle hiç yormuyor ${pAddrEv}, uçuşa rahat yetişeceğiz!`, followUpTopic: 'airport' },
+      { key: 'ev_air2', text: `Valizleri yerleştirirken gösterdiğin özen yeter ${pAddrEv}, Ankara’nın misafirperverliği işte bu!`, followUpTopic: 'ankara' },
+    ];
+    return finish(pickFresh(pool, seed, used), 'chat', 'airport', 'happy', 11);
+  }
+  if (hasAny(norm, ['unutulan', 'emanet', 'telefon', 'cuzdan', 'canta', 'buldum', 'getirdim', 'teslim'])) {
+    const pAddrEv = resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory);
+    const pool: CandidateReply[] = [
+      { key: 'ev_lost1', text: `Allah razı olsun ${pAddrEv}! Senin gibi dürüst Ankara esnafı oldukça bu şehrin sırtı yere gelmez!`, followUpTopic: 'ankara' },
+      { key: 'ev_lost2', text: `Emanete sahip çıkmak büyük erdemdir ${pAddrEv}, emeğinin karşılığını fazlasıyla hak ediyorsun!`, followUpTopic: 'work' },
+    ];
+    return finish(pickFresh(pool, seed, used), 'chat', 'lost_item', 'happy', 13);
   }
 
   // 14. Work, school, exams, daily stress
@@ -2149,6 +2466,225 @@ export function evaluateFreeConversation(
 
   const pool = fallbackByType[passenger.personality] ?? fallbackByType.default;
   return finish(pick(pool), 'chat', 'chat', 'happy', 8);
+}
+
+export function createFareNegotiation(
+  passenger: PassengerArchetype,
+  opts: {
+    originalFare: number;
+    career: CareerMode;
+    destinationName: string;
+    driverAge?: number;
+    memory?: PassengerMemoryEntry;
+    seed: number;
+  }
+): FareNegotiationState {
+  const original = Math.max(60, Math.round(opts.originalFare));
+  // Fair, realistic Ankara negotiation: passenger offers ~85-88% of fare; fair middle counter is ~94-95%
+  const proposed = Math.max(50, Math.round((original * (0.85 + (Math.abs(opts.seed) % 4) * 0.01)) / 5) * 5);
+  const counter = Math.max(proposed + 5, Math.round(((original + proposed) * 0.5) / 5) * 5);
+  const pAddr = resolvePassengerAddressToDriver(passenger, opts.driverAge ?? 36, opts.memory);
+  const pAddrCap = capitalizeTr(pAddr);
+
+  const taxiPrompts = [
+    `${pAddrCap}, ${opts.destinationName} yolu malum — taksimetreyle uğraşmasak düz ₺${proposed} anlaşsak olur mu?`,
+    `Şimdi ${pAddr}, bütçeyi biraz sıkı tutuyorum da… ₺${original} yerine ₺${proposed} versem gönlün razı olur mu?`,
+    `${pAddrCap}, güzel sohbetle gideriz — şu yolu düz ₺${proposed} yuvarlasak ikimiz de mutlu oluruz, ne dersin?`,
+  ];
+  const tagPrompts = [
+    `${pAddrCap}, uygulama ₺${original} gösterdi ama biraz yoğunluk farkı binmiş — ₺${proposed} yapabilir miyiz?`,
+    `Selam ${pAddr}, TAG tarifesi ₺${original} çıktı, düz ₺${proposed} anlaşsak hemen 5 yıldızı basarım!`,
+  ];
+  const pool = opts.career === 'tag' ? tagPrompts : taxiPrompts;
+  const promptText = pool[Math.abs(opts.seed) % pool.length];
+
+  return {
+    status: 'pending',
+    originalFare: original,
+    proposedFare: proposed,
+    counterFare: counter,
+    promptText,
+  };
+}
+
+export function buildNegotiationChoices(
+  neg: FareNegotiationState,
+  passenger: PassengerArchetype,
+  opts: { career: CareerMode; driverAge?: number; memory?: PassengerMemoryEntry }
+): DialogueChoice[] {
+  const dAddr = resolveDriverAddressToPassenger(passenger, opts.driverAge ?? 36, opts.memory);
+  const pAddr = resolvePassengerAddressToDriver(passenger, opts.driverAge ?? 36, opts.memory);
+  const meterLabel =
+    opts.career === 'tag'
+      ? `Kusura bakmayın ${dAddr}, uygulama tarifesi ₺${neg.originalFare} üzerinden gidelim.`
+      : `Kusura bakmayın ${dAddr}, ben taksimetreyi açayım — ne yazarsa onu ödersiniz.`;
+  const meterReply =
+    opts.career === 'tag'
+      ? `Haklısın ${pAddr}, sistem ne diyorsa o olsun — temiz ve rahat gidelim yeter.`
+      : `Doğru söylüyorsun ${pAddr}, taksimetre en adili. Yolumuz açık olsun.`;
+
+  return [
+    {
+      id: `neg_accept_${neg.proposedFare}`,
+      label: `Hay hay ${dAddr}, canınız sağ olsun — ₺${neg.proposedFare} anlaştık!`,
+      tone: 'friendly',
+      reply: `Valla helal olsun ${pAddr}, gönlün bolmuş! 5 yıldız ve güzel bahşiş benden!`,
+      moodAfter: 'happy',
+      satisfactionDelta: 12,
+      followUpTopic: 'ankara',
+      negotiationAction: { outcome: 'accept_offer', agreedFare: neg.proposedFare },
+    },
+    {
+      id: `neg_counter_${neg.counterFare}`,
+      label: `Yakıt masrafı malum ${dAddr}, ortada ₺${neg.counterFare} anlaşalım — ikimiz de kazanalım!`,
+      tone: 'ankara',
+      reply: `İşte güzel pazarlık ${pAddr}! ₺${neg.counterFare} tamamdır, el sıkıştık say!`,
+      moodAfter: 'happy',
+      satisfactionDelta: 7,
+      followUpTopic: 'ankara',
+      negotiationAction: { outcome: 'counter_fair', agreedFare: neg.counterFare },
+    },
+    {
+      id: `neg_meter_${neg.originalFare}`,
+      label: meterLabel,
+      tone: 'grumpy',
+      reply: meterReply,
+      moodAfter: 'neutral',
+      satisfactionDelta: 1,
+      followUpTopic: 'traffic',
+      negotiationAction: { outcome: 'use_meter', agreedFare: neg.originalFare },
+    },
+  ];
+}
+
+export function buildEventRideOpener(
+  missionKind: MissionKind,
+  passenger: PassengerArchetype,
+  opts: {
+    destinationName: string;
+    eventTitle?: string;
+    driverAge?: number;
+    memory?: PassengerMemoryEntry;
+    seed: number;
+  }
+): { prompt: string; topic: string } | null {
+  const pAddr = resolvePassengerAddressToDriver(passenger, opts.driverAge ?? 36, opts.memory);
+  const pAddrCap = capitalizeTr(pAddr);
+  const s = Math.abs(opts.seed);
+  if (missionKind === 'matchday') {
+    const isAg = passenger.id === 'ag_taraftar_serkan' || (opts.eventTitle ?? '').includes('Ankaragücü');
+    const isGb = passenger.id === 'gb_taraftar_deniz' || (opts.eventTitle ?? '').includes('Gençlerbirliği');
+    const lines = isAg
+      ? [
+          `${pAddrCap}, sarı-lacivert atkım hazır! Bugün Ankaragücü sahada, ${opts.destinationName} yolunda skor tahminin ne?`,
+          `Tribün havası sardı bütün şehri ${pAddr}! Sence bugün Ankaragücü erken gol bulur mu?`,
+        ]
+      : isGb
+      ? [
+          `${pAddrCap}, kırmızı-kara ruhuyla maça gidiyoruz! Gençlerbirliği bugün ${opts.destinationName} tarafında yüzümüzü güldürür mü sence?`,
+          `Alkaralar sahaya çıkıyor ${pAddr}! Eski 19 Mayıs günleri gibi güzel bir maç olur inşallah, sen futbol izler misin?`,
+        ]
+      : [
+          `${pAddrCap}, bugün Başkent’te maç günü coşkusu var! Ankaragücü mü Gençlerbirliği mi, sen hangi tarafı destekliyorsun?`,
+        ];
+    return { prompt: lines[s % lines.length], topic: 'football' };
+  }
+  if (missionKind === 'wedding') {
+    const lines = [
+      `${pAddrCap}, bu akşam Ankara düğününe gidiyoruz! Konvoya takılmadan ${opts.destinationName} tarafına şık şık inelim olur mu?`,
+      `Misket çalmadan düğün salonuna yetişmem lazım ${pAddr}! Sence Ankara düğünlerinin en güzel yanı ne?`,
+    ];
+    return { prompt: lines[s % lines.length], topic: 'wedding' };
+  }
+  if (missionKind === 'concert') {
+    const lines = [
+      `${pAddrCap}, bu akşam ${opts.destinationName} tarafında harika bir konser var! Kapı açılışına rahatça yetişiriz değil mi?`,
+      `Ankara’nın konser akşamları bir başka güzel oluyor ${pAddr}! Yolda biraz müzikten konuşalım mı?`,
+    ];
+    return { prompt: lines[s % lines.length], topic: 'concert' };
+  }
+  if (missionKind === 'holiday') {
+    const lines = [
+      `İyi bayramlar ${pAddr}! Elimde baklava tepsisiyle ${opts.destinationName} ziyaretine gidiyorum, sarsmadan sürelim olur mu?`,
+      `Bayram bereketi yollarda belli oluyor ${pAddr}! Tatilde mesai yapmak zor mu yoksa keyifli mi?`,
+    ];
+    return { prompt: lines[s % lines.length], topic: 'holiday' };
+  }
+  if (missionKind === 'airport') {
+    const lines = [
+      `${pAddrCap}, Esenboğa uçuşuna yetişiyoruz! Valizler bagajda sağlam, sakin ve konforlu bir transfer yapalım lütfen.`,
+      `Ankara’dan ayrılmak hep biraz hüzünlü ${pAddr}… Esenboğa yolunda iki çift laf edelim mi?`,
+    ];
+    return { prompt: lines[s % lines.length], topic: 'airport' };
+  }
+  return null;
+}
+
+export function computeRideStarRating(params: {
+  satisfaction: number;
+  crashCount: number;
+  hardBrakeCount: number;
+  chattedCount: number;
+  wasDelayed: boolean;
+  requestStatus?: 'pending' | 'fulfilled' | 'declined';
+  negotiationStatus?: 'pending' | 'agreed' | 'meter' | 'declined';
+  isLostItemReturn?: boolean;
+}): {
+  stars: number;
+  reviewLine: string;
+  comfortScore: number;
+  dialogueScore: number;
+} {
+  if (params.isLostItemReturn) {
+    return {
+      stars: 5.0,
+      reviewLine: 'Unutulan eşyamı eksiksiz yetiştirdi, gerçek Ankara esnafı! ★★★★★',
+      comfortScore: 100,
+      dialogueScore: 100,
+    };
+  }
+  const satNorm = Math.max(0, Math.min(1, params.satisfaction / 100));
+  const comfortPenalty = params.crashCount * 0.28 + Math.min(4, params.hardBrakeCount) * 0.05 + (params.wasDelayed ? 0.14 : 0);
+  const comfortNorm = Math.max(0, Math.min(1, 1 - comfortPenalty));
+
+  let dialogueNorm = 0.72;
+  if (params.chattedCount >= 2) dialogueNorm += 0.2;
+  else if (params.chattedCount === 1) dialogueNorm += 0.12;
+  if (params.requestStatus === 'fulfilled') dialogueNorm += 0.12;
+  else if (params.requestStatus === 'declined') dialogueNorm -= 0.18;
+  if (params.negotiationStatus === 'agreed') dialogueNorm += 0.08;
+  dialogueNorm = Math.max(0, Math.min(1, dialogueNorm));
+
+  const weighted = satNorm * 0.5 + comfortNorm * 0.3 + dialogueNorm * 0.2;
+  const rawStars = 1 + weighted * 4;
+  // Round to nearest 0.1 star cleanly between 1.0 and 5.0
+  const stars = Number(Math.max(1.0, Math.min(5.0, rawStars)).toFixed(1));
+
+  let reviewLine: string;
+  if (stars >= 4.7) {
+    reviewLine =
+      params.chattedCount > 0
+        ? 'Hem sürüşü pamuk gibi hem sohbeti çok beyefendi! Kesinlikle 5 yıldız.'
+        : 'Sakin, güvenli ve tertemiz yolculuk — Ankara’nın en iyi kaptanlarından!';
+  } else if (stars >= 4.1) {
+    reviewLine = 'Gayet keyifli ve düzenli bir yolculuktu, emeğine sağlık kaptan.';
+  } else if (stars >= 3.2) {
+    reviewLine = params.wasDelayed
+      ? 'Biraz geciktik ama yine de sağ salim ulaştık.'
+      : 'İdare eder, sürüş biraz daha yumuşak olabilirdi.';
+  } else {
+    reviewLine =
+      params.crashCount > 0
+        ? 'Çok sarsıldık, biraz daha dikkatli ve sakin sürüş bekliyorum.'
+        : 'İletişim ve konfor zayıftı, bir dahakine daha özenli olmalı.';
+  }
+
+  return {
+    stars,
+    reviewLine,
+    comfortScore: Math.round(comfortNorm * 100),
+    dialogueScore: Math.round(dialogueNorm * 100),
+  };
 }
 
 export function generateFictionalTagCode(): string {

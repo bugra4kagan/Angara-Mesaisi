@@ -206,9 +206,10 @@ export class MainMenu {
 
   updateProfile(profile: PlayerProfile): void {
     const lvl = computeTagLevel(profile.xp);
-    this.nameEl.textContent = profile.username || 'MİSAFİR';
-    this.subEl.textContent = `Sv.${lvl.level} · ₺${Math.round(profile.money)}`;
     const activeCareer = profile.savedShift?.career ?? profile.preferredCareer ?? 'taxi';
+    const rep = activeCareer === 'tag' ? profile.tagReputation : profile.taxiReputation;
+    this.nameEl.textContent = profile.username || 'MİSAFİR';
+    this.subEl.textContent = `Sv.${lvl.level} · ★ ${(rep ?? 4.5).toFixed(1)} · ₺${Math.round(profile.money)}`;
     this.avatarEl.innerHTML = renderComicPortraitHtml(
       getDriverPortrait(activeCareer, profile.driverPortraitId),
       'happy',
