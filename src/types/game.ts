@@ -228,6 +228,7 @@ export interface CareerSlotData {
 export interface PlayerProfile {
   username: string;
   driverPortraitId?: string;
+  driverAge?: number; // 18..75 used for respectful Turkish forms of address
   preferredCareer: CareerMode;
   money: number;
   totalEarned: number;

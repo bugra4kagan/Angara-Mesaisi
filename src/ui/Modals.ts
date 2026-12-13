@@ -363,7 +363,18 @@ export class ModalManager {
     nameInput.maxLength = 24;
     nameInput.placeholder = 'ör. Kızılaylı Reis';
     nameInput.value = profile.username === 'MİSAFİR' ? '' : profile.username;
-    nameBox.append(nameLbl, nameInput);
+
+    const ageLbl = document.createElement('label');
+    ageLbl.className = 'field-label';
+    ageLbl.style.marginTop = '8px';
+    ageLbl.textContent = 'YAŞIN (Türkçe hitap şeklini belirler)';
+    const ageInput = document.createElement('input');
+    ageInput.className = 'dark-input';
+    ageInput.type = 'number';
+    ageInput.min = '18';
+    ageInput.max = '75';
+    ageInput.value = String(profile.driverAge ?? 36);
+    nameBox.append(nameLbl, nameInput, ageLbl, ageInput);
 
     const portBox = document.createElement('div');
     portBox.className = 'settings-box';
@@ -422,10 +433,13 @@ export class ModalManager {
     saveBtn.textContent = 'PROFİLİ KAYDET';
     saveBtn.addEventListener('click', () => {
       sound.playCash();
+      const parsedAge = Number.parseInt(ageInput.value, 10);
+      const clampedAge = Number.isFinite(parsedAge) ? Math.max(18, Math.min(75, parsedAge)) : (profile.driverAge ?? 36);
       onSave({
         ...profile,
         username: nameInput.value.trim() || 'MİSAFİR',
         driverPortraitId: selectedPortraitId,
+        driverAge: clampedAge,
       });
       dialog.close();
     });

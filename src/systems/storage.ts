@@ -234,6 +234,7 @@ export function createDefaultProfile(): PlayerProfile {
   const tagSlot = createDefaultCareerSlot('tag');
   const base: PlayerProfile = {
     username: 'MİSAFİR',
+    driverAge: 36,
     preferredCareer: 'taxi',
     money: taxiSlot.money,
     totalEarned: 0,
@@ -376,6 +377,10 @@ export function loadProfile(): PlayerProfile {
       ...defaults,
       username: typeof parsed.username === 'string' && parsed.username.trim() ? parsed.username : defaults.username,
       driverPortraitId: parsed.driverPortraitId,
+      driverAge:
+        typeof parsed.driverAge === 'number' && Number.isFinite(parsed.driverAge)
+          ? Math.max(18, Math.min(75, Math.round(parsed.driverAge)))
+          : defaults.driverAge,
       preferredCareer: preferred,
       careers: { taxi: taxiSlot, tag: tagSlot },
       camera: { ...defaults.camera, ...(parsed.camera ?? {}), mode: '2.5d' },

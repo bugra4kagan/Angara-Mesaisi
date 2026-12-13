@@ -159,11 +159,70 @@ const WATER_MAT = new THREE.MeshLambertMaterial({
 
 // Shared unit geometries for blazing-fast chunk building / zero geometry churn
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
-// Pre-rotated axis-aligned 4-sloped classic Ankara hipped roof ("kırma çatı") so base aligns 1:1 with rectangular walls!
-const UNIT_HIP_ROOF = new THREE.CylinderGeometry(0.28, Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4);
-const UNIT_HIP_ROOF_OUTLINE = new THREE.CylinderGeometry(0.32, Math.SQRT1_2 * 1.045, 1.05, 4).rotateY(Math.PI / 4);
-const CHIMNEY_MAT = new THREE.MeshStandardMaterial({ color: '#a84932', roughness: 0.88 });
-const PARAPET_CAP_MAT = new THREE.MeshStandardMaterial({ color: '#dfd2b8', roughness: 0.86 });
+
+/**
+ * True low-poly architectural 4-sloped hipped roof ("Ankara kırma çatı") with a horizontal ridge beam,
+ * planar distortion-free UVs per slope, and a solid closed eaves base so roofs NEVER warp or appear hollow!
+ */
+function createUnitHipRoofGeometry(ridgeHalfLen = 0.24, inflate = 1.0): THREE.BufferGeometry {
+  const hw = 0.5 * inflate;
+  const hd = 0.5 * inflate;
+  const bot = -0.5 * inflate;
+  const top = 0.5 * inflate;
+  const r = Math.max(0.02, ridgeHalfLen * inflate);
+
+  // 4 base eaves corners (CCW from top) + 2 ridge endpoints along X axis
+  const bl: [number, number, number] = [-hw, bot, hd];
+  const br: [number, number, number] = [hw, bot, hd];
+  const tr: [number, number, number] = [hw, bot, -hd];
+  const tl: [number, number, number] = [-hw, bot, -hd];
+  const rl: [number, number, number] = [-r, top, 0];
+  const rr: [number, number, number] = [r, top, 0];
+
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const pushTri = (
+    a: [number, number, number],
+    ua: number,
+    va: number,
+    b: [number, number, number],
+    ub: number,
+    vb: number,
+    c: [number, number, number],
+    uc: number,
+    vc: number
+  ) => {
+    pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]);
+    uv.push(ua, va, ub, vb, uc, vc);
+  };
+
+  // Front trapezoidal slope (+Z)
+  pushTri(bl, 0, 0, br, 1, 0, rr, 0.5 + ridgeHalfLen, 1);
+  pushTri(bl, 0, 0, rr, 0.5 + ridgeHalfLen, 1, rl, 0.5 - ridgeHalfLen, 1);
+  // Back trapezoidal slope (-Z)
+  pushTri(tr, 0, 0, tl, 1, 0, rl, 0.5 + ridgeHalfLen, 1);
+  pushTri(tr, 0, 0, rl, 0.5 + ridgeHalfLen, 1, rr, 0.5 - ridgeHalfLen, 1);
+  // Right hipped triangle (+X)
+  pushTri(br, 0, 0, tr, 1, 0, rr, 0.5, 1);
+  // Left hipped triangle (-X)
+  pushTri(tl, 0, 0, bl, 1, 0, rl, 0.5, 1);
+  // Closed underside eaves plate (prevents floating/hollow gaps from low camera angles)
+  pushTri(bl, 0, 0, tl, 0, 1, tr, 1, 1);
+  pushTri(bl, 0, 0, tr, 1, 1, br, 1, 0);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.computeVertexNormals();
+  return geo;
+}
+
+const UNIT_HIP_ROOF = createUnitHipRoofGeometry(0.24, 1.0);
+const UNIT_HIP_ROOF_OUTLINE = createUnitHipRoofGeometry(0.24, 1.045);
+const CHIMNEY_MAT = new THREE.MeshLambertMaterial({ color: '#a84932' });
+const CHIMNEY_CAP_MAT = new THREE.MeshLambertMaterial({ color: '#2b282b' });
+const RIDGE_CAP_MAT = new THREE.MeshLambertMaterial({ color: '#8f3018' });
+const PARAPET_CAP_MAT = new THREE.MeshLambertMaterial({ color: '#dfd2b8' });
 const TREE_TRUNK_GEO = new THREE.CylinderGeometry(0.24, 0.34, 2.2, 8);
 const TREE_CROWN_GEO = new THREE.SphereGeometry(1.72, 12, 10);
 const TREE_CROWN_OUTLINE_GEO = new THREE.SphereGeometry(1.88, 12, 10);
@@ -960,6 +1019,12 @@ function createStylizedTagSedanMesh(
   return group;
 }
 
+const NPC_BUMPER_MAT = new THREE.MeshLambertMaterial({ color: '#1b202c' });
+const NPC_RIM_DEFAULT_MAT = new THREE.MeshLambertMaterial({ color: '#cfd9e8' });
+const NPC_MIRROR_GEO = new THREE.BoxGeometry(0.22, 0.14, 0.16);
+const NPC_WHEEL_GEO = new THREE.CylinderGeometry(0.35, 0.35, 0.24, 10).rotateZ(Math.PI / 2);
+const NPC_HUB_GEO = new THREE.CylinderGeometry(0.2, 0.2, 0.26, 10).rotateZ(Math.PI / 2);
+
 function createOutlinedVehicleMesh(
   bodyColor: string,
   accentColor: string,
@@ -1073,18 +1138,16 @@ function createOutlinedVehicleMesh(
     group.add(hoodTrim);
   }
 
-  // NPC automotive polish: side mirrors, dark bumpers, chrome front grille & windshield sheen
-  const npcBumperMat = new THREE.MeshLambertMaterial({ color: '#1b202c' });
-  const npcRimDefaultMat = new THREE.MeshLambertMaterial({ color: '#cfd9e8' });
-  const npcFrontBumper = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, 0.2, 0.18), npcBumperMat);
+  // NPC automotive polish: side mirrors, dark bumpers, chrome front grille (shared zero-leak geometries/materials!)
+  const npcFrontBumper = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, 0.2, 0.18), NPC_BUMPER_MAT);
   npcFrontBumper.position.set(0, 0.31, length / 2 + 0.05);
-  const npcRearBumper = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, 0.2, 0.16), npcBumperMat);
+  const npcRearBumper = new THREE.Mesh(new THREE.BoxGeometry(width * 0.94, 0.2, 0.16), NPC_BUMPER_MAT);
   npcRearBumper.position.set(0, 0.31, -length / 2 - 0.04);
-  const npcGrille = new THREE.Mesh(new THREE.BoxGeometry(width * 0.44, 0.14, 0.08), npcRimDefaultMat);
+  const npcGrille = new THREE.Mesh(new THREE.BoxGeometry(width * 0.44, 0.14, 0.08), NPC_RIM_DEFAULT_MAT);
   npcGrille.position.set(0, bodyH * 0.56 + 0.16, length / 2 + 0.07);
   group.add(npcFrontBumper, npcRearBumper, npcGrille);
   for (const side of [-1, 1]) {
-    const mirror = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.14, 0.16), npcBumperMat);
+    const mirror = new THREE.Mesh(NPC_MIRROR_GEO, NPC_BUMPER_MAT);
     mirror.position.set(side * (width * 0.48 + 0.08), bodyH + 0.32, cabinZ + cabinLen * 0.34);
     group.add(mirror);
   }
@@ -1096,19 +1159,16 @@ function createOutlinedVehicleMesh(
         roughness: rimPart.id === 'rim_chrome' ? 0.1 : 0.3,
         metalness: rimPart.id === 'rim_chrome' ? 0.9 : 0.55,
       })
-    : npcRimDefaultMat;
-  const wheelGeo = new THREE.CylinderGeometry(0.35, 0.35, 0.24, 10);
-  wheelGeo.rotateZ(Math.PI / 2);
-  const hubGeo = new THREE.CylinderGeometry(0.2, 0.2, 0.26, 10).rotateZ(Math.PI / 2);
+    : NPC_RIM_DEFAULT_MAT;
   for (const [wx, wy, wz] of [
     [-width / 2 - 0.02, 0.35, length * 0.3],
     [width / 2 + 0.02, 0.35, length * 0.3],
     [-width / 2 - 0.02, 0.35, -length * 0.3],
     [width / 2 + 0.02, 0.35, -length * 0.3],
   ]) {
-    const w = new THREE.Mesh(wheelGeo, INK_MAT);
+    const w = new THREE.Mesh(NPC_WHEEL_GEO, INK_MAT);
     w.position.set(wx, wy, wz);
-    const h = new THREE.Mesh(hubGeo, rimMat);
+    const h = new THREE.Mesh(NPC_HUB_GEO, rimMat);
     h.position.set(wx, wy, wz);
     group.add(w, h);
   }
@@ -2120,7 +2180,7 @@ export class CityRenderer {
     const rx = -tz;
     const rz = tx;
 
-    const segs = Math.max(1, Math.ceil(len / 28));
+    const segs = Math.max(1, Math.ceil(len / 14));
     let distAcc = 0;
     for (let s = 0; s < segs; s++) {
       const f0 = s / segs;
@@ -2129,18 +2189,32 @@ export class CityRenderer {
       const p0z = az + dz * f0 + rz * lateralOffset;
       const p1x = ax + dx * f1 + rx * lateralOffset;
       const p1z = az + dz * f1 + rz * lateralOffset;
-      const y0 = getAnkaraElevation(p0x, p0z) + yOffset;
-      const y1 = getAnkaraElevation(p1x, p1z) + yOffset;
+
+      const x0L = p0x - rx * halfW;
+      const z0L = p0z - rz * halfW;
+      const x0R = p0x + rx * halfW;
+      const z0R = p0z + rz * halfW;
+      const x1R = p1x + rx * halfW;
+      const z1R = p1z + rz * halfW;
+      const x1L = p1x - rx * halfW;
+      const z1L = p1z - rz * halfW;
+
+      // Exact per-corner elevation sampling eliminates side-slope gaps & hillside clipping on Ankara hills!
+      const y0L = getAnkaraElevation(x0L, z0L) + yOffset;
+      const y0R = getAnkaraElevation(x0R, z0R) + yOffset;
+      const y1R = getAnkaraElevation(x1R, z1R) + yOffset;
+      const y1L = getAnkaraElevation(x1L, z1L) + yOffset;
+
       const segLen = len / segs;
       const v0 = distAcc / uvScaleV;
       const v1 = (distAcc + segLen) / uvScaleV;
       distAcc += segLen;
 
       batch.addQuad(
-        p0x - rx * halfW, y0, p0z - rz * halfW, uStart, v0,
-        p0x + rx * halfW, y0, p0z + rz * halfW, uEnd, v0,
-        p1x + rx * halfW, y1, p1z + rz * halfW, uEnd, v1,
-        p1x - rx * halfW, y1, p1z - rz * halfW, uStart, v1
+        x0L, y0L, z0L, uStart, v0,
+        x0R, y0R, z0R, uEnd, v0,
+        x1R, y1R, z1R, uEnd, v1,
+        x1L, y1L, z1L, uStart, v1
       );
     }
   }
@@ -2167,6 +2241,9 @@ export class CityRenderer {
       const tx = (e.bx - e.ax) / e.length;
       const tz = (e.bz - e.az) / e.length;
 
+      // Subtle class-ordered micro-lift prevents z-fighting where arterials cross side streets on 16/24-bit mobile GPUs
+      const clsLift = Math.min(0.012, e.clsCode * 0.0025);
+
       // Layer 1: Clean travertine sidewalk backing (strictly flush with curb bevel & asphalt)
       if (highDetail) {
         this.pushSlopedRibbon(
@@ -2176,7 +2253,7 @@ export class CityRenderer {
           e.bx,
           e.bz,
           e.width * 0.5 + 2.2,
-          0.04,
+          0.04 + clsLift * 0.4,
           10,
           0,
           0,
@@ -2185,10 +2262,34 @@ export class CityRenderer {
       }
 
       // Layer 1.5: Clean concrete curb bevel strictly beneath asphalt (ZERO black seams or irregular bulges!)
-      this.pushSlopedRibbon(curbBevelBatch, e.ax, e.az, e.bx, e.bz, e.width * 0.5 + 0.24, 0.085, 14, 0, 0, 1);
+      this.pushSlopedRibbon(
+        curbBevelBatch,
+        e.ax,
+        e.az,
+        e.bx,
+        e.bz,
+        e.width * 0.5 + 0.24,
+        0.085 + clsLift * 0.5,
+        14,
+        0,
+        0,
+        1
+      );
 
-      // Layer 2: ONE SINGLE UNIFIED CONTINUOUS ASPHALT SURFACE (zero overlapping meshes, zero height-step seams!)
-      this.pushSlopedRibbon(asphaltBatch, e.ax, e.az, e.bx, e.bz, e.width * 0.5, 0.15, 14, 0, 0, 1);
+      // Layer 2: ONE SINGLE UNIFIED CONTINUOUS ASPHALT SURFACE (zero overlapping height seams!)
+      this.pushSlopedRibbon(
+        asphaltBatch,
+        e.ax,
+        e.az,
+        e.bx,
+        e.bz,
+        e.width * 0.5,
+        0.15 + clsLift,
+        14,
+        0,
+        0,
+        1
+      );
 
       if (!seenNodes.has(e.u)) seenNodes.set(e.u, { x: e.ax, z: e.az });
       if (!seenNodes.has(e.v)) seenNodes.set(e.v, { x: e.bx, z: e.bz });
@@ -2347,17 +2448,32 @@ export class CityRenderer {
       }
     }
 
-    // Flush terrain-conforming sidewalk corners, curb bevels & asphalt joins (even sidewalks, zero bulges!)
+    // Flush terrain-conforming sidewalk corners, curb bevels & asphalt joins:
+    // Skip redundant discs on straight equal-width degree-2 nodes (ZERO circular bulges on straight streets!)
+    // Use clean micro-offset below road ribbons so mobile GPUs never z-fight at intersections!
     for (const [nid, pt] of seenNodes) {
       const deg = OSM_NODE_DEGREE[nid] || 1;
+      if (deg === 2) {
+        const adj = OSM_ADJ[nid];
+        if (adj && adj.length === 2) {
+          const eA = OSM_EDGES[adj[0].edgeId];
+          const eB = OSM_EDGES[adj[1].edgeId];
+          if (eA && eB && Math.abs(eA.width - eB.width) < 0.2 && eA.length > 0.5 && eB.length > 0.5) {
+            const ax = eA.u === nid ? (eA.bx - eA.ax) / eA.length : (eA.ax - eA.bx) / eA.length;
+            const az = eA.u === nid ? (eA.bz - eA.az) / eA.length : (eA.az - eA.bz) / eA.length;
+            const bx = eB.u === nid ? (eB.bx - eB.ax) / eB.length : (eB.ax - eB.bx) / eB.length;
+            const bz = eB.u === nid ? (eB.bz - eB.az) / eB.length : (eB.az - eB.bz) / eB.length;
+            // Nearly straight collinear street join -> ribbons already meet flush with zero gap!
+            if (ax * bx + az * bz < -0.992) continue;
+          }
+        }
+      }
       const hubR = getNodeHubRadius(nid);
       if (highDetail) {
-        sidewalkBatch.addSlopedDisc(pt.x, pt.z, 0.04, hubR + (deg >= 2 ? 2.15 : 1.75), 16, 0.1);
+        sidewalkBatch.addSlopedDisc(pt.x, pt.z, 0.036, hubR + (deg >= 2 ? 2.15 : 1.75), 16, 0.1);
       }
-      curbBevelBatch.addSlopedDisc(pt.x, pt.z, 0.085, hubR + 0.22, 18, 1 / 14);
-      if (deg >= 2) {
-        asphaltBatch.addSlopedDisc(pt.x, pt.z, 0.15, hubR, 18, 1 / 14);
-      }
+      curbBevelBatch.addSlopedDisc(pt.x, pt.z, 0.081, hubR + 0.22, 18, 1 / 14);
+      asphaltBatch.addSlopedDisc(pt.x, pt.z, 0.146, hubR, 18, 1 / 14);
     }
 
     const addBatchMesh = (batch: SurfaceBatch, mat: THREE.Material, order: number) => {
@@ -2458,7 +2574,9 @@ export class CityRenderer {
     const hipRoofByStyle: THREE.Matrix4[][] = Array.from({ length: styleCount }, () => []);
     const boxOutlines: THREE.Matrix4[] = [];
     const hipRoofOutlines: THREE.Matrix4[] = [];
+    const ridgeCaps: THREE.Matrix4[] = [];
     const chimneys: THREE.Matrix4[] = [];
+    const chimneyCaps: THREE.Matrix4[] = [];
     const parapets: THREE.Matrix4[] = [];
 
     const dummy = new THREE.Object3D();
@@ -2512,37 +2630,105 @@ export class CityRenderer {
       if (highDetail) {
         pushM(boxOutlines, b.x, midY, b.z, -b.rot, b.w + 0.32, totalH + 0.22, b.d + 0.32);
 
-        if (b.styleIdx % 5 !== 1 && b.styleIdx % 5 !== 4) {
-          const roofH = Math.min(2.9, Math.max(1.45, Math.min(b.w, b.d) * 0.24));
-          const roofW = b.w + 0.42;
-          const roofD = b.d + 0.42;
-          const roofY = roofTop + roofH * 0.5 - 0.04;
-          pushM(hipRoofByStyle[styleSlot], b.x, roofY, b.z, -b.rot, roofW, roofH, roofD);
-          pushM(hipRoofOutlines, b.x, roofY, b.z, -b.rot, roofW, roofH, roofD);
+        const roofType = b.styleIdx % 5;
+        if (roofType === 0 || roofType === 2 || roofType === 3) {
+          // 1. Classic Ankara hipped terracotta kiremit roof ("kırma çatı") with horizontal ridge beam & grounded chimney!
+          // Orient ridge cleanly along the building's longer axis (b.w vs b.d) so proportions never distort!
+          const swapRidgeAxis = b.d > b.w * 1.05;
+          const roofRot = swapRidgeAxis ? -b.rot + Math.PI * 0.5 : -b.rot;
+          const longSpan = swapRidgeAxis ? b.d : b.w;
+          const shortSpan = swapRidgeAxis ? b.w : b.d;
+          const roofH = Math.min(2.75, Math.max(1.35, shortSpan * 0.26));
+          const roofW = longSpan + 0.52;
+          const roofD = shortSpan + 0.52;
+          const roofY = roofTop + roofH * 0.5 - 0.06;
+          pushM(hipRoofByStyle[styleSlot], b.x, roofY, b.z, roofRot, roofW, roofH, roofD);
+          pushM(hipRoofOutlines, b.x, roofY, b.z, roofRot, roofW, roofH, roofD);
 
-          const chimOx = b.w * 0.22;
-          const chimOz = -b.d * 0.16;
-          pushM(
-            chimneys,
-            b.x + chimOx * cosR - chimOz * sinR,
-            roofTop + roofH * 0.72,
-            b.z + chimOx * sinR + chimOz * cosR,
-            -b.rot,
-            0.95,
-            1.35,
-            0.95
-          );
+          // Crisp terracotta ridge cap beam running neatly along the roof crest
+          pushM(ridgeCaps, b.x, roofTop + roofH - 0.02, b.z, roofRot, roofW * 0.49, 0.22, 0.28);
+
+          // Grounded brick chimney + dark chimney cap (seated firmly INTO roof volume -> zero floating!)
+          const chimOx = b.w * 0.16;
+          const chimOz = -b.d * 0.12;
+          const cx = b.x + chimOx * cosR - chimOz * sinR;
+          const cz = b.z + chimOx * sinR + chimOz * cosR;
+          const chimH = roofH * 0.72 + 0.85;
+          const chimCenterY = roofTop + chimH * 0.5;
+          pushM(chimneys, cx, chimCenterY, cz, -b.rot, 0.92, chimH, 0.92);
+          pushM(chimneyCaps, cx, roofTop + chimH + 0.08, cz, -b.rot, 1.08, 0.18, 1.08);
         } else {
-          pushM(parapets, b.x, roofTop + 0.14, b.z, -b.rot, b.w + 0.28, 0.34, b.d + 0.28);
-          if (b.w >= 7 && b.d >= 6) {
-            const pentW = Math.min(3.4, b.w * 0.32);
-            const pentD = Math.min(3.2, b.d * 0.32);
+          // 2 & 3. Classic nostalgic Ankara flat travertine parapet apartment & stepped mansard terrace!
+          // Build 4 hollow perimeter parapet walls so the detailed flat-roof texture shines inside with ZERO z-fighting!
+          const rimT = 0.44;
+          const rimH = 0.46;
+          const rimY = roofTop + rimH * 0.5 - 0.04;
+          const halfW = b.w * 0.5 - rimT * 0.5 + 0.08;
+          const halfD = b.d * 0.5 - rimT * 0.5 + 0.08;
+
+          // Front & back parapet walls
+          for (const sz of [-halfD, halfD]) {
+            const wx = b.x - sz * sinR;
+            const wz = b.z + sz * cosR;
+            pushM(parapets, wx, rimY, wz, -b.rot, b.w + 0.22, rimH, rimT);
+          }
+          // Left & right parapet walls
+          for (const sx of [-halfW, halfW]) {
+            const wx = b.x + sx * cosR;
+            const wz = b.z + sx * sinR;
+            pushM(parapets, wx, rimY, wz, -b.rot, rimT, rimH, Math.max(0.5, b.d - rimT * 1.6));
+          }
+
+          if (roofType === 4 && b.w >= 7 && b.d >= 6.5) {
+            // Stepped nostalgic Ankara attic terrace ("çekme kat" with warm tiled mini-roof!)
+            const attW = b.w * 0.64;
+            const attD = b.d * 0.64;
+            const attH = 1.65;
+            const attY = roofTop + attH * 0.5 - 0.05;
+            pushM(parapets, b.x, attY, b.z, -b.rot, attW, attH, attD);
+            pushM(boxOutlines, b.x, attY, b.z, -b.rot, attW + 0.22, attH + 0.16, attD + 0.22);
+            const swapAtt = attD > attW * 1.05;
+            const attRot = swapAtt ? -b.rot + Math.PI * 0.5 : -b.rot;
+            const capH = 1.15;
+            const capY = roofTop + attH + capH * 0.5 - 0.1;
+            pushM(
+              hipRoofByStyle[styleSlot],
+              b.x,
+              capY,
+              b.z,
+              attRot,
+              (swapAtt ? attD : attW) + 0.45,
+              capH,
+              (swapAtt ? attW : attD) + 0.45
+            );
+            pushM(
+              hipRoofOutlines,
+              b.x,
+              capY,
+              b.z,
+              attRot,
+              (swapAtt ? attD : attW) + 0.45,
+              capH,
+              (swapAtt ? attW : attD) + 0.45
+            );
+          } else if (b.w >= 6.5 && b.d >= 6) {
+            // Classic Ankara stairwell penthouse ("çatı çıkışı") + grounded brick chimney
+            const pentW = Math.min(3.3, b.w * 0.31);
+            const pentD = Math.min(3.1, b.d * 0.31);
+            const pentH = 1.4;
             const pentOx = b.w * 0.18;
             const pentOz = b.d * 0.16;
             const px = b.x + pentOx * cosR - pentOz * sinR;
             const pz = b.z + pentOx * sinR + pentOz * cosR;
-            pushM(parapets, px, roofTop + 0.85, pz, -b.rot, pentW, 1.45, pentD);
-            pushM(boxOutlines, px, roofTop + 0.85, pz, -b.rot, pentW + 0.2, 1.6, pentD + 0.2);
+            pushM(parapets, px, roofTop + pentH * 0.5 - 0.04, pz, -b.rot, pentW, pentH, pentD);
+            pushM(boxOutlines, px, roofTop + pentH * 0.5 - 0.04, pz, -b.rot, pentW + 0.2, pentH + 0.14, pentD + 0.2);
+
+            const chimOx = -b.w * 0.22;
+            const chimOz = -b.d * 0.18;
+            const cx = b.x + chimOx * cosR - chimOz * sinR;
+            const cz = b.z + chimOx * sinR + chimOz * cosR;
+            pushM(chimneys, cx, roofTop + 0.62, cz, -b.rot, 0.88, 1.3, 0.88);
+            pushM(chimneyCaps, cx, roofTop + 1.32, cz, -b.rot, 1.04, 0.16, 1.04);
           }
         }
       }
@@ -2561,7 +2747,9 @@ export class CityRenderer {
     }
     this.createInstancedBatch(UNIT_BOX, OUTLINE_MAT, boxOutlines, group, disposableInstanced);
     this.createInstancedBatch(UNIT_HIP_ROOF_OUTLINE, OUTLINE_MAT, hipRoofOutlines, group, disposableInstanced);
+    this.createInstancedBatch(UNIT_BOX, RIDGE_CAP_MAT, ridgeCaps, group, disposableInstanced);
     this.createInstancedBatch(UNIT_BOX, CHIMNEY_MAT, chimneys, group, disposableInstanced);
+    this.createInstancedBatch(UNIT_BOX, CHIMNEY_CAP_MAT, chimneyCaps, group, disposableInstanced);
     this.createInstancedBatch(UNIT_BOX, PARAPET_CAP_MAT, parapets, group, disposableInstanced);
   }
 

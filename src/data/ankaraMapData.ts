@@ -542,6 +542,66 @@ const consolidatedGraph = (() => {
     curNodes = nextPos;
   }
 
+  // Pass 6: Collapse redundant nearly-collinear degree-2 vertices on same-street chains
+  // Eliminates jagged micro-segments, misaligned lane dashes & unnecessary circular join hubs!
+  for (let pass = 0; pass < 2; pass++) {
+    const n6 = curNodes.length;
+    const adj6: Array<Array<{ to: number; cls: number; ni: number; idx: number }>> = Array.from({ length: n6 }, () => []);
+    for (let i = 0; i < curEdges.length; i++) {
+      const e = curEdges[i];
+      adj6[e.u].push({ to: e.v, cls: e.cls, ni: e.ni, idx: i });
+      adj6[e.v].push({ to: e.u, cls: e.cls, ni: e.ni, idx: i });
+    }
+    const skipEdge = new Uint8Array(curEdges.length);
+    const addedEdges: Array<{ u: number; v: number; cls: number; ni: number }> = [];
+    const seenPairs = new Set<string>();
+    for (let i = 0; i < curEdges.length; i++) {
+      const e = curEdges[i];
+      seenPairs.add(e.u < e.v ? `${e.u}_${e.v}` : `${e.v}_${e.u}`);
+    }
+    let mergedCount = 0;
+    for (let i = 0; i < n6; i++) {
+      if (protectedNodes.has(i) || adj6[i].length !== 2) continue;
+      const e1 = adj6[i][0];
+      const e2 = adj6[i][1];
+      if (skipEdge[e1.idx] || skipEdge[e2.idx]) continue;
+      if (e1.cls !== e2.cls || e1.ni !== e2.ni) continue;
+      if (e1.to === e2.to) continue;
+      const a = curNodes[e1.to];
+      const b = curNodes[e2.to];
+      const p = curNodes[i];
+      const v1x = p.x - a.x;
+      const v1z = p.z - a.z;
+      const v2x = b.x - p.x;
+      const v2z = b.z - p.z;
+      const l1 = Math.hypot(v1x, v1z);
+      const l2 = Math.hypot(v2x, v2z);
+      if (l1 < 0.5 || l2 < 0.5) continue;
+      const totalLen = Math.hypot(b.x - a.x, b.z - a.z);
+      // Keep merged segment under 85u so elevation/chunking stays smooth
+      if (totalLen > 85) continue;
+      const dot = (v1x * v2x + v1z * v2z) / (l1 * l2);
+      // Perpendicular deviation of middle point from straight chord a->b
+      const crossDev = Math.abs((p.x - a.x) * (b.z - a.z) - (p.z - a.z) * (b.x - a.x)) / Math.max(0.5, totalLen);
+      if (dot > 0.992 && crossDev < 0.75) {
+        const pairKey = e1.to < e2.to ? `${e1.to}_${e2.to}` : `${e2.to}_${e1.to}`;
+        if (seenPairs.has(pairKey)) continue;
+        seenPairs.add(pairKey);
+        skipEdge[e1.idx] = 1;
+        skipEdge[e2.idx] = 1;
+        addedEdges.push({ u: e1.to, v: e2.to, cls: e1.cls, ni: e1.ni });
+        mergedCount++;
+      }
+    }
+    if (mergedCount === 0) break;
+    const nextEdges: Array<{ u: number; v: number; cls: number; ni: number }> = [];
+    for (let i = 0; i < curEdges.length; i++) {
+      if (!skipEdge[i]) nextEdges.push(curEdges[i]);
+    }
+    for (let i = 0; i < addedEdges.length; i++) nextEdges.push(addedEdges[i]);
+    curEdges = nextEdges;
+  }
+
   return { nodes: curNodes, edges: curEdges, rawToNew };
 })();
 
@@ -1348,6 +1408,8 @@ for (let i = 0; i < OSM_EDGES.length; i++) {
 const NODE_GRID_CELL = 90;
 const nodeSpatialGrid = new Map<string, number[]>();
 for (let i = 0; i < OSM_NODES.length; i++) {
+  // Strictly index only connected drivable road nodes (excludes isolated dead nodes so GPS never fails!)
+  if ((OSM_ADJ[i]?.length ?? 0) === 0) continue;
   const n = OSM_NODES[i];
   const k = `${Math.floor(n.x / NODE_GRID_CELL)},${Math.floor(n.z / NODE_GRID_CELL)}`;
   let arr = nodeSpatialGrid.get(k);
@@ -1448,6 +1510,7 @@ export function getNearestRoadNode(x: number, z: number): number {
   }
   if (bestD2 === Infinity) {
     for (let i = 0; i < OSM_NODES.length; i++) {
+      if ((OSM_ADJ[i]?.length ?? 0) === 0) continue;
       const n = OSM_NODES[i];
       const d2 = (n.x - x) ** 2 + (n.z - z) ** 2;
       if (d2 < bestD2) {
@@ -2006,6 +2069,13 @@ function canPlaceInfillBuilding(
 function canPlaceStreetProp(x: number, z: number, clearFromRoadEdge: number): boolean {
   if (isInsideAnyLandmarkFootprint(x, z, 2.2)) return false;
   if (isNearAnyRoadEdge(x, z, clearFromRoadEdge)) return false;
+  // Also reject any prop that would sit inside an enlarged intersection hub disc!
+  const nearNode = getNearestRoadNode(x, z);
+  const nn = OSM_NODES[nearNode];
+  if (nn) {
+    const hubClear = getNodeHubRadius(nearNode) + Math.max(0.8, clearFromRoadEdge * 0.55);
+    if (Math.hypot(x - nn.x, z - nn.z) < hubClear) return false;
+  }
   if (!isClearOfExistingBuildings(x, z, 1.3, 0.4)) return false;
   return true;
 }

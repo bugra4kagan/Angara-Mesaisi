@@ -32,6 +32,7 @@ export interface FreeChatContext {
   history?: ChatMessage[];
   cabinState?: RideCabinState;
   activeRequest?: PassengerRequestState | null;
+  driverAge?: number;
 }
 
 export interface FreeChatResult {
@@ -439,6 +440,126 @@ export function applyCabinRequestAction(
   };
 }
 
+export function estimatePassengerAge(passenger: PassengerArchetype): number {
+  if (passenger.personality === 'retiree') return 66;
+  if (passenger.personality === 'auntie') return 58;
+  if (passenger.portrait.age === 'senior') return 62;
+  if (passenger.personality === 'student') return 21;
+  if (passenger.portrait.age === 'young') return 24;
+  if (passenger.personality === 'business' || passenger.personality === 'civil_servant' || passenger.personality === 'vip') {
+    return 42;
+  }
+  return 35;
+}
+
+/**
+ * Selects a culturally authentic, respectful Turkish form of address used by the DRIVER
+ * when speaking to a passenger, accounting for driver age, passenger age, gender, personality & familiarity.
+ * Strictly NEVER addresses older passengers as "kardeşim" or overly casual slang.
+ */
+export function resolveDriverAddressToPassenger(
+  passenger: PassengerArchetype,
+  driverAge = 36,
+  memory?: PassengerMemoryEntry
+): string {
+  const pAge = estimatePassengerAge(passenger);
+  const ageGap = pAge - driverAge; // positive => passenger is older than driver
+  const isFemale = passenger.portrait.gender === 'f';
+  const isFormal =
+    passenger.personality === 'vip' ||
+    passenger.personality === 'business' ||
+    passenger.personality === 'civil_servant' ||
+    passenger.isVip;
+  const familiar = (memory?.ridesCount ?? 0) >= 2;
+
+  if (pAge >= 55) {
+    if (isFemale) return isFormal ? 'hanımefendi' : 'teyzecim';
+    return isFormal ? 'beyefendi' : 'amca';
+  }
+  if (ageGap >= 7) {
+    if (isFemale) return isFormal ? 'hanımefendi' : 'abla';
+    return isFormal ? 'beyefendi' : 'abi';
+  }
+  if (isFormal && !familiar) {
+    return isFemale ? 'hanımefendi' : 'beyefendi';
+  }
+  if (passenger.personality === 'student') {
+    return 'hocam';
+  }
+  if (isFemale) {
+    return ageGap >= 1 ? 'abla' : 'hanımefendi';
+  }
+  if (passenger.isTourist) {
+    return 'dostum';
+  }
+  // Peer or younger informal male passenger in Ankara
+  return familiar || Math.abs(ageGap) <= 6 ? 'gardaşım' : 'dostum';
+}
+
+/**
+ * Selects a natural, respectful Turkish form of address used by the PASSENGER
+ * when speaking to the driver, based on both ages, passenger personality & familiarity.
+ */
+export function resolvePassengerAddressToDriver(
+  passenger: PassengerArchetype,
+  driverAge = 36,
+  memory?: PassengerMemoryEntry
+): string {
+  const pAge = estimatePassengerAge(passenger);
+  const familiar = (memory?.ridesCount ?? 0) >= 2;
+
+  if (passenger.personality === 'retiree') {
+    return driverAge >= 52 ? 'kaptan bey' : 'evladım';
+  }
+  if (passenger.personality === 'auntie') {
+    return driverAge >= 50 ? 'kaptan bey' : 'oğlum';
+  }
+  if (passenger.personality === 'business' || passenger.personality === 'civil_servant' || passenger.personality === 'vip') {
+    return 'şoför bey';
+  }
+  if (passenger.isTourist) {
+    return 'kaptan';
+  }
+  if (driverAge >= 52 && pAge <= 40) {
+    return passenger.personality === 'student' ? 'amca' : 'ustam';
+  }
+  if (driverAge >= pAge + 8) {
+    return 'abi';
+  }
+  if (pAge >= 55 && driverAge <= 42) {
+    return 'evladım';
+  }
+  if (passenger.personality === 'student') {
+    return driverAge >= 30 ? 'abi' : 'kaptan';
+  }
+  return familiar ? 'gardaşım' : 'kaptan';
+}
+
+function capitalizeTr(word: string): string {
+  if (!word) return word;
+  return word.charAt(0).toLocaleUpperCase('tr-TR') + word.slice(1);
+}
+
+function isMessageUnclear(raw: string, norm: string): boolean {
+  if (!norm || norm.length <= 1) return true;
+  // Repeated same letter ("aaaa", "zzzz") or pure numbers without ride code context
+  if (/^(.)\1{2,}$/.test(norm.replace(/\s+/g, ''))) return true;
+  if (/^\d+$/.test(norm)) return true;
+  const words = norm.split(' ').filter(Boolean);
+  if (words.length === 0) return true;
+  // Detect keyboard mash / gibberish: words with >= 4 letters containing zero vowels
+  const hasVowellessGibberish = words.some((w) => w.length >= 4 && !/[aeiioouu]/.test(w));
+  if (hasVowellessGibberish) return true;
+  // Detect repeated consonant clusters impossible in Turkish ("asdf", "qwerty", "zxcv", "jkhl")
+  const hasKeyMash = /(asdf|qwer|zxcv|hjkl|fghj|dfgh|cvbn|wert|rtyu|uiop|yuiop|bnm)/.test(norm);
+  if (hasKeyMash) return true;
+  // Pure punctuation/emoji with tiny leftover
+  if (raw.trim().length > 0 && norm.length <= 2 && !['ne', 'he', 'ha', 'iy', 'ok', 'ya', 'yo', 'hi'].includes(norm)) {
+    return true;
+  }
+  return false;
+}
+
 export function pickPassengerRequest(
   passenger: PassengerArchetype,
   ctx: {
@@ -446,6 +567,8 @@ export function pickPassengerRequest(
     cabinState: RideCabinState;
     recentRequestTypes?: PassengerRequestType[];
     seed: number;
+    driverAge?: number;
+    memory?: PassengerMemoryEntry;
   }
 ): {
   type: PassengerRequestType;
@@ -455,6 +578,8 @@ export function pickPassengerRequest(
   initMusicForVolumeDown?: boolean;
 } {
   const recent = new Set(ctx.recentRequestTypes ?? []);
+  const pAddr = resolvePassengerAddressToDriver(passenger, ctx.driverAge ?? 36, ctx.memory);
+  const pAddrCap = capitalizeTr(pAddr);
   const byPersonality: Record<string, PassengerRequestType[]> = {
     business: ['quiet', 'ac', 'volume_down', 'smooth_drive'],
     civil_servant: ['quiet', 'smooth_drive', 'ac', 'volume_down'],
@@ -495,32 +620,32 @@ export function pickPassengerRequest(
   const promptPool: Record<PassengerRequestType, string[]> = {
     ac: isCold
       ? [
-          'Kaptan dışarıda tam Ankara ayazı var, klimayı hafif sıcağa açabilir misin zahmet olmazsa?',
-          'Gardaşım içerisi biraz serin olmuş, klimayı ılık açsan ellerimiz ısınsa olur mu?',
+          `${pAddrCap} dışarıda tam Ankara ayazı var, klimayı hafif sıcağa açabilir misin zahmet olmazsa?`,
+          `${pAddrCap} içerisi biraz serin olmuş, klimayı ılık açsan ellerimiz ısınsa olur mu?`,
         ]
       : [
-          'Kaptan içerisi biraz sıcakladı sanki, klimayı açabilir misin zahmet olmazsa?',
-          'Pardon kaptan, hava bunaltıcı bugün — klimayı hafif serinliğe alabilir misin?',
+          `${pAddrCap} içerisi biraz sıcakladı sanki, klimayı açabilir misin zahmet olmazsa?`,
+          `Pardon ${pAddr}, hava bunaltıcı bugün — klimayı hafif serinliğe alabilir misin?`,
         ],
     window: [
-      'Kaptan içerisi biraz havasız kalmış, camı hafifçe aralayabilir misin temiz Ankara havası gelsin?',
-      'Zahmet olmazsa camı biraz açabilir misin gardaşım, şöyle esinti gelsin?',
+      `${pAddrCap} içerisi biraz havasız kalmış, camı hafifçe aralayabilir misin temiz Ankara havası gelsin?`,
+      `Zahmet olmazsa camı biraz açabilir misin ${pAddr}, şöyle esinti gelsin?`,
     ],
     music: [
-      'Kaptan yol akarken arkadan hafif bir müzik ya da Angara havası açar mısın?',
-      'Radyodan keyifli bir şarkı açabilir misin gardaşım, yol çabuk geçsin?',
+      `${pAddrCap} yol akarken arkadan hafif bir müzik ya da Angara havası açar mısın?`,
+      `Radyodan keyifli bir şarkı açabilir misin ${pAddr}, yol çabuk geçsin?`,
     ],
     volume_down: [
-      'Kaptan müziğin sesi biraz yüksek kalmış, azıcık kısabilir misin başım ağrıdı da?',
-      'Gardaşım radyonun sesini biraz kısabilir misin, telefondan bir mesaj dinleyeceğim?',
+      `${pAddrCap} müziğin sesi biraz yüksek kalmış, azıcık kısabilir misin başım ağrıdı da?`,
+      `${pAddrCap} radyonun sesini biraz kısabilir misin, telefondan bir mesaj dinleyeceğim?`,
     ],
     quiet: [
-      'Kaptan bugün kafam çok yorgun, mümkünse müziği kapatıp sessiz sakin gidebilir miyiz?',
-      'Kusura bakma gardaşım, biraz başım ağrıyor — yol boyunca sessiz bir yolculuk yapabilir miyiz?',
+      `${pAddrCap} bugün kafam çok yorgun, mümkünse müziği kapatıp sessiz sakin gidebilir miyiz?`,
+      `Kusura bakma ${pAddr}, biraz başım ağrıyor — yol boyunca sessiz bir yolculuk yapabilir miyiz?`,
     ],
     smooth_drive: [
-      'Kaptan senden ricam biraz sakin ve rahat sürelim, ani fren ve sert dönüş olmasın olur mu?',
-      'Gardaşım hiç acelem yok, çukura tümseğe dikkat ederek pamuk gibi rahat gidelim olur mu?',
+      `${pAddrCap} senden ricam biraz sakin ve rahat sürelim, ani fren ve sert dönüş olmasın olur mu?`,
+      `${pAddrCap} hiç acelem yok, çukura tümseğe dikkat ederek pamuk gibi rahat gidelim olur mu?`,
     ],
   };
 
@@ -530,7 +655,11 @@ export function pickPassengerRequest(
     type,
     topic: `req_${type}`,
     promptText,
-    choices: buildRequestChoices(type, passenger, { seed: ctx.seed }),
+    choices: buildRequestChoices(type, passenger, {
+      seed: ctx.seed,
+      driverAge: ctx.driverAge,
+      memory: ctx.memory,
+    }),
     initMusicForVolumeDown: type === 'volume_down' && !ctx.cabinState.musicOn,
   };
 }
@@ -538,16 +667,18 @@ export function pickPassengerRequest(
 export function buildRequestChoices(
   type: PassengerRequestType,
   passenger: PassengerArchetype,
-  opts: { seed: number }
+  opts: { seed: number; driverAge?: number; memory?: PassengerMemoryEntry }
 ): DialogueChoice[] {
   const { seed } = opts;
+  const dAddr = resolveDriverAddressToPassenger(passenger, opts.driverAge ?? 36, opts.memory);
+  const pAddr = resolvePassengerAddressToDriver(passenger, opts.driverAge ?? 36, opts.memory);
   const map: Record<PassengerRequestType, DialogueChoice[]> = {
     ac: [
       {
         id: `req_ac_yes1_${seed}`,
-        label: 'Tabii hemen klimayı açıyorum, içerisi mis gibi olsun!',
+        label: `Tabii ${dAddr}, hemen klimayı açıyorum — içerisi mis gibi olsun!`,
         tone: 'friendly',
-        reply: 'Oh be, çok sağ ol kaptan! Hemen fark etti valla, eline sağlık!',
+        reply: `Oh be, çok sağ ol ${pAddr}! Hemen fark etti valla, eline sağlık!`,
         moodAfter: 'happy',
         satisfactionDelta: 12,
         followUpTopic: 'ankara',
@@ -555,9 +686,9 @@ export function buildRequestChoices(
       },
       {
         id: `req_ac_yes2_${seed}`,
-        label: 'Baş üstüne gardaşım, klimayı tam kıvamına ayarlıyorum.',
+        label: `Baş üstüne ${dAddr}, klimayı tam kıvamına ayarlıyorum.`,
         tone: 'ankara',
-        reply: 'Eyvallah ustam, işte Ankara esnafı nezaketi budur!',
+        reply: `Eyvallah ${pAddr}, işte Ankara esnafı nezaketi budur!`,
         moodAfter: 'happy',
         satisfactionDelta: 10,
         followUpTopic: 'weather',
@@ -565,12 +696,12 @@ export function buildRequestChoices(
       },
       {
         id: `req_ac_no_${seed}`,
-        label: 'Kusura bakma, yakıt yakıyor diye klimayı açmıyorum.',
+        label: `Kusura bakmayın ${dAddr}, yakıt yakıyor diye klimayı açmıyorum.`,
         tone: 'grumpy',
         reply:
           passenger.personality === 'impatient'
-            ? 'Yapma be kardeşim, bu havada klimasız gidilir mi!'
-            : 'Peki kaptan, yapacak bir şey yok ama biraz bunaldım doğrusu...',
+            ? `Yapma be ${pAddr}, bu havada klimasız gidilir mi!`
+            : `Peki ${pAddr}, yapacak bir şey yok ama biraz bunaldım doğrusu...`,
         moodAfter: 'annoyed',
         satisfactionDelta: -10,
         followUpTopic: 'comfort',
@@ -580,9 +711,9 @@ export function buildRequestChoices(
     window: [
       {
         id: `req_win_yes1_${seed}`,
-        label: 'Hemen camı aralıyorum, temiz Ankara havası dolsun içeri!',
+        label: `Hemen camı aralıyorum ${dAddr}, temiz Ankara havası dolsun içeri!`,
         tone: 'friendly',
-        reply: 'Oh dünya varmış kaptan! Temiz hava iyi geldi valla, çok teşekkürler!',
+        reply: `Oh dünya varmış ${pAddr}! Temiz hava iyi geldi valla, çok teşekkürler!`,
         moodAfter: 'happy',
         satisfactionDelta: 11,
         followUpTopic: 'ankara',
@@ -590,9 +721,9 @@ export function buildRequestChoices(
       },
       {
         id: `req_win_yes2_${seed}`,
-        label: 'Tabii gardaşım, istediğin kadar açıyorum camı.',
+        label: `Tabii ${dAddr}, istediğin kadar açıyorum camı.`,
         tone: 'ankara',
-        reply: 'Eyvallah kaptan, eline sağlık — böyle ferah ferah gidelim!',
+        reply: `Eyvallah ${pAddr}, eline sağlık — böyle ferah ferah gidelim!`,
         moodAfter: 'happy',
         satisfactionDelta: 9,
         followUpTopic: 'weather',
@@ -602,7 +733,7 @@ export function buildRequestChoices(
         id: `req_win_no_${seed}`,
         label: 'Camı açmayalım şimdi, içeri toz ve gürültü doluyor.',
         tone: 'grumpy',
-        reply: 'Peki kaptan, biraz havasız kaldım ama nasıl istersen...',
+        reply: `Peki ${pAddr}, biraz havasız kaldım ama nasıl istersen...`,
         moodAfter: 'annoyed',
         satisfactionDelta: -8,
         followUpTopic: 'comfort',
@@ -612,9 +743,9 @@ export function buildRequestChoices(
     music: [
       {
         id: `req_mus_yes1_${seed}`,
-        label: 'Hemen arkadan hafif bir Angara havası açıyorum, keyfimiz gelsin!',
+        label: `Hemen arkadan hafif bir Angara havası açıyorum ${dAddr}, keyfimiz gelsin!`,
         tone: 'ankara',
-        reply: 'İşte bu be kaptan! Hafif müzikle Başkent yolları su gibi akıyor valla!',
+        reply: `İşte bu be ${pAddr}! Hafif müzikle Başkent yolları su gibi akıyor valla!`,
         moodAfter: 'happy',
         satisfactionDelta: 12,
         followUpTopic: 'ankara',
@@ -622,9 +753,9 @@ export function buildRequestChoices(
       },
       {
         id: `req_mus_yes2_${seed}`,
-        label: 'Tabii, radyodan güzel bir nostalji kanalı açıyorum hemen.',
+        label: `Tabii ${dAddr}, radyodan güzel bir nostalji kanalı açıyorum hemen.`,
         tone: 'friendly',
-        reply: 'Bayılırım kaptan! Eski şarkılar Ankara sokaklarına acayip yakışıyor, sağ olasın!',
+        reply: `Bayılırım ${pAddr}! Eski şarkılar Ankara sokaklarına acayip yakışıyor, sağ olasın!`,
         moodAfter: 'happy',
         satisfactionDelta: 10,
         followUpTopic: 'food',
@@ -634,7 +765,7 @@ export function buildRequestChoices(
         id: `req_mus_no_${seed}`,
         label: 'Radyo açmıyorum, benim dikkatim dağılıyor.',
         tone: 'grumpy',
-        reply: 'Anladım kaptan, sessiz gideriz o zaman ne yapalım...',
+        reply: `Anladım ${pAddr}, sessiz gideriz o zaman ne yapalım...`,
         moodAfter: 'neutral',
         satisfactionDelta: -6,
         followUpTopic: 'comfort',
@@ -644,9 +775,9 @@ export function buildRequestChoices(
     volume_down: [
       {
         id: `req_vol_yes1_${seed}`,
-        label: 'Kusura bakma kaptan, hemen sesi iyice kısıyorum!',
+        label: `Kusura bakmayın ${dAddr}, hemen sesi iyice kısıyorum!`,
         tone: 'friendly',
-        reply: 'Çok sağ olasın, tam kıvamında oldu şimdi — kafa dinledim valla!',
+        reply: `Çok sağ olasın ${pAddr}, tam kıvamında oldu şimdi — kafa dinledim valla!`,
         moodAfter: 'happy',
         satisfactionDelta: 12,
         followUpTopic: 'ankara',
@@ -654,9 +785,9 @@ export function buildRequestChoices(
       },
       {
         id: `req_vol_yes2_${seed}`,
-        label: 'Tabii gardaşım, arkadan fısıltı gibi çalsın yeter.',
+        label: `Tabii ${dAddr}, arkadan fısıltı gibi çalsın yeter.`,
         tone: 'ankara',
-        reply: 'Eyvallah ustam, ince düşüncen için teşekkürler!',
+        reply: `Eyvallah ${pAddr}, ince düşüncen için teşekkürler!`,
         moodAfter: 'happy',
         satisfactionDelta: 10,
         followUpTopic: 'work',
@@ -666,7 +797,7 @@ export function buildRequestChoices(
         id: `req_vol_no_${seed}`,
         label: 'Şu şarkı çok güzel, bitene kadar böyle kalsın.',
         tone: 'grumpy',
-        reply: 'Ya kaptan başım ağrıyor dedim ama... Neyse çabuk varalım bari.',
+        reply: `Ya ${pAddr} başım ağrıyor dedim ama... Neyse çabuk varalım bari.`,
         moodAfter: 'annoyed',
         satisfactionDelta: -11,
         followUpTopic: 'comfort',
@@ -676,9 +807,9 @@ export function buildRequestChoices(
     quiet: [
       {
         id: `req_qui_yes1_${seed}`,
-        label: 'Tabii, hiç merak etmeyin — müziği kapatıp sessiz sakin götürüyorum.',
+        label: `Tabii ${dAddr}, hiç merak etmeyin — müziği kapatıp sessiz sakin götürüyorum.`,
         tone: 'friendly',
-        reply: 'Çok teşekkürler kaptan, gerçekten ilaç gibi geldi bu anlayışın. Ben biraz dinleneyim, hayırlı sürüşler.',
+        reply: `Çok teşekkürler ${pAddr}, gerçekten ilaç gibi geldi bu anlayışın. Ben biraz dinleneyim, hayırlı sürüşler.`,
         moodAfter: 'happy',
         satisfactionDelta: 13,
         followUpTopic: 'quiet_ack',
@@ -686,9 +817,9 @@ export function buildRequestChoices(
       },
       {
         id: `req_qui_yes2_${seed}`,
-        label: 'Baş üstüne gardaşım, çıt çıkarmadan sakin sakin varalım.',
+        label: `Baş üstüne ${dAddr}, çıt çıkarmadan sakin sakin varalım.`,
         tone: 'ankara',
-        reply: 'Allah razı olsun kaptan, kafamı dinleyeyim biraz — inince helalleşiriz.',
+        reply: `Allah razı olsun ${pAddr}, kafamı dinleyeyim biraz — inince helalleşiriz.`,
         moodAfter: 'happy',
         satisfactionDelta: 11,
         followUpTopic: 'quiet_ack',
@@ -698,7 +829,7 @@ export function buildRequestChoices(
         id: `req_qui_no_${seed}`,
         label: 'Sessiz yol hiç geçmiyor ya, biraz muhabbet edelim işte!',
         tone: 'grumpy',
-        reply: 'Keşke biraz dinlenebilseydim kaptan, gerçekten çok yorgundum...',
+        reply: `Keşke biraz dinlenebilseydim ${pAddr}, gerçekten çok yorgundum...`,
         moodAfter: 'annoyed',
         satisfactionDelta: -11,
         followUpTopic: 'comfort',
@@ -708,9 +839,9 @@ export function buildRequestChoices(
     smooth_drive: [
       {
         id: `req_smt_yes1_${seed}`,
-        label: 'Hiç merak etmeyin, pamuk gibi yumuşak ve güvenli sürüyorum.',
+        label: `Hiç merak etmeyin ${dAddr}, pamuk gibi yumuşak ve güvenli sürüyorum.`,
         tone: 'friendly',
-        reply: 'Çok sağ olasın kaptan! Senin gibi dikkatli şoföre gönül rahatlığıyla biniliyor.',
+        reply: `Çok sağ olasın ${pAddr}! Senin gibi dikkatli şoföre gönül rahatlığıyla biniliyor.`,
         moodAfter: 'happy',
         satisfactionDelta: 12,
         followUpTopic: 'ankara',
@@ -718,9 +849,9 @@ export function buildRequestChoices(
       },
       {
         id: `req_smt_yes2_${seed}`,
-        label: 'Baş üstüne gardaşım, ani fren yok — sakin sakin ulaştırıyorum.',
+        label: `Baş üstüne ${dAddr}, ani fren yok — sakin sakin ulaştırıyorum.`,
         tone: 'ankara',
-        reply: 'Eyvallah ustam! Sağ salim sarsılmadan varalım, bahşişin benden!',
+        reply: `Eyvallah ${pAddr}! Sağ salim sarsılmadan varalım, bahşişin benden!`,
         moodAfter: 'happy',
         satisfactionDelta: 10,
         followUpTopic: 'work',
@@ -730,7 +861,7 @@ export function buildRequestChoices(
         id: `req_smt_no_${seed}`,
         label: 'Ankara trafiğinde öyle çok yavaş gidilmez, bildiğim gibi sürerim.',
         tone: 'grumpy',
-        reply: 'Aman kaptan, yine de dikkat et lütfen — sarsılmaktan hiç hoşlanmıyorum.',
+        reply: `Aman ${pAddr}, yine de dikkat et lütfen — sarsılmaktan hiç hoşlanmıyorum.`,
         moodAfter: 'annoyed',
         satisfactionDelta: -9,
         followUpTopic: 'comfort',
@@ -806,16 +937,22 @@ export function buildPersonalityGreetingTail(
 export function buildContextualChoices(
   topic: string,
   passenger: PassengerArchetype,
-  opts: { destinationName: string; career: CareerMode; seed: number }
+  opts: { destinationName: string; career: CareerMode; seed: number; driverAge?: number; memory?: PassengerMemoryEntry }
 ): DialogueChoice[] {
   const { destinationName, career, seed } = opts;
   const variant = Math.abs(seed) % 2;
+  const dAddr = resolveDriverAddressToPassenger(passenger, opts.driverAge ?? 36, opts.memory);
+  const pAddr = resolvePassengerAddressToDriver(passenger, opts.driverAge ?? 36, opts.memory);
 
   // Handle active passenger cabin requests & quiet-ride acknowledgement FIRST (works for tourists & locals alike!)
   if (topic.startsWith('req_')) {
     const reqType = topic.slice(4) as PassengerRequestType;
     if (['ac', 'window', 'music', 'volume_down', 'quiet', 'smooth_drive'].includes(reqType)) {
-      return buildRequestChoices(reqType, passenger, { seed });
+      return buildRequestChoices(reqType, passenger, {
+        seed,
+        driverAge: opts.driverAge,
+        memory: opts.memory,
+      });
     }
   }
   if (topic === 'quiet_ack') {
@@ -909,7 +1046,7 @@ export function buildContextualChoices(
           },
           {
             id: `ch_gr2_${seed}`,
-            label: 'Çok şükür koşturuyoruz gardaşım, Başkent mesaisi hiç bitmiyor!',
+            label: `Çok şükür koşturuyoruz ${dAddr}, Başkent mesaisi hiç bitmiyor!`,
             tone: 'ankara',
             reply: 'Allah kolaylık versin kaptan, direksiyon başında saatlerce yol yapmak kolay değil. Akşama güzel bir Aspava hak etmişsin!',
             moodAfter: 'happy',
@@ -1135,8 +1272,8 @@ export function buildContextualChoices(
         tone: 'grumpy',
         reply:
           passenger.personality === 'impatient'
-            ? 'Böyle rahat konuşma kardeşim, geç kalıyorum diyorum sana!'
-            : 'Sakin ol kaptan, sadece zamanı sorduk.',
+            ? `Böyle rahat konuşma ${pAddr}, geç kalıyorum diyorum sana!`
+            : `Sakin ol ${pAddr}, sadece zamanı sorduk.`,
         moodAfter: 'annoyed',
         satisfactionDelta: passenger.personality === 'impatient' ? -14 : -9,
         followUpTopic: 'comfort',
@@ -1381,6 +1518,8 @@ export function evaluateFreeConversation(
               destinationName: destName,
               career,
               seed: seed + 3,
+              driverAge: context.driverAge,
+              memory: context.memory,
             })
           : undefined,
     };
@@ -1605,7 +1744,7 @@ export function evaluateFreeConversation(
       ],
       impatient: [
         { key: 'rude_i1', text: 'Bak zaten acelem var, bir de seninle ağız dalaşına girmeyeyim! Önüne bak sür!' },
-        { key: 'rude_i2', text: 'Üslubuna dikkat et kardeşim, bu gidişle ne yıldız görürsün ne bahşiş!' },
+        { key: 'rude_i2', text: `Üslubuna dikkat et ${resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory)}, bu gidişle ne yıldız görürsün ne bahşiş!` },
       ],
       retiree: [
         { key: 'rude_r1', text: 'Aşk olsun evladım, büyükle böyle mi konuşulur? Eski Ankara terbiyesi nerede kaldı?' },
@@ -1938,6 +2077,29 @@ export function evaluateFreeConversation(
     };
     const pool = followUps[t] ?? followUps.ankara;
     return finish(pickFresh(pool, seed, used), 'chat', t, 'happy', isShortDeny ? 5 : 10);
+  }
+
+  // 19C. Ask for clarification cleanly whenever player message is gibberish, cryptic or not understood!
+  const pAddr = resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory);
+  if (isMessageUnclear(raw, norm)) {
+    const clarifyPool: CandidateReply[] = [
+      {
+        key: 'clarify_1',
+        text: `Kusura bakma ${pAddr}, motor sesinden tam anlayamadım — ne demek istedin?`,
+        followUpTopic: context.pendingQuestionTopic || 'ankara',
+      },
+      {
+        key: 'clarify_2',
+        text: `Efendim ${pAddr}? Biraz daha açık söyler misin, tam çıkaramadım söylediklerini.`,
+        followUpTopic: context.pendingQuestionTopic || 'ankara',
+      },
+      {
+        key: 'clarify_3',
+        text: `Pardon ${pAddr}, Ankara rüzgarından mıdır nedir tam duyamadım — tekrar eder misin?`,
+        followUpTopic: context.pendingQuestionTopic || 'ankara',
+      },
+    ];
+    return finish(pick(clarifyPool), 'chat', 'clarify', 'neutral', 0);
   }
 
   // 20. Context-aware & question-aware 100% Turkish personality fallback (NEVER empty, NEVER repetitive!)

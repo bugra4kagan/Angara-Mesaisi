@@ -83,6 +83,8 @@ import {
   generateFictionalTagCode,
   inferTopicFromPassengerText,
   pickPassengerRequest,
+  resolveDriverAddressToPassenger,
+  resolvePassengerAddressToDriver,
   speakTurkish,
   stopSpeaking,
   verifyTagRideCode,
@@ -688,7 +690,7 @@ export class GameSimulation {
       );
     }
 
-    this.nextRivalCheckSec = this.elapsedSec + (career === 'tag' ? 95 : 55);
+    this.nextRivalCheckSec = this.elapsedSec + (career === 'tag' ? 95 : 36);
     this.nextEventSec = this.elapsedSec + 42;
     this.lastTagOfferTime = this.elapsedSec;
     this.lastPassengerSpawn = this.elapsedSec;
@@ -1284,6 +1286,16 @@ export class GameSimulation {
     }
   }
 
+  private getEffectiveDriverAge(): number {
+    if (typeof this.profile.driverAge === 'number' && Number.isFinite(this.profile.driverAge)) {
+      return Math.max(18, Math.min(75, Math.round(this.profile.driverAge)));
+    }
+    const pid = this.profile.driverPortraitId;
+    if (pid === 'driver_dayi') return 58;
+    if (pid === 'driver_genc' || pid === 'driver_gozluk' || pid === 'driver_modern') return 26;
+    return 38;
+  }
+
   private ensureCabinState(ride: ActiveRide): RideCabinState {
     if (!ride.cabinState) {
       ride.cabinState = createDefaultCabinState();
@@ -1302,6 +1314,8 @@ export class GameSimulation {
       cabinState: cabin,
       recentRequestTypes: this.recentRequestTypes,
       seed,
+      driverAge: this.getEffectiveDriverAge(),
+      memory: this.profile.conversationMemory[arch.id],
     });
     if (picked.initMusicForVolumeDown) {
       cabin.musicOn = true;
@@ -1382,6 +1396,8 @@ export class GameSimulation {
               destinationName: destName,
               career: this.career,
               seed: reqSeed,
+              driverAge: this.getEffectiveDriverAge(),
+              memory,
             });
         ride.pendingQuestionTopic = greetTopic;
       }
@@ -1514,6 +1530,8 @@ export class GameSimulation {
           destinationName: destName,
           career: this.career,
           seed: ride.chattedCount * 23 + ride.topicsAsked * 11,
+          driverAge: this.getEffectiveDriverAge(),
+          memory: this.profile.conversationMemory[arch.id],
         });
         session.awaitingContinue = false;
         speakTurkish(choice.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
@@ -1540,6 +1558,7 @@ export class GameSimulation {
           history: ride.chatHistory,
           cabinState: this.ensureCabinState(ride),
           activeRequest: ride.passengerRequest,
+          driverAge: this.getEffectiveDriverAge(),
         });
         const cabinTag = res.requestAction
           ? this.applyRideRequestAction(ride, res.requestAction)
@@ -3214,8 +3233,13 @@ export class GameSimulation {
       if (!ride.delayWarningShown) {
         ride.delayWarningShown = true;
         if (!ride.cabinState?.quietRide) {
+          const pAddr = resolvePassengerAddressToDriver(
+            ride.archetype,
+            this.getEffectiveDriverAge(),
+            this.profile.conversationMemory[ride.archetype.id]
+          );
           this.callbacks.onToast(
-            `${ride.archetype.name}: "Gardaşım biraz geciktik hele, sakin ama akıcı gidelim!"`,
+            `${ride.archetype.name}: "${pAddr.charAt(0).toLocaleUpperCase('tr-TR') + pAddr.slice(1)} biraz geciktik hele, sakin ama akıcı gidelim!"`,
             'gold'
           );
         }
@@ -3258,10 +3282,13 @@ export class GameSimulation {
     const pickupName = getDistrictById(ride.pickupDistrict).name;
     const destName = getDistrictById(ride.dropoffDistrict).name;
     const memory = this.profile.conversationMemory[arch.id];
+    const driverAge = this.getEffectiveDriverAge();
+    const pAddrTag = resolvePassengerAddressToDriver(arch, driverAge, memory);
+    const dAddrTag = resolveDriverAddressToPassenger(arch, driverAge, memory);
     const greetLine = buildReturningGreeting(
       arch,
       memory,
-      `Selamün aleyküm gardaşım, kolay gelsin! TAG çağrısını ben verdim, ${destName} tarafına gideceğiz.`
+      `Selamün aleyküm ${pAddrTag}, kolay gelsin! TAG çağrısını ben verdim, ${destName} tarafına gideceğiz.`
     );
 
     let stage: 'greeting' | 'verify' | 'chat' | 'rejected' = 'greeting';
@@ -3409,9 +3436,9 @@ export class GameSimulation {
         },
         {
           id: 'tag_ask_code_2',
-          label: 'Merhaba gardaşım, yola çıkmadan 4 haneli TAG kodunu teyit edelim.',
+          label: `Merhaba ${dAddrTag}, yola çıkmadan 4 haneli TAG kodunu teyit edelim.`,
           tone: 'ankara',
-          reply: `Hemen söylüyorum kaptan, kodum ${passengerCode}.`,
+          reply: `Hemen söylüyorum ${pAddrTag}, kodum ${passengerCode}.`,
           moodAfter: 'neutral',
           satisfactionDelta: 4,
         },
@@ -3684,15 +3711,19 @@ export class GameSimulation {
         : `Sürüş Şikayeti (Bahşiş ₺${tip})`;
     const storyLine = storyRewardMoney > 0 && storyToast ? ` · ${storyToast}` : '';
     const careerTag = career === 'tag' ? 'TAG şoförü' : '06 taksici';
+    const driverAge = this.getEffectiveDriverAge();
+    const memory = this.profile.conversationMemory[arch.id];
+    const pAddr = resolvePassengerAddressToDriver(arch, driverAge, memory);
+    const dAddr = resolveDriverAddressToPassenger(arch, driverAge, memory);
 
     const ankaraFarewell =
       satisfaction >= 75
-        ? `${farewellLine} Helal olsun ${careerTag}, eline koluna sağlık gardaşım! (Ücret ₺${Math.round(baseFare)} + Bahşiş ₺${tip})`
+        ? `${farewellLine} Helal olsun ${careerTag}, eline koluna sağlık ${pAddr}! (Ücret ₺${Math.round(baseFare)} + Bahşiş ₺${tip})`
         : wasDelayed
-        ? `Valla gardaşım biraz geciktik, işim az aksadı ama sağ salim geldik. ${farewellLine} (Toplam ₺${totalPay})`
+        ? `Valla ${pAddr} biraz geciktik, işim az aksadı ama sağ salim geldik. ${farewellLine} (Toplam ₺${totalPay})`
         : satisfaction >= 48
-        ? `${farewellLine} Eyvallah kaptan, hayırlı işler bol kazançlar! (Toplam ₺${totalPay})`
-        : `La gardaşım Kızılay ayazında bile bu kadar sarsılmadım! ${farewellLine} (Toplam ₺${totalPay})`;
+        ? `${farewellLine} Eyvallah ${pAddr}, hayırlı işler bol kazançlar! (Toplam ₺${totalPay})`
+        : `Aman ${pAddr}, Kızılay ayazında bile bu kadar sarsılmadım! ${farewellLine} (Toplam ₺${totalPay})`;
 
     const farewellHistory: Array<{ sender: 'driver' | 'passenger'; text: string }> = [
       { sender: 'passenger', text: ankaraFarewell },
@@ -3706,17 +3737,17 @@ export class GameSimulation {
         ? [
             {
               id: 'fw_warm',
-              label: 'Eyvallah gardaşım, yine beklerim! Hayırlı günler!',
+              label: `Eyvallah ${dAddr}, yine beklerim! Hayırlı günler!`,
               tone: 'friendly',
-              reply: 'Sağ olasın be kaptan, Başkent yollarında senin gibi şoför zor bulunur! Allah’a emanet!',
+              reply: `Sağ olasın ${pAddr}, Başkent yollarında senin gibi şoför zor bulunur! Allah’a emanet!`,
               moodAfter: 'happy',
               satisfactionDelta: 0,
             },
             {
               id: 'fw_ankara',
-              label: 'Güle güle, yolunuz açık olsun — Ankara’da görüşürüz!',
+              label: `Güle güle ${dAddr}, yolunuz açık olsun — Ankara’da görüşürüz!`,
               tone: 'ankara',
-              reply: 'Eyvallah ustam, çaylar bir dahaki sefere benden olsun!',
+              reply: `Eyvallah ${pAddr}, çaylar bir dahaki sefere benden olsun!`,
               moodAfter: 'happy',
               satisfactionDelta: 0,
             },
@@ -3724,9 +3755,9 @@ export class GameSimulation {
         : [
             {
               id: 'fw_sorry',
-              label: 'Kusura bakma gardaşım, Başkent trafiği malum — bir dahakine telafi ederiz!',
+              label: `Kusura bakmayın ${dAddr}, Başkent trafiği malum — bir dahakine telafi ederiz!`,
               tone: 'friendly',
-              reply: 'Eyvallah kaptan, canın sağ olsun — yine de hayırlı işler!',
+              reply: `Eyvallah ${pAddr}, canın sağ olsun — yine de hayırlı işler!`,
               moodAfter: 'neutral',
               satisfactionDelta: 0,
             },
@@ -3734,7 +3765,7 @@ export class GameSimulation {
               id: 'fw_short',
               label: 'Sağ salim ulaştık işte, iyi günler.',
               tone: 'grumpy',
-              reply: 'Peki kaptan, kolay gelsin...',
+              reply: `Peki ${pAddr}, kolay gelsin...`,
               moodAfter: 'annoyed',
               satisfactionDelta: 0,
             },
@@ -3965,7 +3996,7 @@ export class GameSimulation {
   private updateRivalEncounter(dt: number): void {
     if (!this.rival) {
       if (this.elapsedSec >= this.nextRivalCheckSec && !this.dialogueActive) {
-        // Reduced rivalry encounter frequency by 70% (calm, balanced pacing; zero simultaneous encounters!)
+        // Taxi career: moderately higher TAG arcade pursuit availability; TAG career: calm non-overwhelming pacing (never simultaneous!)
         const chance =
           this.career === 'tag'
             ? this.difficulty === 'hard'
@@ -3973,8 +4004,12 @@ export class GameSimulation {
               : this.difficulty === 'easy'
               ? 0.24
               : 0.32
-            : 0.38;
-        this.nextRivalCheckSec = this.elapsedSec + (this.career === 'tag' ? 140 : 95);
+            : this.difficulty === 'hard'
+            ? 0.62
+            : this.difficulty === 'easy'
+            ? 0.48
+            : 0.56;
+        this.nextRivalCheckSec = this.elapsedSec + (this.career === 'tag' ? 140 : 65);
         if (Math.random() < chance) {
           this.triggerRivalEncounter();
         }
@@ -4088,17 +4123,17 @@ export class GameSimulation {
         this.rival = null;
         this.rivalProfile = null;
         this.tagCarEdgeId = -1;
-        this.nextRivalCheckSec = this.elapsedSec + 115;
+        this.nextRivalCheckSec = this.elapsedSec + 75;
         this.pushHudSnapshot();
         return;
       }
 
-      // Quietly despawn if time runs out or player drives far away (no popup, no penalty)
+      // Quietly despawn if time runs out or player drives far away (no popup, no penalty, preserves active passenger!)
       if (riv.timeRemaining <= 0 || dist > 230) {
         this.rival = null;
         this.rivalProfile = null;
         this.tagCarEdgeId = -1;
-        this.nextRivalCheckSec = this.elapsedSec + 95;
+        this.nextRivalCheckSec = this.elapsedSec + 60;
         this.pushHudSnapshot();
       }
       return;

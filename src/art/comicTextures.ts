@@ -463,36 +463,60 @@ function createPitchedRoofTexture(p: FacadePalette): THREE.CanvasTexture {
   const S = 256;
   const [c, ctx] = makeComicCanvas(S, S);
 
-  // Warm sunlit Anatolian terracotta tile ("kiremit") gradient
+  // Warm sunlit Anatolian terracotta tile ("kiremit") gradient (bright ridge top -> shaded eaves bottom)
   const grad = ctx.createLinearGradient(0, 0, 0, S);
   grad.addColorStop(0, p.roofTile);
+  grad.addColorStop(0.75, p.roofTile);
   grad.addColorStop(1, p.roofTileDark);
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, S, S);
 
-  // Clean, readable comic-book terracotta shingle courses + warm sunlit ridge bevels
-  ctx.strokeStyle = 'rgba(22, 24, 34, 0.56)';
-  ctx.lineWidth = 3;
-  for (let y = 26; y < S; y += 32) {
+  // Overlapping hand-illustrated Anatolian terracotta barrel-tile ("alaturka kiremit") courses with warm highlights
+  const rowH = 32;
+  const colW = 32;
+  for (let row = 0; row < S / rowH; row++) {
+    const y = row * rowH;
+    const xOff = row % 2 === 0 ? 0 : colW * 0.5;
+    for (let x = -colW; x < S + colW; x += colW) {
+      const tx = x + xOff;
+      // Subtle warm/terracotta tonal shift per tile for lively illustrated cartoon roof feel
+      const shadeMod = Math.abs(row * 5 + Math.round(x / colW) * 3) % 3;
+      ctx.fillStyle =
+        shadeMod === 0
+          ? 'rgba(255, 214, 158, 0.14)'
+          : shadeMod === 1
+          ? 'rgba(42, 16, 10, 0.10)'
+          : 'rgba(255, 240, 210, 0.06)';
+      ctx.fillRect(tx + 2, y + 3, colW - 4, rowH - 6);
+
+      // Rounded scalloped tile rib highlight along left ridge of each barrel tile
+      ctx.fillStyle = 'rgba(255, 232, 194, 0.24)';
+      ctx.fillRect(tx + 4, y + 3, 5, rowH - 7);
+
+      // Tile vertical ink seam
+      ctx.strokeStyle = 'rgba(22, 24, 34, 0.52)';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.moveTo(tx, y);
+      ctx.lineTo(tx, y + rowH);
+      ctx.stroke();
+    }
+    // Crisp horizontal overlap shadow + sunlit top edge per course
+    ctx.fillStyle = 'rgba(22, 24, 34, 0.24)';
+    ctx.fillRect(0, y + rowH - 4, S, 4);
+    ctx.strokeStyle = 'rgba(22, 24, 34, 0.62)';
+    ctx.lineWidth = 2.8;
     ctx.beginPath();
     ctx.moveTo(0, y);
     ctx.lineTo(S, y);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(255, 224, 178, 0.24)';
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    ctx.moveTo(0, y + 3);
-    ctx.lineTo(S, y + 3);
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(22, 24, 34, 0.56)';
-    ctx.lineWidth = 3;
-    for (let x = (y % 64 === 0 ? 0 : 16); x < S; x += 32) {
-      ctx.beginPath();
-      ctx.moveTo(x, y);
-      ctx.lineTo(x, y + 32);
-      ctx.stroke();
-    }
   }
+
+  // Sunlit ridge-crest trim at top + dark eaves overhang shadow at bottom
+  ctx.fillStyle = 'rgba(255, 232, 186, 0.32)';
+  ctx.fillRect(0, 0, S, 10);
+  ctx.fillStyle = 'rgba(22, 24, 34, 0.28)';
+  ctx.fillRect(0, S - 14, S, 14);
   ctx.strokeStyle = INK;
   ctx.lineWidth = 6;
   ctx.strokeRect(3, 3, S - 6, S - 6);
