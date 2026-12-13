@@ -52,6 +52,7 @@ export function createDefaultCareerSlot(career: CareerMode): CareerSlotData {
     reputation: career === 'taxi' ? 4.5 : 4.7,
     ratingCount: 0,
     lostItemsReturned: 0,
+    recentReviews: [],
     unlockedVehicles: [starterVeh],
     activeVehicle: starterVeh,
     discoveredDistricts: ['kizilay', 'guvenpark'],
@@ -102,6 +103,12 @@ function hydrateCareerSlot(career: CareerMode, raw: Partial<CareerSlotData> | un
       typeof raw.lostItemsReturned === 'number' && Number.isFinite(raw.lostItemsReturned) && raw.lostItemsReturned >= 0
         ? Math.floor(raw.lostItemsReturned)
         : 0,
+    recentReviews: Array.isArray(raw.recentReviews)
+      ? raw.recentReviews
+          .filter((r) => r && typeof r.passengerName === 'string' && typeof r.comment === 'string')
+          .slice(0, 8)
+          .map((r) => ({ ...r }))
+      : [],
     unlockedVehicles: Array.isArray(raw.unlockedVehicles)
       ? Array.from(new Set([starterVeh, ...raw.unlockedVehicles.filter((v) => v.startsWith(career === 'taxi' ? 'taxi_' : 'tag_'))]))
       : def.unlockedVehicles,
@@ -168,6 +175,7 @@ function applySlotToProfileView(profile: PlayerProfile, career: CareerMode): voi
   profile.taxiRatingCount = taxiSlot.ratingCount ?? taxiSlot.trips ?? 0;
   profile.tagRatingCount = tagSlot.ratingCount ?? tagSlot.trips ?? 0;
   profile.lostItemsReturned = slot.lostItemsReturned ?? 0;
+  profile.recentReviews = Array.isArray(slot.recentReviews) ? slot.recentReviews.map((r) => ({ ...r })) : [];
   profile.unlockedVehicles = Array.from(new Set([...taxiSlot.unlockedVehicles, ...tagSlot.unlockedVehicles]));
   profile.activeTaxiVehicle = taxiSlot.activeVehicle;
   profile.activeTagVehicle = tagSlot.activeVehicle;
@@ -217,6 +225,9 @@ export function syncProfileToActiveCareer(profile: PlayerProfile): void {
         ? (profile.taxiRatingCount ?? prevSlot.ratingCount ?? profile.taxiTrips)
         : (profile.tagRatingCount ?? prevSlot.ratingCount ?? profile.tagTrips),
     lostItemsReturned: profile.lostItemsReturned ?? prevSlot.lostItemsReturned ?? 0,
+    recentReviews: Array.isArray(profile.recentReviews)
+      ? profile.recentReviews.slice(0, 8).map((r) => ({ ...r }))
+      : prevSlot.recentReviews ?? [],
     unlockedVehicles: activeUnlocked,
     activeVehicle: activeVeh.startsWith(prefix) ? activeVeh : starterVeh,
     discoveredDistricts: [...profile.discoveredDistricts],
@@ -268,6 +279,7 @@ export function createDefaultProfile(): PlayerProfile {
     taxiRatingCount: 0,
     tagRatingCount: 0,
     lostItemsReturned: 0,
+    recentReviews: [],
     unlockedVehicles: ['taxi_emektar', 'tag_hatchback'],
     activeTaxiVehicle: 'taxi_emektar',
     activeTagVehicle: 'tag_hatchback',

@@ -7,6 +7,7 @@ import '@fontsource/barlow-condensed/900-italic.css';
 import './styles/main.css';
 import { CareerMode, Difficulty, GameHudSnapshot, SessionMode, TagRideOffer } from './types/game';
 import { loadProfile, saveProfile, switchCareerProfile } from './systems/storage';
+import { getVehicleById } from './data/vehicles';
 import { sound } from './systems/audio';
 import { exitNativeApp, initNativeBridge, isNativeApp } from './systems/nativeBridge';
 import { GameSimulation } from './engine/GameSimulation';
@@ -145,6 +146,7 @@ function bootstrap(): void {
   };
 
   const openTagPhoneModal = () => {
+    const activeTagVeh = getVehicleById(profile.activeTagVehicle);
     modals.openTagPhone(
       latestTagOffers,
       latestHudSnap?.tagDemandLabel ?? 'Normal Talep',
@@ -153,6 +155,14 @@ function bootstrap(): void {
       () => {
         sim.refreshTagOffers();
         setTimeout(() => openTagPhoneModal(), 40);
+      },
+      {
+        tier: sim.getActiveTagDriverTier(),
+        activeCategory: activeTagVeh.tagCategory ?? 'economy',
+        demandZones: sim.getActiveDemandZones(),
+        dailyBonus: sim.getTagDailyBonusState(),
+        recentReviews: sim.getRecentReviews(),
+        driverRating: sim.getActiveCareerRating().rating,
       }
     );
   };

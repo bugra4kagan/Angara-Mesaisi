@@ -1,4 +1,90 @@
-import { VehicleDef } from '../types/game';
+import { TagDriverTierInfo, TagVehicleCategory, VehicleDef } from '../types/game';
+
+export const TAG_CATEGORY_META: Record<
+  TagVehicleCategory,
+  { label: string; shortLabel: string; color: string; fareMultiplier: number; rank: number }
+> = {
+  economy: { label: 'Ekonomi', shortLabel: 'EKONOMİ', color: '#16a34a', fareMultiplier: 1.0, rank: 1 },
+  comfort: { label: 'Konfor', shortLabel: 'KONFOR', color: '#0284c7', fareMultiplier: 1.18, rank: 2 },
+  premium: { label: 'Premium VIP', shortLabel: 'PREMİUM', color: '#7c3aed', fareMultiplier: 1.36, rank: 3 },
+};
+
+export function canVehicleServeTagCategory(
+  vehicleCategory: TagVehicleCategory | undefined,
+  offerCategory: TagVehicleCategory | undefined
+): boolean {
+  const vRank = TAG_CATEGORY_META[vehicleCategory ?? 'economy'].rank;
+  const oRank = TAG_CATEGORY_META[offerCategory ?? 'economy'].rank;
+  return vRank >= oRank;
+}
+
+export const TAG_DRIVER_TIERS: TagDriverTierInfo[] = [
+  {
+    id: 'bronze',
+    label: 'Bronz Sürücü',
+    badgeColor: '#b45309',
+    fareBonusPct: 0,
+    minTrips: 0,
+    minRating: 1.0,
+    nextLabel: 'Gümüş Sürücü',
+    nextTripsNeeded: 5,
+    nextRatingNeeded: 4.2,
+    perkSummary: 'Standart TAG çağrıları & günlük bonus erişimi',
+  },
+  {
+    id: 'silver',
+    label: 'Gümüş Sürücü',
+    badgeColor: '#64748b',
+    fareBonusPct: 6,
+    minTrips: 5,
+    minRating: 4.2,
+    nextLabel: 'Altın Sürücü',
+    nextTripsNeeded: 12,
+    nextRatingNeeded: 4.5,
+    perkSummary: '+%6 TAG tarife primi & öncelikli talep bölgesi çağrıları',
+  },
+  {
+    id: 'gold',
+    label: 'Altın Sürücü',
+    badgeColor: '#d97706',
+    fareBonusPct: 12,
+    minTrips: 12,
+    minRating: 4.5,
+    nextLabel: 'Elmas Sürücü',
+    nextTripsNeeded: 22,
+    nextRatingNeeded: 4.7,
+    perkSummary: '+%12 TAG tarife primi & öncelikli VIP transfer çağrıları',
+  },
+  {
+    id: 'diamond',
+    label: 'Elmas Sürücü',
+    badgeColor: '#0284c7',
+    fareBonusPct: 18,
+    minTrips: 22,
+    minRating: 4.7,
+    perkSummary: '+%18 TAG tarife primi, yüksek VIP & müdavim bonusu',
+  },
+];
+
+export function computeTagDriverTier(trips: number, rating: number, xp = 0): TagDriverTierInfo {
+  const safeTrips = Math.max(0, Math.floor(trips));
+  const safeRating = Math.max(1, Math.min(5, rating || 4.5));
+  let tier = TAG_DRIVER_TIERS[0];
+  for (const cand of TAG_DRIVER_TIERS) {
+    const xpFallback = cand.id === 'silver' ? 320 : cand.id === 'gold' ? 820 : cand.id === 'diamond' ? 1650 : 0;
+    const qualifies =
+      (safeTrips >= cand.minTrips && safeRating >= cand.minRating) ||
+      (xpFallback > 0 && xp >= xpFallback && safeRating >= cand.minRating - 0.15);
+    if (qualifies) tier = cand;
+  }
+  return tier;
+}
+
+export const TAG_DAILY_MILESTONES: Array<{ target: number; reward: number }> = [
+  { target: 3, reward: 120 },
+  { target: 6, reward: 260 },
+  { target: 10, reward: 480 },
+];
 
 export const TAG_LEVEL_TITLES: Array<{ level: number; minXp: number; title: string }> = [
   { level: 1, minXp: 0, title: 'Emektar bir hatchback' },
@@ -97,6 +183,7 @@ export const VEHICLES: VehicleDef[] = [
     color: '#f8fafc',
     accentColor: '#16a34a',
     style: 'sedan',
+    tagCategory: 'economy',
     topSpeed: 28.5,
     accel: 25,
     handling: 3.3,
@@ -114,6 +201,7 @@ export const VEHICLES: VehicleDef[] = [
     color: '#ffffff',
     accentColor: '#22c55e',
     style: 'sedan',
+    tagCategory: 'comfort',
     topSpeed: 32,
     accel: 28.5,
     handling: 3.5,
@@ -131,6 +219,7 @@ export const VEHICLES: VehicleDef[] = [
     color: '#f1f5f9',
     accentColor: '#15803d',
     style: 'sport',
+    tagCategory: 'comfort',
     topSpeed: 35.5,
     accel: 34,
     handling: 3.85,
@@ -148,6 +237,7 @@ export const VEHICLES: VehicleDef[] = [
     color: '#ffffff',
     accentColor: '#16a34a',
     style: 'vip',
+    tagCategory: 'premium',
     topSpeed: 37,
     accel: 35,
     handling: 3.75,

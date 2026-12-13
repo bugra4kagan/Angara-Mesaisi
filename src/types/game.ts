@@ -182,6 +182,47 @@ export interface HighScoreEntry {
   date: string;
 }
 
+export type TagDriverTierId = 'bronze' | 'silver' | 'gold' | 'diamond';
+export type TagVehicleCategory = 'economy' | 'comfort' | 'premium';
+
+export interface TagDriverTierInfo {
+  id: TagDriverTierId;
+  label: string;
+  badgeColor: string;
+  fareBonusPct: number;
+  minTrips: number;
+  minRating: number;
+  nextLabel?: string;
+  nextTripsNeeded?: number;
+  nextRatingNeeded?: number;
+  perkSummary: string;
+}
+
+export interface TagDemandZone {
+  district: DistrictId;
+  label: string;
+  multiplier: number;
+  bonusFare: number;
+  reason: string;
+  endsAt: number;
+}
+
+export interface PassengerReviewEntry {
+  passengerName: string;
+  stars: number;
+  comment: string;
+  category?: TagVehicleCategory;
+  isVip?: boolean;
+}
+
+export interface TagDailyBonusState {
+  completedToday: number;
+  totalBonusEarned: number;
+  milestones: Array<{ target: number; reward: number; claimed: boolean }>;
+  nextTarget: number | null;
+  nextReward: number;
+}
+
 export interface SavedShiftSnapshot {
   career: CareerMode;
   sessionMode: SessionMode;
@@ -195,6 +236,8 @@ export interface SavedShiftSnapshot {
   sessionRatingCount?: number;
   sessionLostItemsReturned?: number;
   sessionSpecialRides?: number;
+  tagDailyMilestonesClaimed?: number[];
+  tagDailyBonusEarned?: number;
   recentReviewNote?: string;
   playerX: number;
   playerZ: number;
@@ -220,6 +263,7 @@ export interface CareerSlotData {
   reputation: number; // 1.0 - 5.0
   ratingCount?: number;
   lostItemsReturned?: number;
+  recentReviews?: PassengerReviewEntry[];
   unlockedVehicles: string[];
   activeVehicle: string;
   discoveredDistricts: DistrictId[];
@@ -250,6 +294,7 @@ export interface PlayerProfile {
   taxiRatingCount?: number;
   tagRatingCount?: number;
   lostItemsReturned?: number;
+  recentReviews?: PassengerReviewEntry[];
   unlockedVehicles: string[];
   activeTaxiVehicle: string;
   activeTagVehicle: string;
@@ -280,6 +325,7 @@ export interface VehicleDef {
   color: string;
   accentColor: string;
   style: 'sedan' | 'hatchback' | 'sport' | 'suv' | 'vip';
+  tagCategory?: TagVehicleCategory;
   topSpeed: number;
   accel: number;
   handling: number;
@@ -505,6 +551,12 @@ export interface ActiveRide {
   eventContextId?: string;
   lostItem?: LostItemInfo;
   negotiation?: FareNegotiationState | null;
+  vehicleCategory?: TagVehicleCategory;
+  bonusFare?: number;
+  isVipTransfer?: boolean;
+  isRecurringCustomer?: boolean;
+  cancelChecked?: boolean;
+  cancelAtSec?: number;
   storyId?: string;
   storyChapter?: number;
   crashCount?: number;
@@ -547,6 +599,13 @@ export interface TagRideOffer {
   missionLabel?: string;
   eventContextId?: string;
   lostItem?: LostItemInfo;
+  vehicleCategory?: TagVehicleCategory;
+  bonusFare?: number;
+  demandZoneLabel?: string;
+  isVipTransfer?: boolean;
+  isRecurringCustomer?: boolean;
+  previousRidesCount?: number;
+  requiresUpgradeLabel?: string;
 }
 
 export interface TaxiRadioCall {
@@ -661,6 +720,10 @@ export interface ShiftSummarySnapshot {
   overallRating: number;
   overallRatingCount: number;
   recentReviewNote?: string;
+  recentReviews?: PassengerReviewEntry[];
+  tagTierLabel?: string;
+  tagTierColor?: string;
+  tagDailyBonusEarned?: number;
   activeEventTitle?: string;
   rank: string;
 }
@@ -672,6 +735,9 @@ export interface GameHudSnapshot {
   sessionExpenses: ExpenseLedger;
   driverRating: number;
   ratingCount: number;
+  tagTierLabel?: string;
+  activeDemandZones?: TagDemandZone[];
+  tagDailyBonus?: TagDailyBonusState;
   timeMinutes: number; // 0..1440 (300 = 05:00)
   trafficLabel: string;
   weather: WeatherMood;

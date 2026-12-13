@@ -34,14 +34,21 @@ import {
   worldDistToKm,
 } from '../data/ankaraMapData';
 import { PASSENGER_ARCHETYPES } from '../data/passengers';
-import { FAMILIAR_DRIVERS, FamiliarDriverDef, NIYAZI_ABI } from '../data/familiarDrivers';
+import { FAMILIAR_DRIVERS, FAMILIAR_TAG_DRIVERS, FamiliarDriverDef, NIYAZI_ABI } from '../data/familiarDrivers';
 import {
   getNextPendingStoryChapter,
   getStoryChapterById,
   toStoryDialogueChoices,
 } from '../data/storylines';
 import { RIVAL_PROFILES, RivalProfile } from '../data/rivals';
-import { computeTagLevel, getVehicleById } from '../data/vehicles';
+import {
+  TAG_CATEGORY_META,
+  TAG_DAILY_MILESTONES,
+  canVehicleServeTagCategory,
+  computeTagDriverTier,
+  computeTagLevel,
+  getVehicleById,
+} from '../data/vehicles';
 import {
   ActiveRide,
   CareerMode,
@@ -63,6 +70,7 @@ import {
   PassengerArchetype,
   PassengerRequestAction,
   PassengerRequestType,
+  PassengerReviewEntry,
   PlayerProfile,
   PortraitMood,
   RideCabinState,
@@ -70,7 +78,11 @@ import {
   RoadEventState,
   SessionMode,
   ShiftSummarySnapshot,
+  TagDailyBonusState,
+  TagDemandZone,
+  TagDriverTierInfo,
   TagRideOffer,
+  TagVehicleCategory,
   TaxiRadioCall,
   VehicleDef,
   WaitingPassenger,
@@ -255,6 +267,31 @@ const ROAD_EVENTS: Array<Omit<RoadEventState, 'endsAt'>> = [
   },
 ];
 
+const TAG_DEMAND_ZONE_POOL: Array<{ district: DistrictId; reason: string; mult: number; bonus: number }> = [
+  { district: 'kizilay', reason: 'Kızılay Meydan yoğunluğu', mult: 1.3, bonus: 35 },
+  { district: 'tunali', reason: 'Tunalı akşam talebi', mult: 1.28, bonus: 35 },
+  { district: 'cankaya', reason: 'Çankaya VIP çağrıları', mult: 1.34, bonus: 45 },
+  { district: 'esenboga', reason: 'Esenboğa iniş yoğunluğu', mult: 1.38, bonus: 65 },
+  { district: 'asti', reason: 'AŞTİ otobüs varışları', mult: 1.26, bonus: 30 },
+  { district: 'bahcelievler', reason: '7. Cadde hareketi', mult: 1.25, bonus: 30 },
+  { district: 'ulus', reason: 'Ulus & Gar çıkışı', mult: 1.24, bonus: 25 },
+  { district: 'eryaman', reason: 'Eryaman stadyum & semt talebi', mult: 1.32, bonus: 40 },
+  { district: 'sihhiye', reason: 'Sıhhiye & CSO Ada çıkışı', mult: 1.27, bonus: 30 },
+  { district: 'gaziosmanpasa', reason: 'GOP rezidans talebi', mult: 1.32, bonus: 45 },
+];
+
+const TAG_CANCEL_EXCUSES = [
+  'Kusura bakma kaptan, arkadaşım arabayla geldi iptal etmek zorunda kaldım.',
+  'Pardon kaptan, toplantım uzadı — birazdan tekrar çağıracağım.',
+  'Özür dilerim, planım son anda değişti — iptal ediyorum.',
+];
+
+const TAG_WRONG_CODE_EXCUSES = [
+  'Aaa pardon kaptan, ben arkadaşımın çağrısına binmişim! Kusura bakma!',
+  'Eyvah yanlış beyaz sedana gelmişim, benim şoför arkadaymış — iyi çalışmalar!',
+  'Aa haklısın kaptan, kodum uyuşmadı — yanlış araca yönelmişim, kolay gelsin!',
+];
+
 const LOST_ITEM_TEMPLATES: Array<{ kind: LostItemKind; label: string; minReward: number; maxReward: number }> = [
   { kind: 'telefon', label: 'Akıllı Telefon', minReward: 120, maxReward: 175 },
   { kind: 'cuzdan', label: 'Deri Cüzdan', minReward: 135, maxReward: 195 },
@@ -321,6 +358,11 @@ export class GameSimulation {
   private sessionRatingCount = 0;
   private sessionLostItemsReturned = 0;
   private sessionSpecialRides = 0;
+  private tagDailyMilestonesClaimed: number[] = [];
+  private tagDailyBonusEarned = 0;
+  private activeDemandZones: TagDemandZone[] = [];
+  private nextDemandZoneRefreshSec = 0;
+  private ridesSinceTagCancel = 2;
   private recentReviewNote = '';
 
   // Operating expense timers (Taxi has Plate Rental + Stand Fee; TAG does NOT!)
@@ -506,6 +548,8 @@ export class GameSimulation {
       sessionRatingCount: this.sessionRatingCount,
       sessionLostItemsReturned: this.sessionLostItemsReturned,
       sessionSpecialRides: this.sessionSpecialRides,
+      tagDailyMilestonesClaimed: [...this.tagDailyMilestonesClaimed],
+      tagDailyBonusEarned: this.tagDailyBonusEarned,
       recentReviewNote: this.recentReviewNote || undefined,
       playerX: this.playerX,
       playerZ: this.playerZ,
@@ -527,16 +571,90 @@ export class GameSimulation {
     };
   }
 
+  getActiveTagDriverTier(): TagDriverTierInfo {
+    const ratingInfo = this.getActiveCareerRating();
+    return computeTagDriverTier(this.profile.tagTrips ?? 0, ratingInfo.rating, this.profile.xp ?? 0);
+  }
+
+  getActiveDemandZones(): TagDemandZone[] {
+    return this.activeDemandZones.map((z) => ({ ...z }));
+  }
+
+  getTagDailyBonusState(): TagDailyBonusState {
+    const milestones = TAG_DAILY_MILESTONES.map((m) => ({
+      target: m.target,
+      reward: m.reward,
+      claimed: this.tagDailyMilestonesClaimed.includes(m.target),
+    }));
+    const next = milestones.find((m) => !m.claimed) ?? null;
+    return {
+      completedToday: this.tripsCompleted,
+      totalBonusEarned: Math.round(this.tagDailyBonusEarned),
+      milestones,
+      nextTarget: next ? next.target : null,
+      nextReward: next ? next.reward : 0,
+    };
+  }
+
+  getRecentReviews(): PassengerReviewEntry[] {
+    return (this.profile.recentReviews ?? []).map((r) => ({ ...r }));
+  }
+
+  private refreshTagDemandZones(silent = false): void {
+    const picked: TagDemandZone[] = [];
+    const used = new Set<DistrictId>();
+
+    if (this.activeEvent?.district) {
+      const dist = this.activeEvent.district;
+      const dDef = getDistrictById(dist);
+      used.add(dist);
+      picked.push({
+        district: dist,
+        label: dDef.shortName,
+        multiplier: Math.max(1.25, Number(this.activeEvent.fareBoost.toFixed(2))),
+        bonusFare: 45,
+        reason: this.activeEvent.shortLabel ?? this.activeEvent.title,
+        endsAt: this.elapsedSec + 78,
+      });
+    }
+
+    const shuffled = [...TAG_DEMAND_ZONE_POOL].sort(() => Math.random() - 0.5);
+    for (const item of shuffled) {
+      if (picked.length >= 3) break;
+      if (used.has(item.district)) continue;
+      used.add(item.district);
+      const dDef = getDistrictById(item.district);
+      picked.push({
+        district: item.district,
+        label: dDef.shortName,
+        multiplier: item.mult,
+        bonusFare: item.bonus,
+        reason: item.reason,
+        endsAt: this.elapsedSec + 78,
+      });
+    }
+
+    this.activeDemandZones = picked;
+    this.nextDemandZoneRefreshSec = this.elapsedSec + 78;
+    if (!silent && this.career === 'tag' && picked.length > 0) {
+      const names = picked.slice(0, 2).map((z) => `${z.label} (x${z.multiplier.toFixed(2)})`).join(' · ');
+      this.callbacks.onToast(`TAG Talep Bölgeleri güncellendi: ${names}`, 'green');
+    }
+  }
+
   getShiftSummaryReport(): ShiftSummarySnapshot {
     const totalExp = sumLedger(this.sessionExpenses);
     const netProfit = Math.round(this.sessionEarned - totalExp);
     const overall = this.getActiveCareerRating();
+    const tagTier = this.career === 'tag' ? this.getActiveTagDriverTier() : null;
     const shiftAvgRating =
       this.sessionRatingCount > 0
         ? Number((this.sessionRatingSum / this.sessionRatingCount).toFixed(1))
         : null;
     const rank =
-      netProfit >= 750 || (overall.rating >= 4.8 && this.tripsCompleted >= 6)
+      tagTier
+        ? `TAG · ${tagTier.label}`
+        : netProfit >= 750 || (overall.rating >= 4.8 && this.tripsCompleted >= 6)
         ? 'Angara Mesaisi Efsanesi'
         : netProfit >= 450 || (overall.rating >= 4.5 && this.tripsCompleted >= 4)
         ? 'Kızılay Ustası'
@@ -559,6 +677,10 @@ export class GameSimulation {
       overallRating: overall.rating,
       overallRatingCount: overall.count,
       recentReviewNote: this.recentReviewNote || undefined,
+      recentReviews: this.getRecentReviews(),
+      tagTierLabel: tagTier?.label,
+      tagTierColor: tagTier?.badgeColor,
+      tagDailyBonusEarned: this.career === 'tag' ? Math.round(this.tagDailyBonusEarned) : undefined,
       activeEventTitle: this.activeEvent?.title,
       rank,
     };
@@ -591,6 +713,10 @@ export class GameSimulation {
     this.sessionRatingCount = saved.sessionRatingCount ?? 0;
     this.sessionLostItemsReturned = saved.sessionLostItemsReturned ?? 0;
     this.sessionSpecialRides = saved.sessionSpecialRides ?? 0;
+    this.tagDailyMilestonesClaimed = Array.isArray(saved.tagDailyMilestonesClaimed)
+      ? [...saved.tagDailyMilestonesClaimed]
+      : [];
+    this.tagDailyBonusEarned = saved.tagDailyBonusEarned ?? 0;
     this.recentReviewNote = saved.recentReviewNote ?? '';
     // Snap restored coordinates cleanly onto the nearest clear real OSM road so saves never spawn inside buildings or monuments
     const snapped = getNearestRoadSegment(saved.playerX, saved.playerZ);
@@ -784,10 +910,14 @@ export class GameSimulation {
     this.sessionRatingCount = 0;
     this.sessionLostItemsReturned = 0;
     this.sessionSpecialRides = 0;
+    this.tagDailyMilestonesClaimed = [];
+    this.tagDailyBonusEarned = 0;
+    this.ridesSinceTagCancel = 2;
     this.recentReviewNote = '';
     this.pendingLostItem = null;
     this.ridesSinceLostItem = 0;
     this.ridesSinceNegotiation = 1;
+    this.refreshTagDemandZones(true);
     this.lastPlateRentalHour = 5;
     this.lastStandFeeHour = 5;
     this.lastMaintenanceDist = 0;
@@ -1391,21 +1521,23 @@ export class GameSimulation {
   }
 
   private findNearbyConversableColleague(): { id: string; name: string; title: string; isStandManager?: boolean } | null {
-    // Familiar taxi driver & Niyazi Abi stand conversations are strictly Taxi-career exclusive!
-    if (this.career !== 'taxi' || Math.abs(this.playerSpeed) > 2.4 || this.dialogueActive) return null;
+    if (Math.abs(this.playerSpeed) > 2.4 || this.dialogueActive) return null;
 
-    // 1. Check Niyazi Abi's 06 Başkent Taksi Durağı
-    const standLm = ANKARA_LANDMARKS.find((l) => l.model === 'taxi_stand');
-    if (standLm && Math.hypot(this.playerX - standLm.x, this.playerZ - standLm.z) <= 24) {
-      return {
-        id: NIYAZI_ABI.id,
-        name: NIYAZI_ABI.name,
-        title: NIYAZI_ABI.title,
-        isStandManager: true,
-      };
+    // 1. Niyazi Abi's 06 Başkent Taksi Durağı is strictly Taxi-career exclusive!
+    if (this.career === 'taxi') {
+      const standLm = ANKARA_LANDMARKS.find((l) => l.model === 'taxi_stand');
+      if (standLm && Math.hypot(this.playerX - standLm.x, this.playerZ - standLm.z) <= 24) {
+        return {
+          id: NIYAZI_ABI.id,
+          name: NIYAZI_ABI.name,
+          title: NIYAZI_ABI.title,
+          isStandManager: true,
+        };
+      }
     }
 
-    // 2. Check nearby familiar colleague taxis (Şaban, Cemil, Fikret, Murat)
+    // 2. Check nearby career-matched friendly drivers (Taxi drivers ONLY in Taxi mode; TAG drivers ONLY in TAG mode!)
+    const roster = this.career === 'taxi' ? FAMILIAR_DRIVERS : FAMILIAR_TAG_DRIVERS;
     let best: FamiliarDriverDef | null = null;
     let bestD = 18.5;
     for (let i = 0; i < this.trafficCars.length; i++) {
@@ -1413,7 +1545,7 @@ export class GameSimulation {
       if (!car.familiarDriverId) continue;
       const d = Math.hypot(car.x - this.playerX, car.z - this.playerZ);
       if (d < bestD) {
-        const def = FAMILIAR_DRIVERS.find((f) => f.id === car.familiarDriverId);
+        const def = roster.find((f) => f.id === car.familiarDriverId);
         if (def) {
           best = def;
           bestD = d;
@@ -1427,9 +1559,10 @@ export class GameSimulation {
   }
 
   openFamiliarDriverDialogue(targetId: string): void {
-    if (this.dialogueActive || this.career !== 'taxi') return;
-    const isNiyazi = targetId === NIYAZI_ABI.id;
-    const fam = isNiyazi ? null : FAMILIAR_DRIVERS.find((f) => f.id === targetId);
+    if (this.dialogueActive) return;
+    const isNiyazi = this.career === 'taxi' && targetId === NIYAZI_ABI.id;
+    const roster = this.career === 'taxi' ? FAMILIAR_DRIVERS : FAMILIAR_TAG_DRIVERS;
+    const fam = isNiyazi ? null : roster.find((f) => f.id === targetId);
     if (!isNiyazi && !fam) return;
 
     const arch = isNiyazi ? NIYAZI_ABI.archetype : fam!.archetype;
@@ -1476,6 +1609,8 @@ export class GameSimulation {
       kind: 'in_ride',
       locationCaption: isNiyazi
         ? `06 BAŞKENT TAKSİ DURAĞI · ${NIYAZI_ABI.name.toLocaleUpperCase('tr-TR')}`
+        : this.career === 'tag'
+        ? `TAG SÜRÜCÜ SOHBETİ · ${fam!.plateCode}`
         : `MESLEKTAŞ SOHBETİ · ${fam!.plateCode}`,
       speakerName: arch.name,
       speakerPortrait: arch.portrait,
@@ -2024,6 +2159,19 @@ export class GameSimulation {
     const idx = this.tagOffers.findIndex((o) => o.id === offerId);
     if (idx === -1) return;
     const offer = this.tagOffers[idx];
+
+    // Enforce Economy / Comfort / Premium vehicle category progression cleanly!
+    const playerVehCat = this.getActiveVehicle().tagCategory ?? 'economy';
+    if (offer.vehicleCategory && !canVehicleServeTagCategory(playerVehCat, offer.vehicleCategory)) {
+      const needLbl = TAG_CATEGORY_META[offer.vehicleCategory].label;
+      sound.playBump();
+      this.callbacks.onToast(
+        `Bu ${needLbl} çağrısı için Mağaza'dan ${needLbl} sınıfı beyaz TAG aracı kullanmalısın!`,
+        'gold'
+      );
+      return;
+    }
+
     this.tagOffers.splice(idx, 1);
     this.callbacks.onTagOffersChanged([...this.tagOffers]);
 
@@ -2118,6 +2266,20 @@ export class GameSimulation {
       missionKind: offer.missionKind,
       missionLabel: offer.missionLabel,
       eventContextId: offer.eventContextId,
+      vehicleCategory: offer.vehicleCategory,
+      bonusFare: offer.bonusFare,
+      isVipTransfer: offer.isVipTransfer,
+      isRecurringCustomer: offer.isRecurringCustomer,
+      cancelChecked: false,
+      cancelAtSec:
+        !offer.storyId &&
+        offer.missionKind !== 'lost_item' &&
+        !offer.isVipTransfer &&
+        this.ridesSinceTagCancel >= 4 &&
+        offer.pickupDistanceKm >= 0.45 &&
+        Math.random() < 0.14
+          ? this.elapsedSec + 7 + Math.random() * 6
+          : undefined,
       storyId: offer.storyId,
       storyChapter: offer.storyChapter,
       verificationCode: generateFictionalTagCode(),
@@ -3093,10 +3255,11 @@ export class GameSimulation {
       let famDef: FamiliarDriverDef | undefined;
       if (makeFamiliar) {
         familiarCount++;
-        famDef = FAMILIAR_DRIVERS[this.nextFamiliarDriverIdx % FAMILIAR_DRIVERS.length];
+        const roster = this.career === 'tag' ? FAMILIAR_TAG_DRIVERS : FAMILIAR_DRIVERS;
+        famDef = roster[this.nextFamiliarDriverIdx % roster.length];
         this.nextFamiliarDriverIdx++;
       }
-      const isTaxi = Boolean(famDef) || (!isPolice && Math.random() < 0.15);
+      const isTaxi = (Boolean(famDef) && this.career === 'taxi') || (!isPolice && !famDef && Math.random() < 0.15);
       const car: TrafficCarEntity = {
         id: this.nextEntityId++,
         edgeId: 0,
@@ -3134,19 +3297,19 @@ export class GameSimulation {
       // Recycle distant cars smoothly outside visible range so Ankara stays lively without popping!
       const pDist = Math.hypot(this.playerX - car.x, this.playerZ - car.z);
       if (
-        this.career === 'taxi' &&
         car.familiarDriverId &&
         pDist < 26 &&
         !this.dialogueActive &&
         this.elapsedSec - (car.lastGreetedSec ?? -99) > 38
       ) {
-        car.lastGreetedSec = this.elapsedSec;
-        const fam = FAMILIAR_DRIVERS.find((f) => f.id === car.familiarDriverId);
+        const roster = this.career === 'tag' ? FAMILIAR_TAG_DRIVERS : FAMILIAR_DRIVERS;
+        const fam = roster.find((f) => f.id === car.familiarDriverId);
         if (fam) {
+          car.lastGreetedSec = this.elapsedSec;
           sound.playHorn(false);
           const greet = fam.hornGreetings[Math.floor(Math.random() * fam.hornGreetings.length)];
-          this.emitFloat(`${fam.name}: BİP BİP!`, car.x, car.z, '#ffdf4d');
-          this.callbacks.onToast(greet, 'gold');
+          this.emitFloat(`${fam.name}: BİP BİP!`, car.x, car.z, this.career === 'tag' ? '#3bf279' : '#ffdf4d');
+          this.callbacks.onToast(greet, this.career === 'tag' ? 'green' : 'gold');
         }
       }
       if (pDist > 315) {
@@ -3577,39 +3740,140 @@ export class GameSimulation {
   }
 
   private populateTagOffers(targetCount: number): void {
+    if (this.activeDemandZones.length === 0) {
+      this.refreshTagDemandZones(true);
+    }
+    const activeVeh = this.getActiveVehicle();
+    const playerCat: TagVehicleCategory = activeVeh.tagCategory ?? 'economy';
+    const tier = this.getActiveTagDriverTier();
+    const tierMult = 1 + tier.fareBonusPct / 100;
+
+    // Collect happy returning TAG customers from TAG career's isolated conversationMemory!
+    const recurringPool = PASSENGER_ARCHETYPES.filter((a) => {
+      const m = this.profile.conversationMemory[a.id];
+      return Boolean(m && m.ridesCount >= 1 && m.lastMood !== 'annoyed');
+    });
+    const vipPool = PASSENGER_ARCHETYPES.filter((a) => a.isVip || a.personality === 'business' || a.personality === 'vip');
+
     let added = 0;
+    let lockedOfferAdded = this.tagOffers.some((o) => Boolean(o.requiresUpgradeLabel));
     while (this.tagOffers.length < targetCount && added < 5) {
-      // Mix nearby quick pickups and farther high-paying trips across real Ankara streets!
+      // Mix demand-zone pickups, nearby pickups, and longer VIP/high-paying Ankara trips!
+      const useDemandZone = this.activeDemandZones.length > 0 && Math.random() < 0.46;
+      const chosenZone = useDemandZone
+        ? this.activeDemandZones[Math.floor(Math.random() * this.activeDemandZones.length)]
+        : null;
       const wantNearby = this.tagOffers.length % 2 === 0;
+
       const candidates = this.anchors.filter((a) => {
+        if (!this.isAnchorClearNow(a)) return false;
+        if (chosenZone && a.district === chosenZone.district) return true;
         const d = Math.hypot(a.x - this.playerX, a.z - this.playerZ);
-        return (wantNearby ? d > 38 && d < 240 : d >= 220 && d < 620) && this.isAnchorClearNow(a);
+        return wantNearby ? d > 38 && d < 240 : d >= 220 && d < 620;
       });
+      const zoneExact = chosenZone ? candidates.filter((a) => a.district === chosenZone.district) : [];
+      const pickPool = zoneExact.length > 0 ? zoneExact : candidates;
       const anchor =
-        candidates[Math.floor(Math.random() * candidates.length)] ??
+        pickPool[Math.floor(Math.random() * pickPool.length)] ??
         this.anchors.find((a) => this.isAnchorClearNow(a)) ??
         this.anchors[0];
       if (!anchor) break;
       const wp = this.createPassengerAtAnchor(anchor, false);
 
+      // Determine Economy / Comfort / Premium vehicle category for this TAG offer
+      let offerCategory: TagVehicleCategory = 'economy';
+      const catRoll = Math.random();
+      if (playerCat === 'premium') {
+        offerCategory = catRoll < 0.42 ? 'premium' : catRoll < 0.78 ? 'comfort' : 'economy';
+      } else if (playerCat === 'comfort') {
+        if (!lockedOfferAdded && catRoll < 0.18) {
+          offerCategory = 'premium';
+          lockedOfferAdded = true;
+        } else {
+          offerCategory = catRoll < 0.56 ? 'comfort' : 'economy';
+        }
+      } else {
+        if (!lockedOfferAdded && this.tagOffers.length >= 2 && catRoll < 0.22) {
+          offerCategory = 'comfort';
+          lockedOfferAdded = true;
+        } else {
+          offerCategory = 'economy';
+        }
+      }
+
+      const requiresUpgradeLabel = !canVehicleServeTagCategory(playerCat, offerCategory)
+        ? `${TAG_CATEGORY_META[offerCategory].label} araç gerekir`
+        : undefined;
+
+      // Occasional VIP Transfer (priority for Silver/Gold/Diamond & Comfort/Premium)
+      const vipChance =
+        offerCategory === 'premium' ? 0.65 : tier.id === 'diamond' || tier.id === 'gold' ? 0.34 : 0.18;
+      const isVipTransfer = !wp.storyId && Math.random() < vipChance;
+      if (isVipTransfer && vipPool.length > 0) {
+        wp.archetype = vipPool[Math.floor(Math.random() * vipPool.length)];
+        if (Math.random() < 0.5) {
+          const airportAnchor = this.anchors.find((a) => a.landmarkId === 'lm_esenboga' || a.district === 'esenboga');
+          if (airportAnchor && wp.pickupDistrict !== 'esenboga') {
+            wp.dropoffDistrict = 'esenboga';
+            wp.dropoffX = airportAnchor.roadX;
+            wp.dropoffZ = airportAnchor.roadZ;
+            wp.distanceKm = Math.max(0.9, worldDistToKm(Math.hypot(airportAnchor.x - anchor.x, airportAnchor.z - anchor.z)));
+          }
+        }
+      }
+
+      // Recurring TAG customer (~34% once player has completed happy TAG trips)
+      let isRecurringCustomer = false;
+      let previousRidesCount = 0;
+      if (!wp.storyId && !isVipTransfer && recurringPool.length > 0 && Math.random() < 0.34) {
+        const recArch = recurringPool[Math.floor(Math.random() * recurringPool.length)];
+        wp.archetype = recArch;
+        isRecurringCustomer = true;
+        previousRidesCount = this.profile.conversationMemory[recArch.id]?.ridesCount ?? 1;
+      }
+
       const pickupWorldDist = Math.hypot(wp.x - this.playerX, wp.z - this.playerZ);
       const pickupDistanceKm = Math.max(0.3, worldDistToKm(pickupWorldDist));
       const tripDistanceKm = wp.distanceKm;
 
-      const surge = this.isRushHour() ? 1.22 : this.weather === 'rain' ? 1.18 : this.activeEvent ? 1.2 : 1.0;
-      const isNegotiated = Math.random() < 0.38;
-      // Rebalanced +25% TAG guaranteed fares (including higher Esenboğa Airport & Hotel payouts!)
+      // Match against dynamic demand zones (pickup OR destination inside a hot zone!)
+      const matchedZone =
+        this.activeDemandZones.find(
+          (z) => z.district === wp.pickupDistrict || z.district === wp.dropoffDistrict
+        ) ?? null;
+
+      const baseSurge = this.isRushHour() ? 1.2 : this.weather === 'rain' ? 1.18 : this.activeEvent ? 1.2 : 1.0;
+      const surge = matchedZone ? Math.max(baseSurge, matchedZone.multiplier) : baseSurge;
+      const bonusFare =
+        matchedZone
+          ? matchedZone.bonusFare
+          : Math.random() < 0.24
+          ? 25 + Math.floor(Math.random() * 4) * 10
+          : 0;
+
+      const isNegotiated = !isVipTransfer && Math.random() < 0.32;
       const isAirportOffer = wp.dropoffDistrict === 'esenboga';
-      const missionMult = isAirportOffer ? 1.42 : wp.archetype.isVip ? 1.22 : 1;
+      const missionMult = isAirportOffer ? 1.42 : isVipTransfer ? 1.3 : wp.archetype.isVip ? 1.2 : 1;
+      const catMult = TAG_CATEGORY_META[offerCategory].fareMultiplier;
+      const recurringMult = isRecurringCustomer ? 1.08 : 1.0;
       const rawFare =
-        (40 + tripDistanceKm * 35 * getDistrictById(wp.dropoffDistrict).fareMultiplier) *
+        (42 + tripDistanceKm * 35 * getDistrictById(wp.dropoffDistrict).fareMultiplier) *
         surge *
-        (wp.archetype.isTourist || wp.archetype.isVip ? 1.25 : 1) *
+        catMult *
+        tierMult *
+        recurringMult *
+        (wp.archetype.isTourist || wp.archetype.isVip ? 1.22 : 1) *
         missionMult;
-      const guaranteedFare = Math.round(isNegotiated ? rawFare * 1.12 : rawFare);
-      const durationMs = 34000;
+      const guaranteedFare = Math.round((isNegotiated ? rawFare * 1.08 : rawFare) + bonusFare);
+      const durationMs = 38000;
 
       const wpStoryMeta = getStoryChapterById(wp.storyId, wp.storyChapter);
+      const offerMissionLabel = wpStoryMeta
+        ? `★ ${wpStoryMeta.chapter.title}`
+        : isVipTransfer
+        ? '👑 VIP Transfer'
+        : wp.missionLabel;
+
       this.tagOffers.push({
         id: `tag_${this.nextEntityId++}`,
         archetype: wp.archetype,
@@ -3629,9 +3893,16 @@ export class GameSimulation {
         durationMs,
         storyId: wp.storyId,
         storyChapter: wp.storyChapter,
-        missionKind: wp.missionKind,
-        missionLabel: wpStoryMeta ? `★ ${wpStoryMeta.chapter.title}` : wp.missionLabel,
+        missionKind: isVipTransfer ? 'hotel' : wp.missionKind,
+        missionLabel: offerMissionLabel,
         eventContextId: wp.eventContextId,
+        vehicleCategory: offerCategory,
+        bonusFare: bonusFare > 0 ? bonusFare : undefined,
+        demandZoneLabel: matchedZone ? `${matchedZone.label} · ${matchedZone.reason}` : undefined,
+        isVipTransfer,
+        isRecurringCustomer,
+        previousRidesCount: isRecurringCustomer ? previousRidesCount : undefined,
+        requiresUpgradeLabel,
       });
       added++;
     }
@@ -3743,6 +4014,11 @@ export class GameSimulation {
       }
     }
 
+    // Refresh TAG dynamic demand zones periodically (lightweight event-driven rotation!)
+    if (this.career === 'tag' && this.elapsedSec >= this.nextDemandZoneRefreshSec) {
+      this.refreshTagDemandZones(false);
+    }
+
     // Expire stale TAG offers & replenish multiple simultaneous offers
     const beforeLen = this.tagOffers.length;
     this.tagOffers = this.tagOffers.filter((o) => o.expiresAt > nowMs);
@@ -3768,6 +4044,44 @@ export class GameSimulation {
     const ride = this.activeRide;
 
     if (ride.phase === 'going_to_pickup') {
+      // Realistic, fair TAG cancelled-booking event while en route (compensates driver with +₺30!)
+      if (
+        ride.career === 'tag' &&
+        ride.cancelAtSec &&
+        !ride.cancelChecked &&
+        !this.dialogueActive &&
+        this.elapsedSec >= ride.cancelAtSec
+      ) {
+        ride.cancelChecked = true;
+        const distLeft = Math.hypot(ride.pickupX - this.playerX, ride.pickupZ - this.playerZ);
+        if (distLeft > 42) {
+          const comp = 30;
+          const excuse = TAG_CANCEL_EXCUSES[Math.floor(Math.random() * TAG_CANCEL_EXCUSES.length)];
+          this.removeStreetPassengerImmediately(ride.uid, ride.pickupX, ride.pickupZ);
+          this.activeRide = null;
+          this.activeRoute = [];
+          this.trimmedRoute = [];
+          this.activeRouteDistanceKm = 0;
+          this.gpsState = null;
+          this.lastRouteDestKey = '';
+          this.ridesSinceTagCancel = 0;
+          this.profile.money += comp;
+          this.profile.totalEarned += comp;
+          this.sessionEarned += comp;
+          this.persistShiftSnapshot();
+          this.callbacks.onProfileChanged(this.profile);
+          sound.playCash();
+          this.emitFloat(`İPTAL TAZMİNATI +₺${comp}`, this.playerX, this.playerZ, '#3bf279');
+          this.populateTagOffers(this.getDesiredTagOfferCount());
+          this.callbacks.onToast(
+            `${ride.archetype.name} çağrıyı iptal etti ("${excuse}") · +₺${comp} İptal Tazminatı yattı!`,
+            'gold'
+          );
+          this.pushHudSnapshot();
+          return;
+        }
+      }
+
       if (isWithinPickupRangeAndStopped(this.playerX, this.playerZ, this.playerSpeed, ride.pickupX, ride.pickupZ)) {
         if (ride.career === 'tag' && !ride.verified) {
           if (!this.dialogueActive && !ride.greetingDialogShown) {
@@ -3899,9 +4213,15 @@ export class GameSimulation {
       this.gpsState = null;
       this.lastRouteDestKey = '';
       if (!isCodeValid) {
+        const safetyBonus = 20;
         this.profile.xp += 15;
+        this.profile.money += safetyBonus;
+        this.profile.totalEarned += safetyBonus;
+        this.sessionEarned += safetyBonus;
         saveProfile(this.profile);
         this.callbacks.onProfileChanged(this.profile);
+        sound.playCash();
+        this.emitFloat(`DOĞRULAMA PRİMİ +₺${safetyBonus}`, this.playerX, this.playerZ, '#3bf279');
       }
       this.populateTagOffers(this.getDesiredTagOfferCount());
       this.callbacks.onToast(reason, isCodeValid ? 'dark' : 'gold');
@@ -3929,12 +4249,13 @@ export class GameSimulation {
           },
         ];
       }
+      const wrongExcuse = TAG_WRONG_CODE_EXCUSES[Math.floor(Math.random() * TAG_WRONG_CODE_EXCUSES.length)];
       return [
         {
           id: 'tag_v_reject_wrong',
-          label: `Kod uyuşmuyor (${passengerCode} ≠ ${expectedCode}) — Üzgünüm, bu yolcuyu alamam!`,
+          label: `Kod uyuşmuyor (${passengerCode} ≠ ${expectedCode}) — Üzgünüm ${dAddrTag}, bu yolculuğu başlatamam!`,
           tone: 'polite_reject',
-          reply: 'Aaa haklısın kaptan, yanlış araca gelmişim galiba! Kusura bakma, iyi çalışmalar!',
+          reply: wrongExcuse,
           moodAfter: 'shocked',
           satisfactionDelta: 0,
         },
@@ -4292,7 +4613,7 @@ export class GameSimulation {
           rejectInvalidPassenger(
             isCodeValid
               ? 'TAG yolculuğu iptal edildi. Yeni çağrılara bakabilirsin.'
-              : `Yanlış kodlu yolcu (${passengerCode} ≠ ${expectedCode}) reddedildi! (+15 XP)`
+              : `Yanlış kodlu yolcu (${passengerCode} ≠ ${expectedCode}) güvenle reddedildi! (+₺20 Prim · +15 XP)`
           );
         }
       },
@@ -4606,9 +4927,30 @@ export class GameSimulation {
     ride.rideStarRating = starEval.stars;
     this.sessionRatingSum += starEval.stars;
     this.sessionRatingCount += 1;
+    this.ridesSinceTagCancel++;
     this.recentReviewNote = `${ride.archetype.name} (★ ${starEval.stars.toFixed(1)}): "${starEval.reviewLine}"`;
 
+    // Persist lightweight passenger reviews per career (most recent 6!)
+    if (!Array.isArray(this.profile.recentReviews)) this.profile.recentReviews = [];
+    const customReviewComment =
+      ride.career === 'tag' && ride.isVipTransfer && starEval.stars >= 4.5
+        ? 'VIP transfer konforu kusursuzdu, araç tertemizdi — 5 yıldız!'
+        : ride.career === 'tag' && ride.isRecurringCustomer && starEval.stars >= 4.4
+        ? 'Müdavimi oldum, her seferinde aynı güler yüz ve güvenli sürüş!'
+        : starEval.reviewLine;
+    this.profile.recentReviews.unshift({
+      passengerName: ride.archetype.name,
+      stars: starEval.stars,
+      comment: customReviewComment,
+      category: ride.vehicleCategory,
+      isVip: ride.isVipTransfer,
+    });
+    if (this.profile.recentReviews.length > 6) {
+      this.profile.recentReviews = this.profile.recentReviews.slice(0, 6);
+    }
+
     // Smooth persistent 1–5 star weighted rolling average per career (Taxi & TAG strictly isolated!)
+    const prevTagTier = ride.career === 'tag' ? this.getActiveTagDriverTier() : null;
     if (ride.career === 'taxi') {
       this.profile.taxiTrips++;
       const prevCount = this.profile.taxiRatingCount ?? Math.max(0, this.profile.taxiTrips - 1);
@@ -4623,6 +4965,35 @@ export class GameSimulation {
       const nextRating = (this.profile.tagReputation * weight + starEval.stars) / (weight + 1);
       this.profile.tagReputation = Number(Math.max(1, Math.min(5, nextRating)).toFixed(2));
       this.profile.tagRatingCount = prevCount + 1;
+
+      // TAG Daily Completed-Ride Bonus Milestones (3 / 6 / 10 rides!)
+      for (const m of TAG_DAILY_MILESTONES) {
+        if (this.tripsCompleted >= m.target && !this.tagDailyMilestonesClaimed.includes(m.target)) {
+          this.tagDailyMilestonesClaimed.push(m.target);
+          this.tagDailyBonusEarned += m.reward;
+          this.profile.money += m.reward;
+          this.profile.totalEarned += m.reward;
+          this.sessionEarned += m.reward;
+          this.emitFloat(`🏆 GÜNLÜK BONUS +₺${m.reward}`, this.playerX, this.playerZ, '#3bf279');
+          setTimeout(() => {
+            this.callbacks.onToast(
+              `TAG Günlük Hedef (${m.target} sefer) tamamlandı! +₺${m.reward} bonus hesabına yattı!`,
+              'green'
+            );
+          }, 1100);
+        }
+      }
+
+      // TAG Driver Tier Promotion (Bronz → Gümüş → Altın → Elmas)
+      const nextTagTier = this.getActiveTagDriverTier();
+      if (prevTagTier && nextTagTier.id !== prevTagTier.id) {
+        setTimeout(() => {
+          this.callbacks.onToast(
+            `TAG KADEME ATLANDI! Yeni seviyen: ${nextTagTier.label} (+%${nextTagTier.fareBonusPct} tarife primi)!`,
+            'gold'
+          );
+        }, 1800);
+      }
     }
 
     // Occasionally schedule a realistic Lost-Property mission (~10s after dropoff, strict anti-repeat cooldown!)
@@ -5162,6 +5533,9 @@ export class GameSimulation {
       sessionExpenses: { ...this.sessionExpenses },
       driverRating: ratingInfo.rating,
       ratingCount: ratingInfo.count,
+      tagTierLabel: this.career === 'tag' ? this.getActiveTagDriverTier().label : undefined,
+      activeDemandZones: this.career === 'tag' ? this.getActiveDemandZones() : undefined,
+      tagDailyBonus: this.career === 'tag' ? this.getTagDailyBonusState() : undefined,
       timeMinutes: this.timeMinutes,
       trafficLabel: this.getTrafficLabel(),
       weather: this.weather,

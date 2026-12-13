@@ -1,5 +1,5 @@
 import { CareerMode, Difficulty, PlayerProfile } from '../types/game';
-import { computeTagLevel } from '../data/vehicles';
+import { computeTagDriverTier, computeTagLevel } from '../data/vehicles';
 import angaraMenuBg from '../assets/angara-menu-bg.jpg';
 import { getDriverPortrait, renderComicPortraitHtml } from '../art/portraits';
 import { renderPixelIconHtml } from '../art/pixelIcons';
@@ -208,8 +208,12 @@ export class MainMenu {
     const lvl = computeTagLevel(profile.xp);
     const activeCareer = profile.savedShift?.career ?? profile.preferredCareer ?? 'taxi';
     const rep = activeCareer === 'tag' ? profile.tagReputation : profile.taxiReputation;
+    const tagTierShort =
+      activeCareer === 'tag'
+        ? `${computeTagDriverTier(profile.tagTrips ?? 0, rep ?? 4.7, profile.xp ?? 0).label.split(' ')[0]} · `
+        : '';
     this.nameEl.textContent = profile.username || 'MİSAFİR';
-    this.subEl.textContent = `Sv.${lvl.level} · ★ ${(rep ?? 4.5).toFixed(1)} · ₺${Math.round(profile.money)}`;
+    this.subEl.textContent = `${tagTierShort}Sv.${lvl.level} · ★ ${(rep ?? 4.5).toFixed(1)} · ₺${Math.round(profile.money)}`;
     this.avatarEl.innerHTML = renderComicPortraitHtml(
       getDriverPortrait(activeCareer, profile.driverPortraitId),
       'happy',

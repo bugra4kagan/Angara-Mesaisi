@@ -654,7 +654,12 @@ export class HudView {
     this.menuBtn.classList.toggle('is-taxi', snap.career === 'taxi');
     this.menuBtn.classList.toggle('is-tag', snap.career === 'tag');
     this.tickerBar.classList.toggle('is-tag', snap.career === 'tag');
-    this.careerChip.textContent = snap.career === 'taxi' ? '06 TAKSİ' : 'TAG';
+    this.careerChip.textContent =
+      snap.career === 'taxi'
+        ? '06 TAKSİ'
+        : snap.tagTierLabel
+        ? `TAG · ${snap.tagTierLabel.split(' ')[0].toLocaleUpperCase('tr-TR')}`
+        : 'TAG';
     this.careerChip.classList.toggle('is-tag', snap.career === 'tag');
 
     const distTag =
@@ -700,6 +705,10 @@ export class HudView {
       const boostPct = Math.round((snap.activeEvent.fareBoost - 1) * 100);
       this.tickerRouteEl.textContent = snap.activeEvent.shortLabel ?? snap.activeEvent.title;
       this.tickerMeterEl.textContent = boostPct > 0 ? `+%${boostPct}` : 'ETKİNLİK';
+    } else if (snap.career === 'tag' && snap.activeDemandZones && snap.activeDemandZones.length > 0) {
+      const topZone = snap.activeDemandZones[0];
+      this.tickerRouteEl.textContent = `🔥 Talep: ${topZone.label} (+₺${topZone.bonusFare})`;
+      this.tickerMeterEl.textContent = `x${topZone.multiplier.toFixed(2)}`;
     } else {
       const roadShort = snap.currentRoadName.replace(/\s*\(.*?\)\s*/g, '');
       this.tickerRouteEl.textContent = roadShort;

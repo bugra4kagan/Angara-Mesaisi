@@ -2,15 +2,26 @@ import { ANKARA_DISTRICTS, getDistrictById } from '../data/ankaraMapData';
 import { CUSTOM_PARTS, CustomSlot, getCustomPart } from '../data/customization';
 import { PASSENGER_STORYLINES } from '../data/storylines';
 import { RivalProfile } from '../data/rivals';
-import { VEHICLES, computeTagLevel, getVehicleById } from '../data/vehicles';
+import {
+  TAG_CATEGORY_META,
+  VEHICLES,
+  computeTagDriverTier,
+  computeTagLevel,
+  getVehicleById,
+} from '../data/vehicles';
 import { DaySummaryReport } from '../engine/GameSimulation';
 import {
   CareerMode,
   Difficulty,
+  PassengerReviewEntry,
   PlayerProfile,
   SessionMode,
   ShiftSummarySnapshot,
+  TagDailyBonusState,
+  TagDemandZone,
+  TagDriverTierInfo,
   TagRideOffer,
+  TagVehicleCategory,
   VehicleCustomizationState,
 } from '../types/game';
 import { DRIVER_PORTRAIT_PRESETS, renderComicPortraitHtml } from '../art/portraits';
@@ -748,7 +759,13 @@ export class ModalManager {
       wLeft.textContent = `${activeCareer === 'taxi' ? '06 TAKSİ' : 'TAG'} Kasa: ₺${Math.round(profile.money)}`;
       const wRight = document.createElement('span');
       wRight.style.fontWeight = '800';
-      wRight.textContent = `Seviye ${computeTagLevel(profile.xp).level}`;
+      if (activeCareer === 'tag') {
+        const tier = computeTagDriverTier(profile.tagTrips ?? 0, profile.tagReputation ?? 4.7, profile.xp ?? 0);
+        wRight.textContent = `${tier.label} · Sv.${computeTagLevel(profile.xp).level}`;
+        wRight.style.color = tier.badgeColor;
+      } else {
+        wRight.textContent = `Seviye ${computeTagLevel(profile.xp).level}`;
+      }
       wallet.append(wLeft, wRight);
       body.appendChild(wallet);
 
@@ -953,6 +970,20 @@ export class ModalManager {
             vPlate.className = 'vehicle-plate';
             vPlate.textContent = v.plate;
             nameCol.append(vName, vPlate);
+            if (v.career === 'tag' && v.tagCategory) {
+              const catMeta = TAG_CATEGORY_META[v.tagCategory];
+              const catBadge = document.createElement('span');
+              catBadge.style.display = 'inline-block';
+              catBadge.style.marginLeft = '6px';
+              catBadge.style.padding = '1px 6px';
+              catBadge.style.borderRadius = '4px';
+              catBadge.style.fontSize = '10px';
+              catBadge.style.fontWeight = '900';
+              catBadge.style.color = '#ffffff';
+              catBadge.style.background = catMeta.color;
+              catBadge.textContent = catMeta.shortLabel;
+              nameCol.appendChild(catBadge);
+            }
             left.append(swatch, nameCol);
 
             const actBtn = document.createElement('button');
@@ -1122,7 +1153,15 @@ export class ModalManager {
     demandLabel: string,
     onAccept: (id: string) => void,
     onReject: (id: string) => void,
-    onRefresh: () => void
+    onRefresh: () => void,
+    tagMeta?: {
+      tier: TagDriverTierInfo;
+      activeCategory: TagVehicleCategory;
+      demandZones: TagDemandZone[];
+      dailyBonus: TagDailyBonusState;
+      recentReviews: PassengerReviewEntry[];
+      driverRating: number;
+    }
   ): void {
     const { dialog, body, footer } = this.tagPhoneDlg;
     let sortMode: 'all' | 'nearest' | 'highest' = 'all';
@@ -1130,6 +1169,57 @@ export class ModalManager {
     const render = () => {
       body.replaceChildren();
       footer.replaceChildren();
+
+      // TAG Driver Progression (Bronze/Silver/Gold/Diamond), Vehicle Category & Daily Bonus Summary
+      if (tagMeta) {
+        const tierBox = document.createElement('div');
+        tierBox.className = 'settings-box';
+        tierBox.style.background = '#ecfdf3';
+        tierBox.style.padding = '9px 11px';
+        const catMeta = TAG_CATEGORY_META[tagMeta.activeCategory];
+        const nextLine = tagMeta.tier.nextLabel
+          ? `Sonraki: ${tagMeta.tier.nextLabel} (${tagMeta.tier.nextTripsNeeded} sefer · ★${tagMeta.tier.nextRatingNeeded?.toFixed(1)})`
+          : 'En üst TAG kademesi aktif!';
+        const milestoneHtml = tagMeta.dailyBonus.milestones
+          .map(
+            (m) =>
+              `<span style="padding:2px 6px;border-radius:4px;font-size:10.5px;font-weight:900;border:1.5px solid #141218;background:${
+                m.claimed ? '#16a34a' : '#ffffff'
+              };color:${m.claimed ? '#ffffff' : '#141218'};">${m.claimed ? '✓ ' : ''}${m.target} Sefer: +₺${m.reward}</span>`
+          )
+          .join(' ');
+        tierBox.innerHTML = `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+            <span style="padding:2px 8px;border-radius:5px;background:${tagMeta.tier.badgeColor};color:#fff;font-size:11.5px;font-weight:900;">${tagMeta.tier.label.toLocaleUpperCase('tr-TR')}${tagMeta.tier.fareBonusPct > 0 ? ` · +%${tagMeta.tier.fareBonusPct}` : ''}</span>
+            <span style="padding:2px 7px;border-radius:5px;background:${catMeta.color};color:#fff;font-size:11px;font-weight:900;">ARAÇ: ${catMeta.shortLabel}</span>
+            <span style="font-size:12px;font-weight:900;color:#b45309;">★ ${tagMeta.driverRating.toFixed(1)}</span>
+          </div>
+          <div style="font-size:11px;font-weight:700;color:#334155;margin-top:4px;">${tagMeta.tier.perkSummary} · ${nextLine}</div>
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:6px;">
+            <span style="font-size:11px;font-weight:900;color:#14532d;">Günlük (${tagMeta.dailyBonus.completedToday}):</span>
+            ${milestoneHtml}
+          </div>
+        `;
+        body.appendChild(tierBox);
+
+        if (tagMeta.demandZones.length > 0) {
+          const zoneStrip = document.createElement('div');
+          zoneStrip.className = 'settings-box';
+          zoneStrip.style.background = '#fff9df';
+          zoneStrip.style.padding = '7px 10px';
+          const chips = tagMeta.demandZones
+            .map(
+              (z) =>
+                `<span style="padding:2px 7px;border-radius:4px;background:#fef3c7;border:1.5px solid #d97706;font-size:11px;font-weight:900;color:#92400e;">🔥 ${z.label} x${z.multiplier.toFixed(2)} (+₺${z.bonusFare})</span>`
+            )
+            .join(' ');
+          zoneStrip.innerHTML = `
+            <div style="font-size:10.5px;font-weight:900;color:#92400e;margin-bottom:4px;">DİNAMİK TALEP BÖLGELERİ (BONUS ÜCRET)</div>
+            <div style="display:flex;gap:5px;flex-wrap:wrap;">${chips}</div>
+          `;
+          body.appendChild(zoneStrip);
+        }
+      }
 
       // Demand banner + compare/sort tabs
       const topStrip = document.createElement('div');
@@ -1145,8 +1235,8 @@ export class ModalManager {
 
       const refBtn = document.createElement('button');
       refBtn.type = 'button';
-      refBtn.className = 'comic-btn comic-btn--yellow';
-      refBtn.style.padding = '3px 9px';
+      refBtn.className = 'comic-btn comic-btn--green';
+      refBtn.style.padding = '4px 10px';
       refBtn.style.fontSize = '13px';
       refBtn.textContent = 'YENİLE';
       refBtn.addEventListener('click', () => {
@@ -1188,13 +1278,69 @@ export class ModalManager {
         empty.style.textAlign = 'center';
         empty.innerHTML = `
           <div class="settings-box-title">ÇAĞRI ARANIYOR...</div>
-          <p style="margin:0;font-size:13px;font-weight:600;">TAG talebi değişkenlik gösterir. Biraz dolaş veya YENİLE butonuna bas!</p>
+          <p style="margin:0;font-size:13px;font-weight:600;">TAG talebi değişkenlik gösterir. Talep bölgelerine yaklaş veya YENİLE butonuna bas!</p>
         `;
         body.appendChild(empty);
       } else {
         for (const offer of sorted) {
           const card = document.createElement('div');
           card.className = 'tag-offer-card';
+          if (offer.requiresUpgradeLabel) {
+            card.style.opacity = '0.84';
+          }
+
+          const badgeRow = document.createElement('div');
+          badgeRow.style.display = 'flex';
+          badgeRow.style.gap = '5px';
+          badgeRow.style.flexWrap = 'wrap';
+          badgeRow.style.marginBottom = '5px';
+
+          if (offer.vehicleCategory) {
+            const cm = TAG_CATEGORY_META[offer.vehicleCategory];
+            const b = document.createElement('span');
+            b.style.padding = '1px 6px';
+            b.style.borderRadius = '4px';
+            b.style.fontSize = '10px';
+            b.style.fontWeight = '900';
+            b.style.color = '#fff';
+            b.style.background = cm.color;
+            b.textContent = cm.shortLabel;
+            badgeRow.appendChild(b);
+          }
+          if (offer.isVipTransfer) {
+            const b = document.createElement('span');
+            b.style.padding = '1px 6px';
+            b.style.borderRadius = '4px';
+            b.style.fontSize = '10px';
+            b.style.fontWeight = '900';
+            b.style.background = '#fef08a';
+            b.style.color = '#713f12';
+            b.style.border = '1px solid #ca8a04';
+            b.textContent = '👑 VIP TRANSFER';
+            badgeRow.appendChild(b);
+          }
+          if (offer.isRecurringCustomer) {
+            const b = document.createElement('span');
+            b.style.padding = '1px 6px';
+            b.style.borderRadius = '4px';
+            b.style.fontSize = '10px';
+            b.style.fontWeight = '900';
+            b.style.background = '#e0f2fe';
+            b.style.color = '#075985';
+            b.textContent = `⭐ MÜDAVİM (${(offer.previousRidesCount ?? 1) + 1}. sefer)`;
+            badgeRow.appendChild(b);
+          }
+          if (offer.bonusFare && offer.bonusFare > 0) {
+            const b = document.createElement('span');
+            b.style.padding = '1px 6px';
+            b.style.borderRadius = '4px';
+            b.style.fontSize = '10px';
+            b.style.fontWeight = '900';
+            b.style.background = '#dcfce7';
+            b.style.color = '#166534';
+            b.textContent = `+₺${offer.bonusFare} BONUS`;
+            badgeRow.appendChild(b);
+          }
 
           const top = document.createElement('div');
           top.className = 'tag-offer-top';
@@ -1207,13 +1353,15 @@ export class ModalManager {
           meta.className = 'tag-offer-meta';
           const nm = document.createElement('div');
           nm.style.fontWeight = '900';
-          nm.style.fontSize = '15.5px';
+          nm.style.fontSize = '15px';
           nm.textContent = `${offer.archetype.name} · ★ ${offer.rating.toFixed(1)}`;
           const rl = document.createElement('div');
           rl.style.fontSize = '11.5px';
           rl.style.fontWeight = '700';
           rl.style.color = '#4a5568';
-          rl.textContent = offer.archetype.roleTitle;
+          rl.textContent = offer.demandZoneLabel
+            ? `${offer.archetype.roleTitle} · 🔥 ${offer.demandZoneLabel}`
+            : offer.archetype.roleTitle;
           meta.append(nm, rl);
 
           const fareCol = document.createElement('div');
@@ -1222,12 +1370,12 @@ export class ModalManager {
           fareEl.className = 'tag-offer-fare';
           fareEl.textContent = `₺${offer.guaranteedFare}`;
           const surgeEl = document.createElement('div');
-          surgeEl.style.fontSize = '11px';
+          surgeEl.style.fontSize = '10.5px';
           surgeEl.style.fontWeight = '800';
-          surgeEl.style.color = offer.surgeMultiplier > 1 ? '#d9531e' : '#4a5568';
+          surgeEl.style.color = offer.surgeMultiplier > 1 ? '#d9531e' : '#166534';
           surgeEl.textContent =
             offer.surgeMultiplier > 1
-              ? `x${offer.surgeMultiplier.toFixed(2)} Yoğun · ${offer.pricingKind === 'pazarlık' ? 'Pazarlık' : 'Sabit'}`
+              ? `x${offer.surgeMultiplier.toFixed(2)} Talep · ${offer.pricingKind === 'pazarlık' ? 'Pazarlık' : 'Sabit Ücret'}`
               : offer.pricingKind === 'pazarlık'
               ? 'Pazarlık Ücreti'
               : 'Sabit Ücret';
@@ -1242,17 +1390,20 @@ export class ModalManager {
               ? `📦 ${offer.lostItem.label} İadesi → ${getDistrictById(offer.dropoffDistrict).name}`
               : `${offer.missionLabel ? `${offer.missionLabel} · ` : ''}Alım: ${getDistrictById(offer.pickupDistrict).name}  →  Hedef: ${getDistrictById(offer.dropoffDistrict).name}`;
 
-          // Explicit Pickup Distance & Trip Distance comparison chips!
           const distChips = document.createElement('div');
           distChips.className = 'tag-dist-chips';
           const c1 = document.createElement('span');
           c1.className = 'tag-dist-chip';
-          c1.textContent = `Alım Mesafesi: ${offer.pickupDistanceKm.toFixed(1).replace('.', ',')} km`;
+          c1.textContent = `Alım: ${offer.pickupDistanceKm.toFixed(1).replace('.', ',')} km`;
           const c2 = document.createElement('span');
           c2.className = 'tag-dist-chip';
           c2.style.background = '#e4f7eb';
           c2.textContent = `Yolculuk: ${offer.tripDistanceKm.toFixed(1).replace('.', ',')} km`;
-          distChips.append(c1, c2);
+          const c3 = document.createElement('span');
+          c3.className = 'tag-dist-chip';
+          c3.style.background = '#fef9c3';
+          c3.textContent = `Yolcu ★ ${offer.rating.toFixed(1)}`;
+          distChips.append(c1, c2, c3);
 
           const actions = document.createElement('div');
           actions.className = 'tag-offer-actions';
@@ -1270,17 +1421,41 @@ export class ModalManager {
 
           const accBtn = document.createElement('button');
           accBtn.type = 'button';
-          accBtn.className = 'comic-btn comic-btn--success';
-          accBtn.textContent = 'SEÇ VE KABUL ET';
-          accBtn.addEventListener('click', () => {
-            onAccept(offer.id);
-            dialog.close();
-          });
+          if (offer.requiresUpgradeLabel) {
+            accBtn.className = 'comic-btn';
+            accBtn.textContent = `🔒 ${offer.requiresUpgradeLabel.toLocaleUpperCase('tr-TR')}`;
+            accBtn.addEventListener('click', () => {
+              onAccept(offer.id);
+            });
+          } else {
+            accBtn.className = 'comic-btn comic-btn--success';
+            accBtn.textContent = 'SEÇ VE KABUL ET';
+            accBtn.addEventListener('click', () => {
+              onAccept(offer.id);
+              dialog.close();
+            });
+          }
 
           actions.append(rejBtn, accBtn);
+          if (badgeRow.childElementCount > 0) card.appendChild(badgeRow);
           card.append(top, route, distChips, actions);
           body.appendChild(card);
         }
+      }
+
+      if (tagMeta && tagMeta.recentReviews.length > 0) {
+        const revBox = document.createElement('div');
+        revBox.className = 'settings-box';
+        revBox.style.padding = '8px 10px';
+        const rows = tagMeta.recentReviews
+          .slice(0, 3)
+          .map(
+            (r) =>
+              `<div style="font-size:11.5px;font-weight:700;padding:4px 0;border-top:1px dashed rgba(20,18,24,0.16);"><span style="color:#b45309;font-weight:900;">★ ${r.stars.toFixed(1)}</span> · <strong>${r.passengerName}</strong>: "${r.comment}"</div>`
+          )
+          .join('');
+        revBox.innerHTML = `<div class="settings-box-title" style="margin-bottom:3px;">SON YOLCU YORUMLARI</div>${rows}`;
+        body.appendChild(revBox);
       }
 
       const closeBtn = document.createElement('button');
@@ -1334,7 +1509,11 @@ export class ModalManager {
         ? `★ ${params.shiftAvgRating.toFixed(1)} (${params.shiftRatingCount} değerlendirme)`
         : 'Henüz değerlendirme yok';
     ratingCard.innerHTML = `
-      <div class="settings-box-title">${params.career === 'taxi' ? '06 TAKSİ · SÜRÜCÜ PUANI & VARDİYA' : 'TAG · SÜRÜCÜ PUANI & VARDİYA'}</div>
+      <div class="settings-box-title">${
+        params.career === 'taxi'
+          ? '06 TAKSİ · SÜRÜCÜ PUANI & VARDİYA'
+          : `TAG · ${params.tagTierLabel ? params.tagTierLabel.toLocaleUpperCase('tr-TR') : 'SÜRÜCÜ PUANI'}`
+      }</div>
       <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
         <div style="font-size:20px;font-weight:900;color:#d98200;letter-spacing:1px;">
           ${this.renderStarBar(params.overallRating)} <span style="color:#141218;">${params.overallRating.toFixed(1)}/5.0</span>
@@ -1345,7 +1524,11 @@ export class ModalManager {
         <div>Tamamlanan: <span style="color:#15519c;">${params.trips} sefer</span></div>
         <div>Bahşişler: <span style="color:#168545;">+₺${params.tips}</span></div>
         <div>Vardiya Puanı: <span style="color:#b45309;">${shiftStarText}</span></div>
-        <div>Özel / İade: <span style="color:#7c3aed;">${params.specialRides} özel · ${params.lostItemsReturned} iade</span></div>
+        <div>${
+          params.career === 'tag'
+            ? `Günlük Bonus: <span style="color:#168545;">+₺${params.tagDailyBonusEarned ?? 0}</span>`
+            : `Özel / İade: <span style="color:#7c3aed;">${params.specialRides} özel · ${params.lostItemsReturned} iade</span>`
+        }</div>
       </div>
       ${
         params.recentReviewNote
