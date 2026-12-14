@@ -546,7 +546,7 @@ export class HudView {
   setVisible(visible: boolean): void {
     this.root.classList.toggle('is-hidden', !visible);
     if (!visible) {
-      this.weatherOverlay.classList.remove('is-raining', 'is-ayaz');
+      this.weatherOverlay.classList.remove('is-raining', 'is-ayaz', 'is-fog', 'is-snow-light', 'is-snow-heavy');
       this.lastDistrictShown = '';
       this.smoothMapHeading = null;
       this.smoothMapX = null;
@@ -720,10 +720,25 @@ export class HudView {
     if (this.lastWeather !== snap.weather) {
       this.lastWeather = snap.weather;
       const iconId =
-        snap.weather === 'rain' ? 'weather_rain' : snap.weather === 'ayaz' ? 'weather_ayaz' : 'weather_clear';
+        snap.weather === 'rain'
+          ? 'weather_rain'
+          : snap.weather === 'snow_heavy'
+          ? 'weather_snow_heavy'
+          : snap.weather === 'snow_light'
+          ? 'weather_snow_light'
+          : snap.weather === 'fog'
+          ? 'weather_fog'
+          : snap.weather === 'cloudy'
+          ? 'weather_cloudy'
+          : snap.weather === 'ayaz'
+          ? 'weather_ayaz'
+          : 'weather_clear';
       this.weatherIconWrap.innerHTML = renderPixelIconHtml(iconId, 18);
       this.weatherOverlay.classList.toggle('is-raining', snap.weather === 'rain');
       this.weatherOverlay.classList.toggle('is-ayaz', snap.weather === 'ayaz');
+      this.weatherOverlay.classList.toggle('is-fog', snap.weather === 'fog');
+      this.weatherOverlay.classList.toggle('is-snow-light', snap.weather === 'snow_light');
+      this.weatherOverlay.classList.toggle('is-snow-heavy', snap.weather === 'snow_heavy');
     }
 
     if (this.lastRenderedCareer !== snap.career) {

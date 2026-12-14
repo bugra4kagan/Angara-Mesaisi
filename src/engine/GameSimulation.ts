@@ -946,9 +946,17 @@ export class GameSimulation {
 
     this.sessionMode = sessionMode;
     this.difficulty = difficulty;
-    this.timeMinutes = 300; // 05:00 Ankara dawn!
-    this.weather = 'ayaz';
-    this.nextWeatherChangeSec = this.elapsedSec + 55;
+    const urlParams =
+      typeof window !== 'undefined' && window.location?.search
+        ? new URLSearchParams(window.location.search)
+        : null;
+    const qTime = urlParams?.get('time');
+    const parsedTime = qTime !== null ? Number(qTime) : NaN;
+    this.timeMinutes = Number.isFinite(parsedTime) ? Math.max(0, Math.min(1439, parsedTime)) : 540; // Crisp 09:00 Ankara morning!
+    const qWeather = urlParams?.get('weather') as WeatherMood | null;
+    const validWeathers: WeatherMood[] = ['clear', 'cloudy', 'fog', 'rain', 'snow_light', 'snow_heavy', 'ayaz'];
+    this.weather = qWeather && validWeathers.includes(qWeather) ? qWeather : 'clear';
+    this.nextWeatherChangeSec = this.elapsedSec + (qWeather ? 600 : 62);
     this.lastRushAnnounced = '';
     this.sessionEarned = 0;
     this.sessionTips = 0;
@@ -2689,19 +2697,35 @@ export class GameSimulation {
     }
     this.checkTimeAndExpenseEvents(prevTime, this.timeMinutes);
 
-    // 2. Ankara Weather Moods (Clear / Ayaz / Rain!)
+    // 2. Dynamic Ankara Weather Progression (Sunny ↔ Cloudy ↔ Fog / Rain / Light Snow ↔ Heavy Snow!)
     if (this.elapsedSec >= this.nextWeatherChangeSec) {
-      const moods: WeatherMood[] = ['clear', 'ayaz', 'rain'];
-      const others = moods.filter((m) => m !== this.weather);
-      this.weather = others[Math.floor(Math.random() * others.length)];
+      const transitions: Record<WeatherMood, WeatherMood[]> = {
+        clear: ['cloudy', 'cloudy', 'fog'],
+        cloudy: ['clear', 'rain', 'snow_light', 'fog'],
+        fog: ['cloudy', 'snow_light', 'clear'],
+        rain: ['cloudy', 'fog', 'snow_light'],
+        snow_light: ['snow_heavy', 'cloudy', 'fog'],
+        snow_heavy: ['snow_light', 'cloudy'],
+        ayaz: ['snow_light', 'cloudy', 'clear'],
+      };
+      const nextPool = transitions[this.weather] ?? ['clear', 'cloudy', 'snow_light'];
+      this.weather = nextPool[Math.floor(Math.random() * nextPool.length)];
       this.syncCabinAudioState();
-      this.nextWeatherChangeSec = this.elapsedSec + 65 + Math.random() * 35;
+      this.nextWeatherChangeSec = this.elapsedSec + 68 + Math.random() * 34;
       const msg =
-        this.weather === 'rain'
-          ? 'Angara yağmuru başladı! Yolcu talebi ve ücretler arttı!'
+        this.weather === 'snow_heavy'
+          ? '❄️ Ankara’da yoğun kar yağışı başladı! Çatılar ve kaldırımlar beyaza bürünüyor, talep arttı!'
+          : this.weather === 'snow_light'
+          ? '🌨️ Başkent’te hafif kar serpiştiriyor! Kaloriferi aç, keyifli kış yolculukları.'
+          : this.weather === 'rain'
+          ? '🌧️ Angara yağmuru başladı! Yolcu talebi ve ücretler arttı!'
+          : this.weather === 'fog'
+          ? '🌫️ Ankara üzerine yoğun sis çöktü! Görüşe dikkat, sakin sürüş!'
+          : this.weather === 'cloudy'
+          ? '⛅ Bulutlar Başkent’in üzerine toplandı, serin Ankara havası.'
           : this.weather === 'ayaz'
-          ? 'Meşhur Angara ayazı çöktü! Hele bi kaloriferi aç gardaş, sıcak yolculuklar.'
-          : 'Hava açtı, Ankara güneşi bulvarları aydınlatıyor!';
+          ? '🥶 Meşhur Angara ayazı çöktü! Kaloriferi aç gardaş, sıcak yolculuklar.'
+          : '☀️ Hava açtı, Ankara güneşi bulvarları aydınlatıyor!';
       this.callbacks.onToast(msg, 'dark');
     }
 
@@ -3739,7 +3763,14 @@ export class GameSimulation {
     const distDef = getDistrictById(dropoffDistrict);
     const eventMult = this.activeEvent ? this.activeEvent.fareBoost : 1;
     const rushMult = this.isRushHour() ? 1.18 : 1;
-    const weatherMult = this.weather === 'rain' ? 1.15 : 1;
+    const weatherMult =
+      this.weather === 'snow_heavy'
+        ? 1.24
+        : this.weather === 'rain' || this.weather === 'snow_light'
+        ? 1.16
+        : this.weather === 'fog'
+        ? 1.1
+        : 1;
     const touristMult = arch.isTourist || arch.isVip ? 1.3 : 1;
     const missionMult =
       missionKind === 'airport'
@@ -3808,7 +3839,15 @@ export class GameSimulation {
 
   private getDesiredTagOfferCount(): number {
     // Variable TAG demand based on Ankara rush hours, rain, and road events!
-    if (this.isRushHour() || this.weather === 'rain' || this.activeEvent) return 5;
+    if (
+      this.isRushHour() ||
+      this.weather === 'rain' ||
+      this.weather === 'snow_heavy' ||
+      this.weather === 'snow_light' ||
+      this.activeEvent
+    ) {
+      return 5;
+    }
     const hr = (this.timeMinutes % 1440) / 60;
     if (hr >= 11 && hr <= 15) return 3; // calmer midday lull
     return 4;
@@ -3928,7 +3967,17 @@ export class GameSimulation {
           (z) => z.district === wp.pickupDistrict || z.district === wp.dropoffDistrict
         ) ?? null;
 
-      const baseSurge = this.isRushHour() ? 1.2 : this.weather === 'rain' ? 1.18 : this.activeEvent ? 1.2 : 1.0;
+      const baseSurge = this.isRushHour()
+        ? 1.2
+        : this.weather === 'snow_heavy'
+        ? 1.24
+        : this.weather === 'rain' || this.weather === 'snow_light'
+        ? 1.18
+        : this.weather === 'fog'
+        ? 1.12
+        : this.activeEvent
+        ? 1.2
+        : 1.0;
       const surge = matchedZone ? Math.max(baseSurge, matchedZone.multiplier) : baseSurge;
       const bonusFare =
         matchedZone

@@ -133,11 +133,49 @@ const ROAD_CURB_BEVEL_MAT = new THREE.MeshLambertMaterial({
 });
 const POLE_MAT = new THREE.MeshLambertMaterial({ color: '#384152' });
 const TREE_TRUNK_MAT = new THREE.MeshLambertMaterial({ color: '#734d2c' });
-const TREE_CROWN_MATS = [
-  new THREE.MeshLambertMaterial({ color: '#42a349' }),
-  new THREE.MeshLambertMaterial({ color: '#56b54e' }),
-  new THREE.MeshLambertMaterial({ color: '#348c40' }),
-];
+const TREE_CROWN_BASE_HEX = ['#42a349', '#56b54e', '#348c40'];
+const TREE_CROWN_MATS = TREE_CROWN_BASE_HEX.map((c) => new THREE.MeshLambertMaterial({ color: c }));
+const CYPRESS_BASE_COLOR = new THREE.Color('#2b6e3f');
+const RIDGE_CAP_BASE_COLOR = new THREE.Color('#8f3018');
+const PARAPET_CAP_BASE_COLOR = new THREE.Color('#dfd2b8');
+const CURB_BEVEL_BASE_COLOR = new THREE.Color('#d1c7b2');
+const SNOW_TINT_COLOR = new THREE.Color('#edf6ff');
+const SNOW_TREE_COLOR = new THREE.Color('#dcebf7');
+const SNOW_GROUND_COLOR = new THREE.Color('#e6f1fc');
+
+function createSnowflakeParticleTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 32;
+  c.height = 32;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createRadialGradient(16, 16, 2, 16, 16, 15);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.55, 'rgba(240,249,255,0.92)');
+  g.addColorStop(1, 'rgba(240,249,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 32, 32);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function createRaindropParticleTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 16;
+  c.height = 32;
+  const ctx = c.getContext('2d')!;
+  const g = ctx.createLinearGradient(8, 0, 8, 32);
+  g.addColorStop(0, 'rgba(186,230,253,0)');
+  g.addColorStop(0.5, 'rgba(186,230,253,0.9)');
+  g.addColorStop(1, 'rgba(224,242,254,0.2)');
+  ctx.fillStyle = g;
+  ctx.fillRect(6, 2, 4, 28);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
 const LAMP_POST_MAT = new THREE.MeshLambertMaterial({ color: '#273042' });
 const LAMP_BULB_MAT = new THREE.MeshLambertMaterial({
   color: '#fff4c2',
@@ -1348,6 +1386,19 @@ export class CityRenderer {
   private lastViewportH = 780;
   private lastLightingMinutes = -999;
   private lastLightingWeather: WeatherMood | null = null;
+  private snowAccumulation = 0;
+  private lastAppliedSnow = -1;
+  private weatherParticlesGroup!: THREE.Group;
+  private snowPoints!: THREE.Points;
+  private snowPositions!: Float32Array;
+  private snowPhases!: Float32Array;
+  private snowMat!: THREE.PointsMaterial;
+  private rainPoints!: THREE.Points;
+  private rainPositions!: Float32Array;
+  private rainMat!: THREE.PointsMaterial;
+  private readonly maxSnowParticles = 520;
+  private readonly maxRainParticles = 360;
+  private readonly tmpSnowColor = new THREE.Color();
   private lastTrafficLightUpdateSec = -1;
   private lastDestColor = '';
   private smoothedCamDt = 1 / 60;
@@ -1659,6 +1710,55 @@ export class CityRenderer {
     this.safeZoneBeacon.visible = false;
     this.scene.add(this.safeZoneBeacon);
 
+    // Lightweight GPU 3D Weather Particle System (1 draw call for snow, 1 for rain — scaled by graphics quality!)
+    this.weatherParticlesGroup = new THREE.Group();
+    this.snowPositions = new Float32Array(this.maxSnowParticles * 3);
+    this.snowPhases = new Float32Array(this.maxSnowParticles);
+    for (let i = 0; i < this.maxSnowParticles; i++) {
+      this.snowPositions[i * 3] = (Math.random() - 0.5) * 140;
+      this.snowPositions[i * 3 + 1] = Math.random() * 68;
+      this.snowPositions[i * 3 + 2] = (Math.random() - 0.5) * 140;
+      this.snowPhases[i] = Math.random() * Math.PI * 2;
+    }
+    const snowGeo = new THREE.BufferGeometry();
+    snowGeo.setAttribute('position', new THREE.BufferAttribute(this.snowPositions, 3));
+    this.snowMat = new THREE.PointsMaterial({
+      map: createSnowflakeParticleTexture(),
+      color: '#ffffff',
+      size: 1.95,
+      transparent: true,
+      opacity: 0.92,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    this.snowPoints = new THREE.Points(snowGeo, this.snowMat);
+    this.snowPoints.frustumCulled = false;
+    this.snowPoints.visible = false;
+    this.weatherParticlesGroup.add(this.snowPoints);
+
+    this.rainPositions = new Float32Array(this.maxRainParticles * 3);
+    for (let i = 0; i < this.maxRainParticles; i++) {
+      this.rainPositions[i * 3] = (Math.random() - 0.5) * 125;
+      this.rainPositions[i * 3 + 1] = Math.random() * 64;
+      this.rainPositions[i * 3 + 2] = (Math.random() - 0.5) * 125;
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(this.rainPositions, 3));
+    this.rainMat = new THREE.PointsMaterial({
+      map: createRaindropParticleTexture(),
+      color: '#bae6fd',
+      size: 2.3,
+      transparent: true,
+      opacity: 0.72,
+      depthWrite: false,
+      sizeAttenuation: true,
+    });
+    this.rainPoints = new THREE.Points(rainGeo, this.rainMat);
+    this.rainPoints.frustumCulled = false;
+    this.rainPoints.visible = false;
+    this.weatherParticlesGroup.add(this.rainPoints);
+    this.scene.add(this.weatherParticlesGroup);
+
     this.resize(container.clientWidth || 390, container.clientHeight || 780);
   }
 
@@ -1841,6 +1941,11 @@ export class CityRenderer {
     this.updateStreamedChunks(playerX, playerZ, true);
     this.updateStreamedLandmarks(playerX, playerZ);
     this.updateLighting(timeMinutes, weather);
+    // Sync initial winter snow cover immediately when starting/resuming directly in snowy weather
+    this.snowAccumulation =
+      weather === 'snow_heavy' ? 0.92 : weather === 'snow_light' ? 0.56 : weather === 'ayaz' ? 0.22 : 0;
+    this.lastAppliedSnow = -1;
+    this.applySnowAccumulation(this.snowAccumulation);
 
     const playerY = getAnkaraElevation(playerX, playerZ) + 0.16;
     this.playerGroup.position.set(playerX, playerY, playerZ);
@@ -2950,24 +3055,28 @@ export class CityRenderer {
       if (highDetail) {
         pushM(boxOutlines, b.x, midY, b.z, -b.rot, b.w + 0.32, totalH + 0.22, b.d + 0.32);
 
-        const zoneIdx = Math.floor(styleSlot / 3); // 0=Kızılay, 1=Ulus, 2=Çankaya, 3=Dikmen, 4=OSTİM, 5=Esenboğa
+        const zoneIdx = Math.floor(styleSlot / 4); // 0=Kızılay, 1=Ulus, 2=Çankaya, 3=Dikmen, 4=OSTİM, 5=Esenboğa
+        const localStyle = styleSlot % 4;
         const roofHash = Math.abs(Math.round(b.x * 7 + b.z * 11 + b.styleIdx));
+        const isModernTower = h >= 19.0 || (localStyle === 3 && (zoneIdx === 0 || zoneIdx === 2 || zoneIdx === 5));
         // District-authentic roof silhouettes:
+        // Modern High-Rise Towers / Residences: sleek stepped architectural crowns (never red tile pitched roofs!)
         // Ulus (1): predominantly traditional hipped red-tile roofs; Dikmen (3): colorful mixed hipped + çekme kat;
         // OSTİM (4): low-pitch steel warehouse roofs + vented flat roofs; Kızılay (0) / Çankaya (2) / Esenboğa (5): modern parapets + terraces!
-        const usePitchedRoof =
-          zoneIdx === 1
-            ? roofHash % 5 !== 0
-            : zoneIdx === 3
-            ? roofHash % 3 !== 0
-            : zoneIdx === 4
-            ? roofHash % 2 === 0
-            : zoneIdx === 2
-            ? roofHash % 4 === 0
-            : zoneIdx === 0
-            ? roofHash % 5 === 0
-            : false;
-        const useSteppedAttic = !usePitchedRoof && (zoneIdx === 2 || zoneIdx === 3 || zoneIdx === 0) && roofHash % 2 === 0;
+        const usePitchedRoof = isModernTower
+          ? false
+          : zoneIdx === 1
+          ? roofHash % 5 !== 0
+          : zoneIdx === 3
+          ? roofHash % 3 !== 0
+          : zoneIdx === 4
+          ? roofHash % 2 === 0
+          : zoneIdx === 2
+          ? roofHash % 4 === 0
+          : zoneIdx === 0
+          ? roofHash % 5 === 0
+          : false;
+        const useSteppedAttic = !usePitchedRoof && !isModernTower && (zoneIdx === 2 || zoneIdx === 3 || zoneIdx === 0) && roofHash % 2 === 0;
 
         if (usePitchedRoof) {
           // Classic hipped roof ("kırma çatı") — lower pitch on OSTİM industrial halls, steeper on historic Ulus!
@@ -3016,7 +3125,19 @@ export class CityRenderer {
             pushM(parapets, wx, rimY, wz, -b.rot, rimT, rimH, Math.max(0.5, b.d - rimT * 1.6));
           }
 
-          if (useSteppedAttic && b.w >= 7 && b.d >= 6.5) {
+          if (isModernTower && b.w >= 6.8 && b.d >= 6.2) {
+            // Modern high-rise residence / office tower stepped crown & mechanical skybox (ZERO extra draw calls!)
+            const crownW = b.w * 0.7;
+            const crownD = b.d * 0.7;
+            const crownH = 2.15;
+            const crownY = roofTop + crownH * 0.5 - 0.04;
+            pushM(bodyByStyle[styleSlot], b.x, crownY, b.z, -b.rot, crownW, crownH, crownD);
+            pushM(boxOutlines, b.x, crownY, b.z, -b.rot, crownW + 0.24, crownH + 0.16, crownD + 0.24);
+            const mechW = crownW * 0.48;
+            const mechD = crownD * 0.48;
+            const mechH = 1.25;
+            pushM(parapets, b.x, roofTop + crownH + mechH * 0.5 - 0.05, b.z, -b.rot, mechW, mechH, mechD);
+          } else if (useSteppedAttic && b.w >= 7 && b.d >= 6.5) {
             // Stepped nostalgic Ankara attic terrace ("çekme kat")
             const attW = b.w * 0.64;
             const attD = b.d * 0.64;
@@ -3220,10 +3341,31 @@ export class CityRenderer {
     }
 
     if (weather === 'ayaz') {
-      sunIntensity *= 0.95;
+      sunIntensity *= 0.94;
       ambHex = '#cde4fc';
+    } else if (weather === 'cloudy') {
+      sunIntensity *= 0.78;
+      ambIntensity *= 1.02;
+      ambHex = '#c2cedb';
+      bgHex = hour >= 8 && hour < 17 ? '#7b8a9c' : '#354154';
+    } else if (weather === 'fog') {
+      sunIntensity *= 0.72;
+      ambIntensity *= 1.06;
+      ambHex = '#cfdce8';
+      bgHex = hour >= 7.5 && hour < 17.5 ? '#9eb0c2' : '#4a5a6e';
+    } else if (weather === 'snow_light') {
+      sunIntensity *= 0.86;
+      ambIntensity *= 1.08;
+      ambHex = '#d9eafc';
+      bgHex = hour >= 7.5 && hour < 17.5 ? '#9eb7d1' : '#3f526e';
+    } else if (weather === 'snow_heavy') {
+      sunIntensity *= 0.76;
+      ambIntensity *= 1.12;
+      ambHex = '#dcebfa';
+      bgHex = hour >= 7.5 && hour < 17.5 ? '#b6c9dc' : '#4d627d';
+      nightFactor = Math.max(nightFactor, 0.28);
     } else if (weather === 'rain') {
-      sunIntensity *= 0.82;
+      sunIntensity *= 0.8;
       ambIntensity *= 0.94;
       ambHex = '#93aec9';
       bgHex = '#2b3b50';
@@ -3239,8 +3381,36 @@ export class CityRenderer {
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.copy(this.tmpBgColor);
       const perfScale = this.qualityTier === 'low' ? 0.84 : this.qualityTier === 'medium' ? 0.93 : 1.0;
-      this.scene.fog.near = (weather === 'ayaz' ? 145 : weather === 'rain' ? 150 : 185) * perfScale;
-      this.scene.fog.far = (weather === 'ayaz' ? 360 : weather === 'rain' ? 370 : 460) * perfScale;
+      const fogNear =
+        weather === 'fog'
+          ? 76
+          : weather === 'snow_heavy'
+          ? 105
+          : weather === 'snow_light'
+          ? 135
+          : weather === 'rain'
+          ? 145
+          : weather === 'cloudy'
+          ? 162
+          : weather === 'ayaz'
+          ? 145
+          : 190;
+      const fogFar =
+        weather === 'fog'
+          ? 245
+          : weather === 'snow_heavy'
+          ? 295
+          : weather === 'snow_light'
+          ? 345
+          : weather === 'rain'
+          ? 365
+          : weather === 'cloudy'
+          ? 410
+          : weather === 'ayaz'
+          ? 360
+          : 465;
+      this.scene.fog.near = fogNear * perfScale;
+      this.scene.fog.far = fogFar * perfScale;
     }
     this.sunLight.color.set(sunHex);
     this.sunLight.intensity = sunIntensity;
@@ -3503,6 +3673,128 @@ export class CityRenderer {
     return null;
   }
 
+  /**
+   * Smoothly whitens shared rooftops, sidewalks, trees, parks & ground tiles during snowfall
+   * and animates lightweight GPU 3D snow/rain particles scaled by graphics quality (1 draw call max!).
+   */
+  private applySnowAccumulation(level: number): void {
+    const s = Math.max(0, Math.min(1, level));
+    if (Math.abs(s - this.lastAppliedSnow) < 0.014) return;
+    this.lastAppliedSnow = s;
+
+    // 1. Building flat & pitched roofs (shared material sets!)
+    this.textures.setSnowFactor(s);
+    PARAPET_CAP_MAT.color.copy(PARAPET_CAP_BASE_COLOR).lerp(SNOW_TINT_COLOR, s * 0.88);
+    RIDGE_CAP_MAT.color.copy(RIDGE_CAP_BASE_COLOR).lerp(SNOW_TINT_COLOR, s * 0.82);
+    ROAD_CURB_BEVEL_MAT.color.copy(CURB_BEVEL_BASE_COLOR).lerp(SNOW_TINT_COLOR, s * 0.85);
+
+    // 2. Sidewalks, urban ground & park lawns (keep road asphalt dark & crisp for safe driving!)
+    this.roadCurbMat.emissive.setRGB(0.84 * s, 0.91 * s, 1.0 * s);
+    this.roadCurbMat.emissiveIntensity = s * 0.56;
+    this.terrainMat.color.setRGB(1, 1, 1).lerp(SNOW_GROUND_COLOR, s * 0.42);
+    this.terrainMat.emissive.setRGB(0.82 * s, 0.9 * s, 0.98 * s);
+    this.terrainMat.emissiveIntensity = s * 0.5;
+    this.parkMat.emissive.setRGB(0.84 * s, 0.92 * s, 1.0 * s);
+    this.parkMat.emissiveIntensity = s * 0.62;
+
+    // 3. Trees & cypress foliage gradually frost over with winter snow
+    for (let i = 0; i < TREE_CROWN_MATS.length; i++) {
+      this.tmpSnowColor.set(TREE_CROWN_BASE_HEX[i]).lerp(SNOW_TREE_COLOR, s * 0.78);
+      TREE_CROWN_MATS[i].color.copy(this.tmpSnowColor);
+      TREE_CROWN_MATS[i].emissive.setRGB(0.75 * s, 0.86 * s, 0.96 * s);
+      TREE_CROWN_MATS[i].emissiveIntensity = s * 0.28;
+    }
+    CYPRESS_MAT.color.copy(CYPRESS_BASE_COLOR).lerp(SNOW_TREE_COLOR, s * 0.72);
+    CYPRESS_MAT.emissive.setRGB(0.72 * s, 0.84 * s, 0.95 * s);
+    CYPRESS_MAT.emissiveIntensity = s * 0.24;
+  }
+
+  private updateWeatherEffects(
+    weather: WeatherMood,
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+    dt: number,
+    elapsedSec: number,
+    paused?: boolean
+  ): void {
+    const targetSnow =
+      weather === 'snow_heavy' ? 1.0 : weather === 'snow_light' ? 0.62 : weather === 'ayaz' ? 0.25 : 0;
+    const rate = targetSnow > this.snowAccumulation ? (weather === 'snow_heavy' ? 0.075 : 0.045) : 0.055;
+    if (!paused) {
+      if (this.snowAccumulation < targetSnow) {
+        this.snowAccumulation = Math.min(targetSnow, this.snowAccumulation + rate * dt);
+      } else if (this.snowAccumulation > targetSnow) {
+        this.snowAccumulation = Math.max(targetSnow, this.snowAccumulation - rate * dt);
+      }
+    }
+    this.applySnowAccumulation(this.snowAccumulation);
+
+    this.weatherParticlesGroup.position.set(playerX, playerY, playerZ);
+
+    const isSnow = weather === 'snow_light' || weather === 'snow_heavy' || weather === 'ayaz';
+    const isRain = weather === 'rain';
+
+    if (isSnow) {
+      const tierCount =
+        this.qualityTier === 'low' ? 160 : this.qualityTier === 'medium' ? 320 : this.maxSnowParticles;
+      const activeCount =
+        weather === 'snow_heavy'
+          ? tierCount
+          : weather === 'snow_light'
+          ? Math.round(tierCount * 0.58)
+          : Math.round(tierCount * 0.28);
+      this.snowPoints.visible = true;
+      this.snowPoints.geometry.setDrawRange(0, activeCount);
+      this.snowMat.size = weather === 'snow_heavy' ? 2.25 : 1.75;
+      this.snowMat.opacity = weather === 'snow_heavy' ? 0.95 : weather === 'snow_light' ? 0.82 : 0.52;
+
+      if (!paused) {
+        const fallSpeed = weather === 'snow_heavy' ? 14.5 : 8.8;
+        const windX = weather === 'snow_heavy' ? 5.2 : 2.2;
+        const pos = this.snowPositions;
+        for (let i = 0; i < activeCount; i++) {
+          const i3 = i * 3;
+          const phase = this.snowPhases[i];
+          pos[i3] += (windX + Math.sin(elapsedSec * 1.8 + phase) * 2.4) * dt;
+          pos[i3 + 1] -= (fallSpeed + (i % 4) * 1.1) * dt;
+          pos[i3 + 2] += Math.cos(elapsedSec * 1.4 + phase) * 1.8 * dt;
+          if (pos[i3 + 1] < -2) pos[i3 + 1] = 64 + (i % 7);
+          if (pos[i3] > 70) pos[i3] -= 140;
+          else if (pos[i3] < -70) pos[i3] += 140;
+          if (pos[i3 + 2] > 70) pos[i3 + 2] -= 140;
+          else if (pos[i3 + 2] < -70) pos[i3 + 2] += 140;
+        }
+        (this.snowPoints.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      }
+    } else {
+      this.snowPoints.visible = false;
+    }
+
+    if (isRain) {
+      const activeRain =
+        this.qualityTier === 'low' ? 120 : this.qualityTier === 'medium' ? 240 : this.maxRainParticles;
+      this.rainPoints.visible = true;
+      this.rainPoints.geometry.setDrawRange(0, activeRain);
+      if (!paused) {
+        const pos = this.rainPositions;
+        for (let i = 0; i < activeRain; i++) {
+          const i3 = i * 3;
+          pos[i3] += 6.2 * dt;
+          pos[i3 + 1] -= 46.0 * dt;
+          if (pos[i3 + 1] < -2) {
+            pos[i3 + 1] = 60 + (i % 6);
+            pos[i3] = (Math.random() - 0.5) * 125;
+            pos[i3 + 2] = (Math.random() - 0.5) * 125;
+          }
+        }
+        (this.rainPoints.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+      }
+    } else {
+      this.rainPoints.visible = false;
+    }
+  }
+
   render(input: WorldRenderInput): void {
     if (this.contextLost) return;
     this.updateAdaptiveResolution(input.dt || 0.016, input.paused);
@@ -3514,9 +3806,10 @@ export class CityRenderer {
     this.updateStreamedLandmarks(input.playerX, input.playerZ);
     this.syncNavigationRoute(input.activeRoute, input.routeColor);
 
-    // 2. Smooth delta-time vehicle pitch & body roll + elevation
+    // 2. Smooth delta-time vehicle pitch & body roll + elevation + GPU dynamic weather!
     const animDt = Math.min(0.05, Math.max(0.004, input.dt || 0.016));
     const playerY = getAnkaraElevation(input.playerX, input.playerZ) + 0.16;
+    this.updateWeatherEffects(input.weather, input.playerX, playerY, input.playerZ, animDt, input.elapsedSec, input.paused);
     const aheadY = getAnkaraElevation(
       input.playerX + Math.sin(input.playerAngle) * 3.5,
       input.playerZ + Math.cos(input.playerAngle) * 3.5

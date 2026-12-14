@@ -2,7 +2,7 @@ export type CareerMode = 'taxi' | 'tag';
 export type SessionMode = 'quick' | 'career';
 export type Difficulty = 'easy' | 'medium' | 'hard';
 export type CameraViewMode = '2.5d' | '2d';
-export type WeatherMood = 'clear' | 'ayaz' | 'rain';
+export type WeatherMood = 'clear' | 'cloudy' | 'fog' | 'rain' | 'snow_light' | 'snow_heavy' | 'ayaz';
 
 export type DistrictId =
   | 'kizilay'

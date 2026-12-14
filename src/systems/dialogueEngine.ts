@@ -207,11 +207,19 @@ export function buildInRideOpener(
 
   // Personality + live Ankara context openers (varied, warm, zero repetition)
   const weatherLine =
-    ctx.weather === 'ayaz'
-      ? `Dışarıda tam Ankara ayazı var, arabanın içi ilaç gibi geldi!`
+    ctx.weather === 'snow_heavy'
+      ? `Vay be, Ankara’da lapa lapa kar yağıyor! Çatılar, ağaçlar bembeyaz oldu — iyi ki kış lastiğin sağlam kaptan!`
+      : ctx.weather === 'snow_light'
+      ? `Hafif kar serpiştiriyor, Ankara’ya kar gerçekten çok yakışıyor! Arabanın içi de sıcacık maşallah.`
+      : ctx.weather === 'fog'
+      ? `Dışarısı göz gözü görmüyor sis basmış, senin gibi tecrübeli şoföre denk gelmek büyük şans.`
       : ctx.weather === 'rain'
       ? `Yağmur yağınca Ankara yolları bir başka parlıyor ama herkes acele ediyor sanki.`
-      : `Bugün Ankara havası şaşırtıcı derecede güzel, insanın yürüyüp çay içesi geliyor.`;
+      : ctx.weather === 'cloudy'
+      ? `Hava biraz kapalı ama serin serin güzel, tam Ankara’nın klasik havası.`
+      : ctx.weather === 'ayaz'
+      ? `Dışarıda tam Ankara ayazı var, arabanın içi ilaç gibi geldi!`
+      : `Bugün Ankara güneşi pırıl pırıl, bulvarlar ışıl ışıl — insanın yürüyüp çay içesi geliyor.`;
 
   const openersByPersonality: Record<string, CandidateReply[]> = {
     student: [
@@ -2174,13 +2182,61 @@ export function evaluateFreeConversation(
     return finish(pickFresh(pool, seed, used), 'chat', 'money', 'happy', 9);
   }
 
-  // 12. Weather / Ankara Ayazı
-  if (hasAny(norm, ['hava', 'soguk', 'ayaz', 'yagmur', 'kar', 'sicak', 'gunes', 'ruzgar', 'usu'])) {
-    const pool: CandidateReply[] = [
-      { key: 'wt_1', text: 'Ankara ayazı insanın uykusunu saniyede açıyor valla! Araban sıcacık, inmek istemiyorum kaptan. Kışın çalışmak zor oluyor mu?', followUpTopic: 'weather' },
-      { key: 'wt_2', text: 'Ankara havasına güven olmaz ki! Sabah atkı bere, öğlen güneş gözlüğü — meteoroloji bile pes etti bu şehirden haha!', followUpTopic: 'weather' },
-      { key: 'wt_3', text: 'Ama yağmur sonrası Ankara taşlarının kokusu bir başka güzel oluyor, kabul et!', followUpTopic: 'ankara' },
-    ];
+  // 12. Weather / Ankara Kar, Yağmur, Sis & Ayaz!
+  if (hasAny(norm, ['hava', 'soguk', 'ayaz', 'yagmur', 'kar', 'tipi', 'sis', 'bulut', 'sicak', 'gunes', 'ruzgar', 'usu', 'kis'])) {
+    const pAddrW = resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory);
+    const pool: CandidateReply[] =
+      context.weather === 'snow_heavy' || context.weather === 'snow_light'
+        ? [
+            {
+              key: 'wt_snow_1',
+              text: `Ankara’ya kar yağınca her yer kartpostal gibi oluyor ${pAddrW}! Hele Dikmen ve Çankaya yokuşlarında usta şoför şart, ellerine sağlık!`,
+              followUpTopic: 'weather',
+            },
+            {
+              key: 'wt_snow_2',
+              text: `Lapa lapa kar altında arabanın içi sıcacık, inmek istemiyorum valla ${pAddrW}! Kış lastikleri hazır mıydı?`,
+              followUpTopic: 'weather',
+            },
+          ]
+        : context.weather === 'fog'
+        ? [
+            {
+              key: 'wt_fog_1',
+              text: `Sabah sisi bütün Ankara’yı sarmış ${pAddrW}, Atakule’nin tepesi bile bulutlarda kayboluyor! Yavaş ve sağlam gidişin güven veriyor.`,
+              followUpTopic: 'weather',
+            },
+            {
+              key: 'wt_fog_2',
+              text: `Bu sisli havada otobüs beklemek eziyetti ${pAddrW}, iyi ki seni buldum!`,
+              followUpTopic: 'weather',
+            },
+          ]
+        : context.weather === 'rain'
+        ? [
+            {
+              key: 'wt_rain_1',
+              text: `Ankara yağmurunda şemsiye dayanmıyor ${pAddrW}, arabaya binince dünya varmış dedim!`,
+              followUpTopic: 'weather',
+            },
+            {
+              key: 'wt_3',
+              text: `Ama yağmur sonrası Ankara taşlarının kokusu bir başka güzel oluyor ${pAddrW}, kabul et!`,
+              followUpTopic: 'ankara',
+            },
+          ]
+        : [
+            {
+              key: 'wt_1',
+              text: `Ankara ayazı insanın uykusunu saniyede açıyor valla ${pAddrW}! Araban sıcacık, inmek istemiyorum. Kışın çalışmak zor oluyor mu?`,
+              followUpTopic: 'weather',
+            },
+            {
+              key: 'wt_2',
+              text: `Ankara havasına güven olmaz ki ${pAddrW}! Sabah atkı bere, öğlen güneş gözlüğü — meteoroloji bile pes etti bu şehirden haha!`,
+              followUpTopic: 'weather',
+            },
+          ];
     return finish(pickFresh(pool, seed, used), 'chat', 'weather', 'happy', 10);
   }
 

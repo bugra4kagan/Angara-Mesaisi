@@ -57,6 +57,7 @@ export interface ComicTextureLibrary {
   getDriverNameplate: (label: string) => THREE.CanvasTexture;
   getCarTopTexture: (bodyColor: string, accentColor: string, isTaxi: boolean) => THREE.CanvasTexture;
   setNightFactor: (nightFactor: number) => void;
+  setSnowFactor: (snowFactor: number) => void;
 }
 
 const INK = '#161822';
@@ -130,9 +131,24 @@ const SHOP_SIGNS = [
   { text: 'ANKARA OTEL', bg: '#16385c', fg: '#f7d674', awning: '#1f4e7d' },
   { text: 'RENT A CAR', bg: '#166534', fg: '#ffffff', awning: '#15803d' },
   { text: 'VIP LOUNGE', bg: '#1e293b', fg: '#facc15', awning: '#334155' },
+  // High-rise towers, residences & neighborhood shops (23..28)
+  { text: 'PLAZA', bg: '#162d4d', fg: '#e2f1ff', awning: '#1d4ed8' },
+  { text: 'ÇARŞI HANI', bg: '#693c1e', fg: '#ffdf99', awning: '#874c24' },
+  { text: 'REZİDANS', bg: '#1e3a34', fg: '#f8f5eb', awning: '#2a594e' },
+  { text: 'BAKKAL', bg: '#1e6b3f', fg: '#fff6c2', awning: '#268550' },
+  { text: 'LOJİSTİK', bg: '#1f2937', fg: '#facc15', awning: '#334155' },
+  { text: 'SKY PLAZA', bg: '#172554', fg: '#bae6fd', awning: '#1e3a8a' },
 ];
 
-type ArchStyleKind = 'commercial' | 'historic' | 'modern' | 'residential' | 'industrial' | 'airport';
+type ArchStyleKind =
+  | 'commercial'
+  | 'office_tower'
+  | 'historic'
+  | 'modern'
+  | 'residence_tower'
+  | 'residential'
+  | 'industrial'
+  | 'airport';
 
 interface FacadePalette {
   archStyle: ArchStyleKind;
@@ -149,37 +165,44 @@ interface FacadePalette {
   shopIdx: number;
 }
 
-// 18 Distinct District-Mapped Comic Palettes (3 per district: Kızılay, Ulus, Çankaya, Dikmen, OSTİM, Esenboğa!)
+// 24 Distinct District-Mapped Comic Palettes (4 per district: Kızılay, Ulus, Çankaya, Dikmen, OSTİM, Esenboğa!)
+// Includes modern glass office towers, Çankaya high-rise residences, residential complexes, historic Ankara houses & corner shops!
 const FACADE_PALETTES: FacadePalette[] = [
-  // 0..2 — KIZILAY (Commercial offices, shops, vibrant urban center)
+  // 0..3 — KIZILAY (Commercial blocks, shops, vibrant urban center + sleek glass Office Tower)
   { archStyle: 'commercial', wall: '#d8e3ee', wallShade: '#adc0d4', wallLight: '#eef5fc', trim: '#253b56', balcony: '#6f8aa6', roofFlat: '#b4c2d1', roofTile: '#b84a32', roofTileDark: '#752b1c', hasBalcony: false, floors: 4, shopIdx: 0 },
   { archStyle: 'commercial', wall: '#f3d79c', wallShade: '#d4b06a', wallLight: '#fff0ca', trim: '#6e3d24', balcony: '#b88f54', roofFlat: '#c9b896', roofTile: '#c74d2c', roofTileDark: '#822c14', hasBalcony: false, floors: 4, shopIdx: 1 },
   { archStyle: 'commercial', wall: '#e8dfd1', wallShade: '#c4b8a6', wallLight: '#faf5ec', trim: '#2b445e', balcony: '#8b9cad', roofFlat: '#bdb5a8', roofTile: '#ba4b34', roofTileDark: '#782b1d', hasBalcony: false, floors: 4, shopIdx: 2 },
+  { archStyle: 'office_tower', wall: '#9fc5e8', wallShade: '#6994bd', wallLight: '#d3e9fc', trim: '#172d4a', balcony: '#4f7ba3', roofFlat: '#8da9c4', roofTile: '#4a6b8a', roofTileDark: '#2c445c', hasBalcony: false, floors: 5, shopIdx: 23 },
 
-  // 3..5 — ULUS / HAMAMÖNÜ (Historic Ankara houses, timber frames, stone bases, traditional red tiles)
+  // 4..7 — ULUS / HAMAMÖNÜ (Historic Ankara houses, timber frames, stone bases, traditional red tiles & Çarşı Hanı)
   { archStyle: 'historic', wall: '#f7ebd2', wallShade: '#dac8a3', wallLight: '#fff8e8', trim: '#593622', balcony: '#7a4b2a', roofFlat: '#cfb893', roofTile: '#d14324', roofTileDark: '#85220e', hasBalcony: true, floors: 3, shopIdx: 4 },
   { archStyle: 'historic', wall: '#edd2a6', wallShade: '#cca874', wallLight: '#fae7c5', trim: '#633920', balcony: '#824d2c', roofFlat: '#c7ab82', roofTile: '#c43d23', roofTileDark: '#7a1f0f', hasBalcony: true, floors: 3, shopIdx: 5 },
   { archStyle: 'historic', wall: '#e6c2a8', wallShade: '#c2997c', wallLight: '#f7decb', trim: '#543528', balcony: '#734733', roofFlat: '#bfa28e', roofTile: '#bf3a26', roofTileDark: '#781d12', hasBalcony: true, floors: 3, shopIdx: 6 },
+  { archStyle: 'historic', wall: '#dec69f', wallShade: '#ba9d70', wallLight: '#f2e0c0', trim: '#4f2f1e', balcony: '#784c30', roofFlat: '#bda57f', roofTile: '#c94322', roofTileDark: '#7d240f', hasBalcony: true, floors: 3, shopIdx: 24 },
 
-  // 6..8 — ÇANKAYA (Modern sunlit apartments, villas, sleek cafés, light travertine & sage)
+  // 8..11 — ÇANKAYA (Modern sunlit apartments, villas, sleek cafés + High-Rise Modern Residences!)
   { archStyle: 'modern', wall: '#f5f2ea', wallShade: '#d6d0c3', wallLight: '#ffffff', trim: '#364d42', balcony: '#8ea89c', roofFlat: '#d4cfc5', roofTile: '#b85a3a', roofTileDark: '#753520', hasBalcony: true, floors: 4, shopIdx: 8 },
   { archStyle: 'modern', wall: '#cfe3d8', wallShade: '#a4c2b2', wallLight: '#e7f5ed', trim: '#2f5241', balcony: '#759c89', roofFlat: '#b7ccc0', roofTile: '#b5563b', roofTileDark: '#733220', hasBalcony: true, floors: 4, shopIdx: 9 },
   { archStyle: 'modern', wall: '#ece4d5', wallShade: '#c9beab', wallLight: '#faf6ee', trim: '#3c4a5c', balcony: '#8d9fb3', roofFlat: '#c7c0b4', roofTile: '#a8533b', roofTileDark: '#6b3020', hasBalcony: true, floors: 3, shopIdx: 10 },
+  { archStyle: 'residence_tower', wall: '#dce7ef', wallShade: '#a4bacb', wallLight: '#f4f9fd', trim: '#203847', balcony: '#567a91', roofFlat: '#b8cad6', roofTile: '#526e82', roofTileDark: '#304454', hasBalcony: true, floors: 5, shopIdx: 25 },
 
-  // 9..11 — DİKMEN (Colorful neighborhood residential buildings, bakeries, hillside charm)
+  // 12..15 — DİKMEN (Colorful neighborhood residential buildings, hillside complexes, bakeries & corner bakkal)
   { archStyle: 'residential', wall: '#f4b38b', wallShade: '#d1885c', wallLight: '#ffd9c2', trim: '#7d3f25', balcony: '#bd754a', roofFlat: '#cfa48c', roofTile: '#d95029', roofTileDark: '#8a2a10', hasBalcony: true, floors: 4, shopIdx: 12 },
   { archStyle: 'residential', wall: '#b8d4ec', wallShade: '#8aaed1', wallLight: '#dceeff', trim: '#2d5378', balcony: '#6f96ba', roofFlat: '#a8bfd4', roofTile: '#cc4b2d', roofTileDark: '#822814', hasBalcony: true, floors: 4, shopIdx: 13 },
   { archStyle: 'residential', wall: '#f4d378', wallShade: '#d4ac4a', wallLight: '#ffebae', trim: '#7a521f', balcony: '#bf9540', roofFlat: '#d1ba82', roofTile: '#d44d2a', roofTileDark: '#872912', hasBalcony: true, floors: 3, shopIdx: 14 },
+  { archStyle: 'residential', wall: '#e8c4c0', wallShade: '#c49893', wallLight: '#fce3e0', trim: '#6e3438', balcony: '#a86b70', roofFlat: '#c9a9a5', roofTile: '#cf482b', roofTileDark: '#822714', hasBalcony: true, floors: 4, shopIdx: 26 },
 
-  // 12..14 — OSTİM (Industrial workshops, corrugated steel warehouses, auto repair halls)
+  // 16..19 — OSTİM (Industrial workshops, corrugated steel warehouses, auto repair halls & logistics plazas)
   { archStyle: 'industrial', wall: '#b5bec9', wallShade: '#8a95a3', wallLight: '#d3dbe3', trim: '#334155', balcony: '#64748b', roofFlat: '#8f99a6', roofTile: '#5c6b7a', roofTileDark: '#394452', hasBalcony: false, floors: 2, shopIdx: 16 },
   { archStyle: 'industrial', wall: '#a2b7cc', wallShade: '#7a92ab', wallLight: '#c4d5e6', trim: '#1e3a5f', balcony: '#4e6985', roofFlat: '#7c8f9e', roofTile: '#4a5d70', roofTileDark: '#2c3a47', hasBalcony: false, floors: 2, shopIdx: 17 },
   { archStyle: 'industrial', wall: '#d4b895', wallShade: '#b0916d', wallLight: '#ebd4b7', trim: '#4b3f35', balcony: '#786655', roofFlat: '#9c9286', roofTile: '#6e5c4f', roofTileDark: '#45382f', hasBalcony: false, floors: 2, shopIdx: 18 },
+  { archStyle: 'industrial', wall: '#c2ccd6', wallShade: '#96a5b5', wallLight: '#dfe7ef', trim: '#1f2937', balcony: '#475569', roofFlat: '#8a98a8', roofTile: '#475569', roofTileDark: '#293545', hasBalcony: false, floors: 3, shopIdx: 27 },
 
-  // 15..17 — ESENBOĞA (Airport hotels, modern glass-and-travertine halls, open skyline)
+  // 20..23 — ESENBOĞA (Airport hotels, modern glass-and-travertine halls, aviation plaza)
   { archStyle: 'airport', wall: '#e8eff5', wallShade: '#bfd0df', wallLight: '#f8fbff', trim: '#1c3e66', balcony: '#6d8fb0', roofFlat: '#c4d2de', roofTile: '#3e6285', roofTileDark: '#243e57', hasBalcony: true, floors: 4, shopIdx: 20 },
   { archStyle: 'airport', wall: '#f2e8d4', wallShade: '#d1c2a7', wallLight: '#fcf7eb', trim: '#294866', balcony: '#8b9fb5', roofFlat: '#cfc7b8', roofTile: '#4e6d8a', roofTileDark: '#2f465c', hasBalcony: true, floors: 3, shopIdx: 21 },
   { archStyle: 'airport', wall: '#d5e2eb', wallShade: '#a8bdcc', wallLight: '#edf5fa', trim: '#223447', balcony: '#6b8299', roofFlat: '#b4c3cf', roofTile: '#415d75', roofTileDark: '#283c4d', hasBalcony: false, floors: 4, shopIdx: 22 },
+  { archStyle: 'office_tower', wall: '#b8d3ea', wallShade: '#80a6c7', wallLight: '#e3f1fc', trim: '#172554', balcony: '#567ea3', roofFlat: '#99b5cc', roofTile: '#395a7a', roofTileDark: '#21384f', hasBalcony: false, floors: 5, shopIdx: 28 },
 ];
 
 function createBuildingFacadePair(p: FacadePalette, seed: number): { map: THREE.CanvasTexture; emissive: THREE.CanvasTexture } {
@@ -242,6 +265,47 @@ function createBuildingFacadePair(p: FacadePalette, seed: number): { map: THREE.
     ctx.moveTo(W - 14, 100);
     ctx.lineTo(W - 44, 46);
     ctx.stroke();
+  } else if (p.archStyle === 'office_tower') {
+    // Modern Kızılay / Ankara high-rise glass curtain-wall office tower with crisp diagonal sky glare!
+    ctx.fillStyle = 'rgba(26, 60, 102, 0.24)';
+    ctx.fillRect(8, 8, W - 16, H - 72);
+    ctx.fillStyle = 'rgba(225, 244, 255, 0.34)';
+    ctx.beginPath();
+    ctx.moveTo(14, 14);
+    ctx.lineTo(126, 14);
+    ctx.lineTo(54, H - 70);
+    ctx.lineTo(14, H - 70);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = p.trim;
+    ctx.lineWidth = 3;
+    for (let y = 12; y < H - 64; y += 36) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+    ctx.lineWidth = 2;
+    for (let x = 24; x < W - 12; x += 34) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, H - 64);
+      ctx.stroke();
+    }
+  } else if (p.archStyle === 'residence_tower') {
+    // Modern Çankaya high-rise residence with wide horizontal glass-railed terraces & stone piers!
+    for (let y = 14; y < H - 68; y += 38) {
+      ctx.fillStyle = 'rgba(32, 62, 82, 0.16)';
+      ctx.fillRect(14, y, W - 28, 22);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
+      ctx.fillRect(12, y + 18, W - 24, 9);
+      ctx.strokeStyle = p.trim;
+      ctx.lineWidth = 2.2;
+      ctx.strokeRect(12, y + 18, W - 24, 9);
+    }
+    ctx.fillStyle = p.wallLight;
+    ctx.fillRect(0, 0, 12, H - 64);
+    ctx.fillRect(W - 12, 0, 12, H - 64);
   } else if (p.archStyle === 'commercial' || p.archStyle === 'airport') {
     // Sleek Kızılay commercial / Esenboğa glass curtain-wall mullions!
     ctx.fillStyle = 'rgba(30, 58, 92, 0.14)';
@@ -1578,6 +1642,25 @@ export function getComicTextureLibrary(): ComicTextureLibrary {
       const intensity = Math.max(0.08, Math.min(1.15, nightFactor * 1.15));
       for (const s of buildingSets) {
         s.wall.emissiveIntensity = intensity;
+      }
+    },
+    setSnowFactor(snowFactor: number): void {
+      const clamped = Math.max(0, Math.min(1, snowFactor));
+      const flatR = 1.0;
+      const flatG = 1.0;
+      const flatB = 1.0;
+      // Blend shared rooftop materials smoothly toward crisp winter snow (ZERO extra draw calls!)
+      for (const s of buildingSets) {
+        s.roof.color.setRGB(flatR, flatG, flatB);
+        s.roof.emissive.setRGB(0.84 * clamped, 0.92 * clamped, 1.0 * clamped);
+        s.roof.emissiveIntensity = clamped * 0.72;
+        s.pitchedRoof.color.setRGB(
+          1.0 - clamped * 0.04,
+          1.0 + clamped * 0.02,
+          1.0 + clamped * 0.06
+        );
+        s.pitchedRoof.emissive.setRGB(0.86 * clamped, 0.93 * clamped, 1.0 * clamped);
+        s.pitchedRoof.emissiveIntensity = clamped * 0.68;
       }
     },
   };

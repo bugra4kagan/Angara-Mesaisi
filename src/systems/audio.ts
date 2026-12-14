@@ -410,17 +410,32 @@ class SoundManager {
       const now = ctx.currentTime;
       if (this.currentWeather === 'rain') {
         this.ambientFilter.type = 'bandpass';
-        this.ambientFilter.frequency.setTargetAtTime(1150, now, 0.25);
-        this.ambientGain.gain.setTargetAtTime(0.045 * this.sfxVolume, now, 0.25);
-      } else if (this.currentWeather === 'ayaz') {
+        this.ambientFilter.frequency.setTargetAtTime(1180, now, 0.3);
+        this.ambientGain.gain.setTargetAtTime(0.048 * this.sfxVolume, now, 0.3);
+      } else if (this.currentWeather === 'snow_heavy') {
+        // Howling crisp Ankara winter blizzard wind
+        this.ambientFilter.type = 'bandpass';
+        this.ambientFilter.frequency.setTargetAtTime(520, now, 0.35);
+        this.ambientGain.gain.setTargetAtTime(0.044 * this.sfxVolume, now, 0.35);
+      } else if (this.currentWeather === 'snow_light' || this.currentWeather === 'ayaz') {
+        // Crisp quiet snowfall / Ankara winter ayaz breeze
         this.ambientFilter.type = 'lowpass';
-        this.ambientFilter.frequency.setTargetAtTime(360, now, 0.25);
-        this.ambientGain.gain.setTargetAtTime(0.026 * this.sfxVolume, now, 0.25);
+        this.ambientFilter.frequency.setTargetAtTime(380, now, 0.35);
+        this.ambientGain.gain.setTargetAtTime(0.026 * this.sfxVolume, now, 0.35);
+      } else if (this.currentWeather === 'fog') {
+        // Soft muffled misty wind
+        this.ambientFilter.type = 'lowpass';
+        this.ambientFilter.frequency.setTargetAtTime(240, now, 0.35);
+        this.ambientGain.gain.setTargetAtTime(0.02 * this.sfxVolume, now, 0.35);
+      } else if (this.currentWeather === 'cloudy') {
+        this.ambientFilter.type = 'lowpass';
+        this.ambientFilter.frequency.setTargetAtTime(310, now, 0.35);
+        this.ambientGain.gain.setTargetAtTime(0.015 * this.sfxVolume, now, 0.35);
       } else {
-        // Subtle warm Ankara city breeze
+        // Subtle warm Ankara sunny city breeze
         this.ambientFilter.type = 'lowpass';
-        this.ambientFilter.frequency.setTargetAtTime(280, now, 0.25);
-        this.ambientGain.gain.setTargetAtTime(0.012 * this.sfxVolume, now, 0.25);
+        this.ambientFilter.frequency.setTargetAtTime(280, now, 0.35);
+        this.ambientGain.gain.setTargetAtTime(0.011 * this.sfxVolume, now, 0.35);
       }
     }
   }

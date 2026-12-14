@@ -300,13 +300,37 @@ li {
 }
 
 .weather-rain-overlay.is-ayaz {
-  opacity: 0.62;
+  opacity: 0.42;
   background-image:
-    radial-gradient(2px 2px at 18px 24px, rgba(235, 248, 255, 0.85), transparent 65%),
-    radial-gradient(2.4px 2.4px at 78px 64px, rgba(220, 240, 255, 0.72), transparent 65%),
-    radial-gradient(1.8px 1.8px at 132px 112px, rgba(245, 252, 255, 0.78), transparent 65%);
-  background-size: 140px 140px, 190px 190px, 165px 165px;
-  animation: ankaraSnowDrift 4.4s linear infinite;
+    radial-gradient(2px 2px at 18px 24px, rgba(235, 248, 255, 0.8), transparent 65%),
+    radial-gradient(2.4px 2.4px at 78px 64px, rgba(220, 240, 255, 0.65), transparent 65%);
+  background-size: 160px 160px, 210px 210px;
+  animation: ankaraSnowDrift 4.8s linear infinite;
+}
+
+.weather-rain-overlay.is-snow-light {
+  opacity: 0.52;
+  background-image:
+    radial-gradient(2.6px 2.6px at 26px 32px, rgba(255, 255, 255, 0.92), transparent 68%),
+    radial-gradient(2px 2px at 96px 88px, rgba(224, 242, 254, 0.8), transparent 68%);
+  background-size: 150px 150px, 200px 200px;
+  animation: ankaraSnowDrift 3.9s linear infinite;
+}
+
+.weather-rain-overlay.is-snow-heavy {
+  opacity: 0.78;
+  background-image:
+    radial-gradient(3.2px 3.2px at 22px 28px, rgba(255, 255, 255, 0.96), transparent 68%),
+    radial-gradient(2.5px 2.5px at 84px 66px, rgba(235, 248, 255, 0.88), transparent 68%),
+    radial-gradient(2.2px 2.2px at 138px 118px, rgba(224, 242, 254, 0.85), transparent 68%);
+  background-size: 120px 120px, 160px 160px, 195px 195px;
+  animation: ankaraSnowDrift 2.5s linear infinite;
+}
+
+.weather-rain-overlay.is-fog {
+  opacity: 0.45;
+  background-image: linear-gradient(180deg, rgba(215, 228, 242, 0.46) 0%, rgba(200, 216, 232, 0.16) 55%, rgba(215, 228, 242, 0.34) 100%);
+  animation: none;
 }
 
 @keyframes pixelRainFall {

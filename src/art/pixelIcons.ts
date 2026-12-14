@@ -18,8 +18,12 @@ export type PixelIconId =
   | 'menu'
   | 'settings'
   | 'weather_clear'
+  | 'weather_cloudy'
+  | 'weather_fog'
   | 'weather_ayaz'
   | 'weather_rain'
+  | 'weather_snow_light'
+  | 'weather_snow_heavy'
   | 'wallet';
 
 const INK = '#151722';
@@ -203,10 +207,40 @@ function buildSvgMarkup(id: PixelIconId): string {
         </g>
       `;
 
+    case 'weather_cloudy':
+      return `
+        <path d="M7.5 22 H24 A5.2 5.2 0 0 0 23.5 11.8 A6.8 6.8 0 0 0 10.6 10.2 A5.2 5.2 0 0 0 7.5 22 Z" fill="#cbd5e1" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+      `;
+
+    case 'weather_fog':
+      return `
+        <path d="M8.5 16.5 H23.5 A4.3 4.3 0 0 0 23 8.2 A5.8 5.8 0 0 0 11.2 7.2 A4.3 4.3 0 0 0 8.5 16.5 Z" fill="#dbe6f2" stroke="${INK}" stroke-width="2.1" stroke-linejoin="round"/>
+        <line x1="6" y1="21" x2="26" y2="21" stroke="#cbd5e1" stroke-width="2.6" stroke-linecap="round"/>
+        <line x1="9" y1="25.5" x2="23" y2="25.5" stroke="#94a3b8" stroke-width="2.6" stroke-linecap="round"/>
+      `;
+
     case 'weather_ayaz':
       return `
         <path d="M8.5 21 H23.5 A5 5 0 0 0 23 11 A6.5 6.5 0 0 0 10.5 9.5 A5 5 0 0 0 8.5 21 Z" fill="#cde6ff" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
         <line x1="6" y1="25.5" x2="26" y2="25.5" stroke="#85bdf2" stroke-width="2.6" stroke-linecap="round"/>
+      `;
+
+    case 'weather_snow_light':
+      return `
+        <path d="M8.5 17.5 H23.5 A4.5 4.5 0 0 0 23 8.5 A6 6 0 0 0 11 7.5 A4.5 4.5 0 0 0 8.5 17.5 Z" fill="#dcebf7" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+        <circle cx="11" cy="23" r="2.1" fill="#ffffff" stroke="${INK}" stroke-width="1.3"/>
+        <circle cx="18.5" cy="25.5" r="2.1" fill="#ffffff" stroke="${INK}" stroke-width="1.3"/>
+        <circle cx="22.5" cy="21.5" r="1.8" fill="#e0f2fe" stroke="${INK}" stroke-width="1.2"/>
+      `;
+
+    case 'weather_snow_heavy':
+      return `
+        <path d="M8 16.8 H24 A4.5 4.5 0 0 0 23.5 8 A6 6 0 0 0 10.8 7 A4.5 4.5 0 0 0 8 16.8 Z" fill="#bfd8f0" stroke="${INK}" stroke-width="2.2" stroke-linejoin="round"/>
+        <circle cx="9.5" cy="22" r="2.1" fill="#ffffff" stroke="${INK}" stroke-width="1.2"/>
+        <circle cx="15.8" cy="25.8" r="2.2" fill="#ffffff" stroke="${INK}" stroke-width="1.2"/>
+        <circle cx="22.2" cy="22" r="2.1" fill="#ffffff" stroke="${INK}" stroke-width="1.2"/>
+        <circle cx="13" cy="20" r="1.6" fill="#e0f2fe"/>
+        <circle cx="19.8" cy="26.5" r="1.7" fill="#e0f2fe"/>
       `;
 
     case 'weather_rain':
