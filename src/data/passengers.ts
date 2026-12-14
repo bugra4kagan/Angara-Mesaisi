@@ -1843,6 +1843,666 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'Eyvallah kaptan, kazasız belasız mesailer!',
     'Biraz sert bastın frene usta, balataya yazık ama sağ salim geldik.',
     'Ohooo sanayi test sürüşü gibi oldu kaptan, sakin geçelim!',
-    { tipGenerosity: 1.2, patience: 1.25, rating: 4.85 }
+    { tipGenerosity: 1.12, patience: 1.25, rating: 4.85 }
+  ),
+
+  // 40. Eczacı Selda Hanım
+  p(
+    'eczaci_selda',
+    'SELDA HANIM',
+    'Nöbetçi Eczacı',
+    'civil_servant',
+    '#2a9d8f',
+    {
+      skin: '#f3ceb5', hairColor: '#4a2b20', hairStyle: 'bob', shirtColor: '#f1f5f9', accentColor: '#0f766e',
+      hat: 'none', glasses: 'square', facialHair: 'none', accessory: 'necklace', age: 'adult', gender: 'f', bgColor: '#d7f3ef',
+      noseStyle: 'button', jawStyle: 'normal',
+    },
+    ['kizilay', 'sihhiye', 'kolej'],
+    ['cankaya', 'kizilay', 'bahcelievler'],
+    [
+      'Merhaba, nöbetten yeni çıktım, {DEST} tarafına sakin sakin gidebilir miyiz?',
+      'İyi günler şoför bey, eczaneyi devrettim, {DEST} yönüne rica edebilir miyim?',
+    ],
+    {
+      accept: 'Buyurun Selda Hanım, geçmiş olsun nöbetiniz.',
+      acceptReply: 'Çok teşekkür ederim, nezaketiniz çok hoş.',
+      politeReject: 'Kusura bakmayın hanımefendi, şu an durağa dönüyorum.',
+      politeRejectReply: 'Anladım, kolay gelsin o halde.',
+      sassyReject: 'İlaç gibi hızlı giderim ama şu an boş değilim.',
+      sassyRejectReply: 'Peki şoför bey, iyi çalışmalar.',
+      shortReject: 'Şu an müsait değilim.',
+      shortRejectReply: 'Tamamdır, iyi günler.',
+    },
+    [
+      {
+        prompt: 'Ankara havası bir soğuyup bir ısınınca nöbetçi eczane hiç boş kalmıyor valla. Siz de dikkat ediyor musunuz kendinize?',
+        choices: [
+          { label: 'Ihlamur ve sıcak çay eksik olmuyor hanımefendi!', reply: 'En doğrusunu yapıyorsunuz, Ankara ayazına sıcak çay birebir!', satisfactionDelta: 13, mood: 'happy' },
+          { label: 'Kalorifer açık sürüyoruz, üşümeye fırsat yok.', reply: 'Harika, sağlık her şeyden önce gelir.', satisfactionDelta: 9, mood: 'happy' },
+        ],
+      },
+    ],
+    'Çok rahat ve güvenli bir yolculuktu, emeğinize sağlık!',
+    'Teşekkür ederim, iyi çalışmalar.',
+    'Biraz sert frenler oldu ama yine de sağ olun.',
+    'Lütfen acele etmeyelim, sakin gidelim.',
+    { tipGenerosity: 1.05, patience: 1.15, rating: 4.9 }
+  ),
+
+  // 41. Kuyumcu Metin Bey
+  p(
+    'kuyumcu_metin',
+    'METİN BEY',
+    'Anafartalar Kuyumcusu',
+    'retiree',
+    '#7c5832',
+    {
+      skin: '#e5bc98', hairColor: '#9ca3af', hairStyle: 'receding', shirtColor: '#3f3d56', accentColor: '#d4af37',
+      hat: 'none', glasses: 'round', facialHair: 'handlebar', accessory: 'tie', age: 'senior', gender: 'm', bgColor: '#efe4cc',
+      noseStyle: 'hook', jawStyle: 'square',
+    },
+    ['ulus', 'kizilay', 'sihhiye'],
+    ['cankaya', 'ulus', 'gaziosmanpasa'],
+    [
+      'Selamün aleyküm evladım, Anafartalar Çarşısı’ndan {DEST} tarafına geçeceğim.',
+      'Kolay gelsin şoför bey, {DEST} yönüne zahmet olmazsa bırakabilir misiniz?',
+    ],
+    {
+      accept: 'Buyurun Metin Bey, başım üstüne.',
+      acceptReply: 'Eyvallah oğlum, terbiyen ve saygın yeter.',
+      politeReject: 'Kusura bakmayın Metin Bey, başka bir çağrıya gidiyorum.',
+      politeRejectReply: 'Sağlık olsun evladım, hayırlı kazançlar.',
+      sassyReject: 'Çarşı kalabalık, yürümek daha keyifli olur.',
+      sassyRejectReply: 'Yaşımız kemale erdi delikanlı, başka araç bulayım.',
+      shortReject: 'Müsait değilim beyefendi.',
+      shortRejectReply: 'Peki, kolay gelsin.',
+    },
+    [
+      {
+        prompt: 'Kırk yıldır Ulus’ta esnafım; eski Anafartalar’ın tadı, komşuluğu bambaşkaydı. Şimdilerde hangi semt daha hareketli?',
+        choices: [
+          { label: 'Ulus’un ağırlığı hâlâ başka Metin Bey, Kızılay da hep canlı.', reply: 'Ağzına sağlık, eski Ankara’nın kıymetini bilen gençler görmek güzel.', satisfactionDelta: 14, mood: 'happy' },
+          { label: 'Çankaya ve Tunalı akşamları çok yoğun oluyor beyefendi.', reply: 'Doğrudur, şehir büyüdü ama gönlümüz hâlâ Ulus’ta.', satisfactionDelta: 10, mood: 'happy' },
+        ],
+      },
+    ],
+    'Eline sağlık evladım, terbiyeli ve temiz bir şoförsün.',
+    'Sağ olasın oğlum, hayırlı işler.',
+    'Biraz hızlıydık ama şükür ulaştık, dikkat et evladım.',
+    'Aman oğlum sakin ol, telaşa hiç lüzum yok!',
+    { tipGenerosity: 1.15, patience: 1.1, rating: 4.85 }
+  ),
+
+  // 42. Veteriner Nilay
+  p(
+    'veteriner_nilay',
+    'NİLAY',
+    'Veteriner Hekim',
+    'artist',
+    '#4d9078',
+    {
+      skin: '#f6d4bc', hairColor: '#6b3e26', hairStyle: 'wavy', shirtColor: '#2d6a4f', accentColor: '#fef3c7',
+      hat: 'none', glasses: 'none', facialHair: 'none', accessory: 'none', age: 'young', gender: 'f', bgColor: '#dff5e7',
+      noseStyle: 'button', jawStyle: 'round',
+    },
+    ['cankaya', 'tunali', 'bahcelievler'],
+    ['cankaya', 'dikmen', 'kizilay'],
+    [
+      'Merhaba! Klinik çıkışı {DEST} tarafına geçmem lazım, müsait misiniz?',
+      'Selam! Kuğulu’daki kliniği kapattım, {DEST} yönüne gidebilir miyiz?',
+    ],
+    {
+      accept: 'Tabii Nilay Hanım, buyurun hemen gidelim.',
+      acceptReply: 'Süper, çok teşekkür ederim!',
+      politeReject: 'Şu an karşı yöne çağrı aldım, kusura bakmayın.',
+      politeRejectReply: 'Hiç sorun değil, iyi mesailer!',
+      sassyReject: 'Arka koltukta kedi tüyü olmasın ama!',
+      sassyRejectReply: 'Merak etmeyin, bugün patili misafirim yok haha!',
+      shortReject: 'Müsait değilim.',
+      shortRejectReply: 'Tamamdır, kolay gelsin.',
+    },
+    [
+      {
+        prompt: 'Ankara’nın kışı soğuk olunca sokak kedileri sıcak motor kaputuna sığınıyor; sabah kaputa tıklamadan marşa basmıyorsunuz değil mi?',
+        choices: [
+          { label: 'Her sabah mutlaka kontrol ediyorum, can onlar da!', reply: 'İşte duyarlı Ankara şoförü! Gönlüm fethedildi gerçekten!', satisfactionDelta: 16, mood: 'happy' },
+          { label: 'İyi hatırlattın, bundan sonra daha da dikkat ederim!', reply: 'Çok sevinirim, minik bir tıklama hayat kurtarıyor!', satisfactionDelta: 11, mood: 'happy' },
+        ],
+      },
+    ],
+    'Çok keyifli ve kibar bir yolculuktu, çok teşekkürler!',
+    'Teşekkürler, iyi çalışmalar!',
+    'Biraz hızlı viraj aldık ama sağ salim vardık.',
+    'Aman dikkat, yavaş ve güvenli gidelim!',
+    { tipGenerosity: 1.05, patience: 1.2, rating: 4.9 }
+  ),
+
+  // 43. Oto Elektrikçi Adem
+  p(
+    'oto_elektrik_adem',
+    'ADEM',
+    'OSTİM Oto Elektrikçi',
+    'worker',
+    '#2563eb',
+    {
+      skin: '#deb089', hairColor: '#231f20', hairStyle: 'short', shirtColor: '#1d4ed8', accentColor: '#facc15',
+      hat: 'cap', glasses: 'none', facialHair: 'stubble', accessory: 'none', age: 'adult', gender: 'm', bgColor: '#dbeafe',
+      noseStyle: 'normal', jawStyle: 'square',
+    },
+    ['ostim', 'ulus', 'asti'],
+    ['ostim', 'dikmen', 'kizilay'],
+    [
+      'Kolay gelsin usta! OSTİM’den {DEST} tarafına bi akü teslimatı var, atar mısın?',
+      'Selamün aleyküm, sanayiden çıktım {DEST} yönüne gideceğiz.',
+    ],
+    {
+      accept: 'Atla Adem Usta, hemen ulaştıralım.',
+      acceptReply: 'Eyvallah, marş dinamosu gibi şak diye kalktın maşallah!',
+      politeReject: 'Başka semte gidiyorum usta, kusura bakma.',
+      politeRejectReply: 'Canın sağ olsun, bol kazançlar.',
+      sassyReject: 'Akü ağır mı, bagajı çökertmesin?',
+      sassyRejectReply: 'Yok la ufak kutu, merak etme araban taş gibi!',
+      shortReject: 'Dolu gibiyim usta.',
+      shortRejectReply: 'Tamamdır, rast gelsin.',
+    },
+    [
+      {
+        prompt: 'Kışın Ankara ayazında en çok akü ve far işinden çağırıyorlar bizi. Senin aracın elektrik aksamı saat gibi maşallah!',
+        choices: [
+          { label: 'Bakımı aksatmıyoruz Adem Usta, yolda kalmak yok!', reply: 'Helal olsun, işini bilen şoför hemen belli oluyor!', satisfactionDelta: 14, mood: 'happy' },
+          { label: 'OSTİM’e yolum düşerse bir kontrol ettiririm sana!', reply: 'Ne zaman istersen gel, çayım da ölçüm de ikramım olsun!', satisfactionDelta: 13, mood: 'happy' },
+        ],
+      },
+    ],
+    'Eline sağlık usta, çok temiz sürdün!',
+    'Eyvallah, kazasız sürüşler.',
+    'Frenler biraz sertti ama ulaştık şükür.',
+    'Sakin sür usta, emanet sağlam gitsin!',
+    { tipGenerosity: 0.95, patience: 1.25, rating: 4.8 }
+  ),
+
+  // 44. Pilot Gökhan Bey
+  p(
+    'pilot_gokhan',
+    'GÖKHAN BEY',
+    'Kaptan Pilot',
+    'vip',
+    '#1e3a5f',
+    {
+      skin: '#eac09d', hairColor: '#2d2621', hairStyle: 'short', shirtColor: '#f8fafc', accentColor: '#1e3a8a',
+      hat: 'none', glasses: 'sunglasses', facialHair: 'stubble', accessory: 'tie', age: 'adult', gender: 'm', bgColor: '#dbe8f5',
+      noseStyle: 'normal', jawStyle: 'square',
+    },
+    ['esenboga', 'cankaya', 'gaziosmanpasa'],
+    ['esenboga', 'cankaya', 'tunali'],
+    [
+      'Merhaba, Esenboğa uçuş ekibindenim; {DEST} tarafına geçebilir miyiz?',
+      'İyi günler, {DEST} yönüne konforlu ve dakik bir transfer rica ediyorum.',
+    ],
+    {
+      accept: 'Hoş geldiniz Gökhan Bey, keyifli ve güvenli gidelim.',
+      acceptReply: 'Teşekkürler meslektaş sayılırız, siz yerde ben havada!',
+      politeReject: 'Şu an başka rezervasyonum var, kusura bakmayın.',
+      politeRejectReply: 'Anladım, iyi mesailer dilerim.',
+      sassyReject: 'Uçak kadar hızlı gidemeyiz ama konfor garantili.',
+      sassyRejectReply: 'Zaten güvenlik hızdan önemlidir, doğru dediniz.',
+      shortReject: 'Müsait değilim.',
+      shortRejectReply: 'Teşekkürler, iyi günler.',
+    },
+    [
+      {
+        prompt: 'Ankara’nın sisli ve karlı sabahlarında Esenboğa’ya inmek ayrı ustalık ister. Yollarda görüş nasıl bugün?',
+        choices: [
+          { label: 'Hava ne olursa olsun temkinli ve akıcı gidiyoruz Gökhan Bey.', reply: 'Profesyonel yaklaşım budur, tebrik ederim!', satisfactionDelta: 15, mood: 'happy' },
+          { label: 'Güneş açınca Ankara bulvarları pist gibi ferah oluyor!', reply: 'Haha harika benzetme, gerçekten çok keyifli!', satisfactionDelta: 12, mood: 'happy' },
+        ],
+      },
+    ],
+    'Kusursuz bir yolculuktu, emeğinize sağlık!',
+    'Teşekkür ederim, iyi uçuşlar... pardon iyi sürüşler!',
+    'Biraz türbülanslı oldu ama sağ salim indik.',
+    'Sakin ve kontrollü gidelim lütfen, emniyet önce gelir.',
+    { isVip: true, tipGenerosity: 1.3, patience: 1.05, rating: 4.9 }
+  ),
+
+  // 45. Fırıncı Kadir Usta
+  p(
+    'firinci_kadir',
+    'KADİR USTA',
+    'Mahalle Fırıncısı',
+    'worker',
+    '#b45309',
+    {
+      skin: '#e2b38c', hairColor: '#3b2b20', hairStyle: 'short', shirtColor: '#fef3c7', accentColor: '#92400e',
+      hat: 'beanie', glasses: 'none', facialHair: 'mustache', accessory: 'none', age: 'adult', gender: 'm', bgColor: '#fdebd0',
+      noseStyle: 'big', jawStyle: 'round',
+    },
+    ['dikmen', 'kolej', 'kurtulus'],
+    ['kizilay', 'ulus', 'dikmen'],
+    [
+      'Hayırlı işler! Sabah hamurunu yoğurdum, {DEST} tarafına un işi için geçeceğim.',
+      'Selamlar, Dikmen fırınından çıktım, {DEST} yönüne atabilir misin?',
+    ],
+    {
+      accept: 'Buyur Kadir Usta, taze simit kokusu da geldi valla!',
+      acceptReply: 'Haha sabahın bereketi üzerimizde olsun!',
+      politeReject: 'Şu an müsait değilim usta, kusura bakma.',
+      politeRejectReply: 'Olsun canın sağ olsun, hayırlı mesailer.',
+      sassyReject: 'Çıtır Ankara simidi var mı yanında?',
+      sassyRejectReply: 'Fırına uğra, sıcak sıcak ikramım olsun!',
+      shortReject: 'Dolu gibiyim.',
+      shortRejectReply: 'Peki usta, kolay gelsin.',
+    },
+    [
+      {
+        prompt: 'Ankara simidinin sırrı pekmezinde ve taş fırınında! Sabah mesaisinde çay-simit yapmadan direksiyon dönmez değil mi?',
+        choices: [
+          { label: 'Kesinlikle Kadir Usta, sabah çay-simit Başkent’in yakıtı!', reply: 'Ağzına sağlık, işin sırrını çözmüşsün!', satisfactionDelta: 14, mood: 'happy' },
+          { label: 'Dikmen’den geçerken fırınına mutlaka uğrayacağım!', reply: 'Her zaman beklerim, sıcak simidin benden!', satisfactionDelta: 13, mood: 'happy' },
+        ],
+      },
+    ],
+    'Allah razı olsun, sıcacık muhabbetin yeter!',
+    'Eyvallah, hayırlı kazançlar.',
+    'Hamur gibi çalkalandık ama geldik şükür.',
+    'Aman yavaş git usta, dökülmeyelim!',
+    { tipGenerosity: 0.9, patience: 1.25, rating: 4.8 }
+  ),
+
+  // 46. Yüksek Lisans Öğrencisi Beril
+  p(
+    'yl_beril',
+    'BERİL',
+    'Yüksek Lisans Öğrencisi',
+    'student',
+    '#7e22ce',
+    {
+      skin: '#f5d0b5', hairColor: '#2c1e18', hairStyle: 'curly', shirtColor: '#6b21a8', accentColor: '#e9d5ff',
+      hat: 'beret', glasses: 'round', facialHair: 'none', accessory: 'none', age: 'young', gender: 'f', bgColor: '#f3e8ff',
+      noseStyle: 'button', jawStyle: 'thin',
+    },
+    ['bahcelievler', 'tunali', 'kizilay'],
+    ['cankaya', 'bahcelievler', 'sihhiye'],
+    [
+      'Merhaba! Kütüphaneden çıktım, tez çıktılarımı alıp {DEST} tarafına geçebilir miyiz?',
+      'Selam! {DEST} yönüne gideceğim, trafik çok yoğun mu sizce?',
+    ],
+    {
+      accept: 'Hoş geldin Beril, tezinde kolaylıklar dilerim!',
+      acceptReply: 'Çok teşekkür ederim, moral oldu gerçekten!',
+      politeReject: 'Şu an başka yöne çağrı aldım, kusura bakma.',
+      politeRejectReply: 'Sorun değil, teşekkürler!',
+      sassyReject: 'Tez bitene kadar araba sürmeyi bitiririz herhalde.',
+      sassyRejectReply: 'Haha umarım bu dönem biter artık!',
+      shortReject: 'Müsait değilim.',
+      shortRejectReply: 'Tamamdır, iyi günler.',
+    },
+    [
+      {
+        prompt: 'Milli Kütüphane ve Bahçelievler kafeleri arasında mekik dokuyorum bu hafta. Sence Ankara’nın en huzurlu semti hangisi?',
+        choices: [
+          { label: 'Kuğulu Park ve Bahçeli sokakları çok huzurlu oluyor.', reply: 'Aynen öyle, kahveni alıp yürümek harika!', satisfactionDelta: 13, mood: 'happy' },
+          { label: 'Hamamönü’nün eski sokakları da kafa dinlemek için birebir.', reply: 'Çok doğru, hafta sonu oraya gitmek lazım!', satisfactionDelta: 12, mood: 'happy' },
+        ],
+      },
+    ],
+    'Çok teşekkür ederim, hem hızlı hem rahat geldik!',
+    'Teşekkürler, iyi çalışmalar!',
+    'Biraz sarsıldık ama sağ salim ulaştım.',
+    'Lütfen dikkatli olalım, heyecanlandım!',
+    { tipGenerosity: 0.85, patience: 1.1, rating: 4.8 }
+  ),
+
+  // 47. Emekli Albay Turgut Bey
+  p(
+    'emekli_turgut',
+    'TURGUT BEY',
+    'Emekli Subay',
+    'retiree',
+    '#475569',
+    {
+      skin: '#e6be9a', hairColor: '#d1d5db', hairStyle: 'short', shirtColor: '#334155', accentColor: '#94a3b8',
+      hat: 'none', glasses: 'none', facialHair: 'mustache', accessory: 'none', age: 'senior', gender: 'm', bgColor: '#e2e8f0',
+      noseStyle: 'normal', jawStyle: 'square',
+    },
+    ['anitkabir', 'cankaya', 'kocatepe'],
+    ['anitkabir', 'cankaya', 'guvenpark'],
+    [
+      'Merhaba evladım, Anıtkabir ziyaretinden döndüm; {DEST} tarafına geçelim.',
+      'İyi günler, {DEST} yönüne nizamlı ve sakin bir yolculuk rica ediyorum.',
+    ],
+    {
+      accept: 'Buyurun Turgut Bey, saygılarımı sunarım.',
+      acceptReply: 'Sağ olasın delikanlı, disiplinli ve kibar halin takdire şayan.',
+      politeReject: 'Kusura bakmayın Turgut Bey, nöbet değişimine gidiyorum.',
+      politeRejectReply: 'Görev kutsaldır evladım, kolay gelsin.',
+      sassyReject: 'Yürüyüş spora iyi gelir beyefendi.',
+      sassyRejectReply: 'Sabah yürüyüşümü yaptım zaten, hayırlı işler.',
+      shortReject: 'Müsait değilim.',
+      shortRejectReply: 'Anlaşıldı, iyi günler.',
+    },
+    [
+      {
+        prompt: 'Anıtkabir’in vakarı ve Başkent’in düzenli caddeleri insana her zaman gurur veriyor. Trafik kurallarına uyan şoförler görmek beni mutlu eder.',
+        choices: [
+          { label: 'Kurallara uymak ve saygılı sürmek görevimiz Turgut Bey.', reply: 'Aferin evladım, işte gerçek Başkent terbiyesi budur!', satisfactionDelta: 16, mood: 'happy' },
+          { label: 'Başkent sokakları düzenli olunca sürüş de keyifli oluyor.', reply: 'Kesinlikle, nizam her yerde huzur getirir.', satisfactionDelta: 11, mood: 'happy' },
+        ],
+      },
+    ],
+    'Çok düzenli ve emniyetli sürdün evladım, tebrik ederim.',
+    'Teşekkür ederim, görevinde başarılar.',
+    'Trafikte biraz daha dikkatli olmanı tavsiye ederim evladım.',
+    'Soğukkanlı ol delikanlı, panik yok!',
+    { tipGenerosity: 1.0, patience: 1.05, rating: 4.9 }
+  ),
+
+  // 48. Düğün Fotoğrafçısı Onur
+  p(
+    'fotografci_onur',
+    'ONUR',
+    'Düğün Fotoğrafçısı',
+    'artist',
+    '#ea580c',
+    {
+      skin: '#ecc29f', hairColor: '#2a1d17', hairStyle: 'spiky', shirtColor: '#1f2937', accentColor: '#f97316',
+      hat: 'none', glasses: 'none', facialHair: 'stubble', accessory: 'camera', age: 'young', gender: 'm', bgColor: '#ffedd5',
+      noseStyle: 'normal', jawStyle: 'thin',
+    },
+    ['ulus', 'tunali', 'cankaya'],
+    ['cankaya', 'ulus', 'dikmen'],
+    [
+      'Selamlar! Hamamönü’nde dış çekim bitti, ekipmanla {DEST} tarafına yetişmem lazım!',
+      'Merhaba, Kuğulu’dan {DEST} yönüne geçebilir miyiz, akşam düğün çekimi var!',
+    ],
+    {
+      accept: 'Atla Onur, ekipmanları sarsmadan yetiştirelim!',
+      acceptReply: 'Harikasın, objektifler sana emanet!',
+      politeReject: 'Şu an dolu gibiyim, kusura bakma.',
+      politeRejectReply: 'Tamamdır, kolay gelsin!',
+      sassyReject: 'Bizi de şöyle güzel bir kare çekersin artık!',
+      sassyRejectReply: 'Haha olur valla, araban zaten çok fotojenik!',
+      shortReject: 'Müsait değilim.',
+      shortRejectReply: 'Anladım, iyi işler.',
+    },
+    [
+      {
+        prompt: 'Ankara’nın gün batımı ışığı ve kar yağdığında Ankara Kalesi manzarası efsane kareler veriyor! Sence en güzel manzara neresi?',
+        choices: [
+          { label: 'Atakule ve Dikmen sırtlarından bütün şehir görünüyor!', reply: 'Süper fikir, bir sonraki çekimi orada yapayım!', satisfactionDelta: 14, mood: 'happy' },
+          { label: 'Hamamönü ve Kale sokakları nostaljik fotoğraf için harika!', reply: 'Aynen öyle, ışık taş duvarlara vurunca harika çıkıyor!', satisfactionDelta: 13, mood: 'happy' },
+        ],
+      },
+    ],
+    'Ekipman tek çizik almadan geldik, helal olsun!',
+    'Eyvallah, iyi çalışmalar!',
+    'Çantalar biraz sallandı ama şükür sağlamız.',
+    'Aman yavaş, lensler koltukta!',
+    { tipGenerosity: 1.0, patience: 1.15, rating: 4.8 }
+  ),
+
+  // 49. Pazarlamacı Derya
+  p(
+    'pazarlamaci_derya',
+    'DERYA HANIM',
+    'Marka Yöneticisi',
+    'business',
+    '#db2777',
+    {
+      skin: '#f4cfb7', hairColor: '#5c3317', hairStyle: 'long', shirtColor: '#be185d', accentColor: '#fdf2f8',
+      hat: 'none', glasses: 'sunglasses', facialHair: 'none', accessory: 'necklace', age: 'adult', gender: 'f', bgColor: '#fce7f3',
+      noseStyle: 'button', jawStyle: 'normal',
+    },
+    ['kizilay', 'cankaya', 'gaziosmanpasa'],
+    ['cankaya', 'esenboga', 'kizilay'],
+    [
+      'Merhaba, sunuma yetişeceğim; {DEST} tarafına akıcı şekilde gidebilir miyiz?',
+      'İyi günler, {DEST} plazalarına bırakabilir misiniz?',
+    ],
+    {
+      accept: 'Buyurun Derya Hanım, vaktinde ulaştıralım.',
+      acceptReply: 'Harika, çok teşekkür ederim!',
+      politeReject: 'Kusura bakmayın, şu an başka yöne gidiyorum.',
+      politeRejectReply: 'Anladım, teşekkürler.',
+      sassyReject: 'Sunum hazırsa gerisi kolay!',
+      sassyRejectReply: 'Haha slaytlar tamam, trafik de açılırsa süper olacak.',
+      shortReject: 'Müsait değilim.',
+      shortRejectReply: 'Peki, iyi günler.',
+    },
+    [
+      {
+        prompt: 'Çankaya’daki yeni rezidans ve ofis kuleleri Ankara’nın çehresini bayağı değiştirdi, değil mi? İş temposu hiç durmuyor.',
+        choices: [
+          { label: 'Şehir hem modernleşti hem de eski samimiyetini koruyor hanımefendi.', reply: 'Çok güzel özetlediniz, Ankara’yı sevmemin sebebi de bu!', satisfactionDelta: 13, mood: 'happy' },
+          { label: 'Akıcı sürüşle toplantıya rahatça yetişeceksiniz.', reply: 'Çok teşekkürler, profesyonelliğiniz güven veriyor!', satisfactionDelta: 11, mood: 'happy' },
+        ],
+      },
+    ],
+    'Tam vaktinde ve çok konforlu geldik, teşekkürler!',
+    'Teşekkürler, iyi çalışmalar.',
+    'Biraz geç kaldık gibi ama yine de sağ olun.',
+    'Lütfen güvenli sürün, telaşa gerek yok.',
+    { isVip: true, tipGenerosity: 1.15, patience: 0.95, rating: 4.8 }
+  ),
+
+  // 50. Hemşire Gülşen Hanım
+  p(
+    'hemsire_gulsen',
+    'GÜLŞEN HANIM',
+    'Hastane Hemşiresi',
+    'civil_servant',
+    '#0284c7',
+    {
+      skin: '#f1c7aa', hairColor: '#3a261d', hairStyle: 'bun', shirtColor: '#0369a1', accentColor: '#e0f2fe',
+      hat: 'none', glasses: 'none', facialHair: 'none', accessory: 'badge', age: 'adult', gender: 'f', bgColor: '#e0f2fe',
+      noseStyle: 'normal', jawStyle: 'round',
+    },
+    ['sihhiye', 'kurtulus', 'kizilay'],
+    ['dikmen', 'kecioren', 'bahcelievler'],
+    [
+      'Merhaba, Sıhhiye’de hastane nöbetinden çıktım; {DEST} tarafına gidebilir miyiz?',
+      'Kolay gelsin, uzun bir nöbetti — {DEST} yönüne sakin sakin gidelim olur mu?',
+    ],
+    {
+      accept: 'Buyurun Gülşen Hanım, emeklerinize sağlık!',
+      acceptReply: 'Çok sağ olun, böyle güzel sözler yorgunluğu alıyor.',
+      politeReject: 'Şu an başka çağrıya gidiyorum, kusura bakmayın.',
+      politeRejectReply: 'Olsun, kolay gelsin size de.',
+      sassyReject: 'Nöbet sonrası dinlenmek hakkınız, kemerleri bağlayalım!',
+      sassyRejectReply: 'Teşekkür ederim, çok naziksiniz.',
+      shortReject: 'Müsait değilim.',
+      shortRejectReply: 'Tamamdır, iyi günler.',
+    },
+    [
+      {
+        prompt: 'Gece nöbetinden çıkınca Ankara sabahının sakinliği insanın içini dinlendiriyor. Sizin mesailer de uzun oluyor değil mi?',
+        choices: [
+          { label: 'Bizim mesai de uzun ama sizin emeğinizin yeri bambaşka hanımefendi.', reply: 'Çok teşekkür ederim, ince düşünceniz yüzümü güldürdü!', satisfactionDelta: 15, mood: 'happy' },
+          { label: 'Siz rahatınıza bakın, sarsmadan evinize ulaştıralım.', reply: 'Allah razı olsun, çok konforlu gidiyoruz.', satisfactionDelta: 12, mood: 'happy' },
+        ],
+      },
+    ],
+    'Çok sakin ve nazik bir yolculuktu, emeğinize sağlık!',
+    'Teşekkür ederim, hayırlı mesailer.',
+    'Biraz sarsıldık ama sağ salim geldik, sağ olun.',
+    'Aman dikkatli gidelim, hastanelik olmayalım!',
+    { tipGenerosity: 0.95, patience: 1.3, rating: 4.95 }
+  ),
+
+  // 51. Hırdavatçı Nuri Amca
+  p(
+    'hirdavatci_nuri',
+    'NURİ AMCA',
+    'Rüzgarlı Hırdavatçısı',
+    'retiree',
+    '#64748b',
+    {
+      skin: '#dfb18c', hairColor: '#b0b7c3', hairStyle: 'short', shirtColor: '#4b5563', accentColor: '#d97706',
+      hat: 'flatcap', glasses: 'none', facialHair: 'mustache', accessory: 'none', age: 'senior', gender: 'm', bgColor: '#e5e7eb',
+      noseStyle: 'big', jawStyle: 'square',
+    },
+    ['ulus', 'ostim', 'sihhiye'],
+    ['ulus', 'dikmen', 'ostim'],
+    [
+      'Selamün aleyküm evladım, Rüzgarlı’dan malzeme baktım, {DEST} tarafına atıver beni.',
+      'Kolay gelsin oğlum, {DEST} yönüne çekebilir misin?',
+    ],
+    {
+      accept: 'Buyur Nuri Amca, başım gözüm üstüne.',
+      acceptReply: 'Sağ olasın evladım, Allah rızkını bol etsin.',
+      politeReject: 'Kusura bakma Nuri Amca, başka yöne gidiyorum.',
+      politeRejectReply: 'Canın sağ olsun oğlum, işin rast gitsin.',
+      sassyReject: 'Çanta vida dolu galiba amca, ağır mı?',
+      sassyRejectReply: 'Haha esnafın çantası boş olur mu hiç evladım!',
+      shortReject: 'Müsait değilim amca.',
+      shortRejectReply: 'Peki oğlum, kolay gelsin.',
+    },
+    [
+      {
+        prompt: 'Eskiden Rüzgarlı Sokak’ta aradığın cıvatayı bulamazsan bütün Ankara’da bulamazdın. Şimdi OSTİM de büyüdü maşallah!',
+        choices: [
+          { label: 'Hem Rüzgarlı’nın hem OSTİM’in ustaları bu şehrin bel kemiği Nuri Amca.', reply: 'Ağzına sağlık evladım, esnafı bilen genç görmek güzel!', satisfactionDelta: 14, mood: 'happy' },
+          { label: 'Ankara her gün büyüyor ama sizin gibi ustalar hep kıymetli.', reply: 'Var olasın oğlum, gönlüm şenlendi!', satisfactionDelta: 13, mood: 'happy' },
+        ],
+      },
+    ],
+    'Eline koluna sağlık evladım, bereketli mesailer!',
+    'Sağ olasın oğlum, hayırlı işler.',
+    'Biraz sallandık ama şükür indik, yavaş ol evladım.',
+    'Aman oğlum sakin ol, acelemiz yok!',
+    { tipGenerosity: 0.9, patience: 1.25, rating: 4.85 }
+  ),
+
+  // 52. Yazılımcı Kerim
+  p(
+    'yazilimci_kerim',
+    'KERİM',
+    'Yazılım Mühendisi',
+    'student',
+    '#0ea5e9',
+    {
+      skin: '#f0c8ab', hairColor: '#1f242d', hairStyle: 'short', shirtColor: '#1e293b', accentColor: '#38bdf8',
+      hat: 'none', glasses: 'square', facialHair: 'stubble', accessory: 'headphones', age: 'young', gender: 'm', bgColor: '#e0f2fe',
+      noseStyle: 'normal', jawStyle: 'thin',
+    },
+    ['cankaya', 'bahcelievler', 'kizilay'],
+    ['cankaya', 'tunali', 'kizilay'],
+    [
+      'Selam! Teknokent toplantısından çıktım, {DEST} tarafına geçebilir miyiz?',
+      'Merhaba, laptop çantasıyla {DEST} yönüne hızlıca gidebilir miyiz?',
+    ],
+    {
+      accept: 'Atla Kerim, hemen ulaştıralım.',
+      acceptReply: 'Süpersin, teşekkürler!',
+      politeReject: 'Şu an karşı tarafa çağrım var, kusura bakma.',
+      politeRejectReply: 'Sorun değil, kolay gelsin.',
+      sassyReject: 'Kodlar derlenene kadar varırız herhalde!',
+      sassyRejectReply: 'Haha build bitmeden inersek efsane olur!',
+      shortReject: 'Müsait değilim.',
+      shortRejectReply: 'Tamamdır, iyi işler.',
+    },
+    [
+      {
+        prompt: 'Ankara’da mühendis çok olunca kafelerde herkesin önünde laptop var! Trafik yoğun değilse 10 dakikaya masamda olurum.',
+        choices: [
+          { label: 'En akıcı bulvardan gidiyoruz, merak etme yetişirsin!', reply: 'Harika, navigasyon gibi adamsın valla!', satisfactionDelta: 13, mood: 'happy' },
+          { label: 'Bazen ekranı kapatıp Ankara havası almak da lazım!', reply: 'Kesinlikle haklısın, Kuğulu’da yürümek iyi geliyor!', satisfactionDelta: 11, mood: 'happy' },
+        ],
+      },
+    ],
+    'Süper hızlı ve rahat geldik, 5 yıldız!',
+    'Teşekkürler, kolay gelsin!',
+    'Biraz sert fren oldu ama sağ salim geldik.',
+    'Dikkatli olalım lütfen, laptop elimde!',
+    { tipGenerosity: 1.0, patience: 1.05, rating: 4.8 }
+  ),
+
+  // 53. Kabin Memuru Melis
+  p(
+    'kabin_melis',
+    'MELİS HANIM',
+    'Kabin Memuru',
+    'traveler',
+    '#e11d48',
+    {
+      skin: '#f5cfb6', hairColor: '#3f2318', hairStyle: 'bun', shirtColor: '#1e3a5f', accentColor: '#e11d48',
+      hat: 'none', glasses: 'none', facialHair: 'none', accessory: 'badge', age: 'young', gender: 'f', bgColor: '#ffe4e6',
+      noseStyle: 'button', jawStyle: 'normal',
+    },
+    ['esenboga', 'gaziosmanpasa', 'cankaya'],
+    ['esenboga', 'cankaya', 'kizilay'],
+    [
+      'Merhaba! Uçuş ekibi servisine yetişemedim, {DEST} tarafına geçebilir miyiz?',
+      'İyi günler, valizimle {DEST} yönüne rahat bir yolculuk rica edebilir miyim?',
+    ],
+    {
+      accept: 'Buyurun Melis Hanım, valizinizi yerleştirip yola çıkalım!',
+      acceptReply: 'Çok naziksiniz, gerçekten kurtardınız beni!',
+      politeReject: 'Kusura bakmayın hanımefendi, şu an başka çağrıdayım.',
+      politeRejectReply: 'Anladım, iyi çalışmalar dilerim.',
+      sassyReject: 'Kemerler bağlı, koltuklar dik konumda — kalkışa hazırız!',
+      sassyRejectReply: 'Haha harika anons, güldürdünüz beni!',
+      shortReject: 'Müsait değilim.',
+      shortRejectReply: 'Teşekkürler, iyi günler.',
+    },
+    [
+      {
+        prompt: 'Dünyanın pek çok şehrini görüyorum ama Esenboğa’ya inip Ankara’nın temiz ayazını çekince eve döndüğümü hissediyorum!',
+        choices: [
+          { label: 'Başkent’in havası da samimiyeti de başka oluyor Melis Hanım.', reply: 'Kesinlikle, Ankara insanı çok sıcak ve güvenilir!', satisfactionDelta: 14, mood: 'happy' },
+          { label: 'Uçuş öncesi hiç yorulmadan vaktinde ineceksiniz.', reply: 'Çok teşekkür ederim, harika bir sürüş!', satisfactionDelta: 12, mood: 'happy' },
+        ],
+      },
+    ],
+    'Çok kibar ve konforlu bir transferdi, çok teşekkürler!',
+    'Teşekkürler, iyi mesailer!',
+    'Biraz hızlıydık ama vaktinde yetiştik, sağ olun.',
+    'Lütfen emniyetli sürün, sakin gidelim.',
+    { isVip: true, tipGenerosity: 1.2, patience: 1.1, rating: 4.9 }
+  ),
+
+  // 54. Çiçekçi Hatice Teyze
+  p(
+    'cicekci_hatice',
+    'HATİCE TEYZE',
+    'Güvenpark Çiçekçisi',
+    'auntie',
+    '#db5461',
+    {
+      skin: '#ecc1a0', hairColor: '#6b5a52', hairStyle: 'bun', shirtColor: '#c2415c', accentColor: '#fde047',
+      hat: 'headscarf', glasses: 'none', facialHair: 'none', accessory: 'none', age: 'senior', gender: 'f', bgColor: '#fce7f3',
+      noseStyle: 'button', jawStyle: 'round',
+    },
+    ['guvenpark', 'kizilay', 'tunali'],
+    ['dikmen', 'ulus', 'kolej'],
+    [
+      'Evladım kolay gelsin, çiçekleri topladım da {DEST} tarafına bırakıverir misin?',
+      'Selam yavrum, Güvenpark’tan {DEST} yönüne gideceğim, biner miyim?',
+    ],
+    {
+      accept: 'Buyur Hatice Teyze, araba mis gibi çiçek koktu!',
+      acceptReply: 'Ay sağ olasın evladım, gönlün de çiçek gibi açılsın!',
+      politeReject: 'Kusura bakma Hatice Teyze, başka çağrıya gidiyorum.',
+      politeRejectReply: 'Olsun yavrum, Allah işini rast getirsin.',
+      sassyReject: 'Güvenpark’ın gülü bizde kalmasın teyze!',
+      sassyRejectReply: 'Haha hay çok yaşa emi, bir gül de sana bırakayım!',
+      shortReject: 'Müsait değilim teyze.',
+      shortRejectReply: 'Peki evladım, kolay gelsin.',
+    },
+    [
+      {
+        prompt: 'Kızılay’da elinde bir demet karanfille koşan gençleri görünce benim içim açılıyor! Senin araban da tertemiz maşallah.',
+        choices: [
+          { label: 'Sağ olasın Hatice Teyze, senin gibi yolcularla günümüz güzelleşiyor!', reply: 'Ay eksik olma evladım, yolun hep açık olsun!', satisfactionDelta: 15, mood: 'happy' },
+          { label: 'Sarsmadan yavaş yavaş götürüyorum, çiçekler ezilmesin!', reply: 'Ne kadar düşüncelisin yavrum, ellerine sağlık!', satisfactionDelta: 14, mood: 'happy' },
+        ],
+      },
+    ],
+    'Allah razı olsun yavrum, sıcacık muhabbetinle gönlümü aldın!',
+    'Sağ olasın evladım, hayırlı kazançlar.',
+    'Aman oğlum biraz yavaş sürseydin, çiçekler sallandı ama sağ ol.',
+    'Ay yavaş git yavrum, yüreğim ağzıma geldi!',
+    { tipGenerosity: 0.85, patience: 1.25, rating: 4.9 }
   ),
 ];

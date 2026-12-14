@@ -113,6 +113,7 @@ import {
   verifyTagRideCode,
 } from '../systems/dialogueEngine';
 import { sound } from '../systems/audio';
+import { computeRealisticRideTip } from '../systems/economy';
 import { createEmptyLedger, saveProfile, sumLedger, switchCareerProfile } from '../systems/storage';
 import { analyzeGpsProgress } from '../systems/gpsNavigation';
 
@@ -1918,7 +1919,7 @@ export class GameSimulation {
           ride.dropoffDistrict
         );
       const memory = this.profile.conversationMemory[arch.id];
-      const baseLine = buildReturningGreeting(arch, memory, rawWelcome);
+      const baseLine = buildReturningGreeting(arch, memory, rawWelcome, this.getEffectiveDriverAge());
       const eventOpener =
         !activeStory && ride.missionKind && ride.missionKind !== 'standard'
           ? buildEventRideOpener(ride.missionKind, arch, {
@@ -2068,7 +2069,7 @@ export class GameSimulation {
     const formatSubInfo = (delta?: number, extra?: string) => {
       const tipHint =
         ride.satisfaction >= 82
-          ? 'Bol bahşiş yolda!'
+          ? 'Memnuniyet çok yüksek!'
           : ride.satisfaction >= 65
           ? 'Sohbet keyifli gidiyor'
           : 'Sakin ve kibar yaklaş';
@@ -2418,7 +2419,7 @@ export class GameSimulation {
     const greetingTemplate = arch.greetings[Math.floor(Math.random() * arch.greetings.length)];
     const rawGreeting = formatDistrictText(greetingTemplate, wp.dropoffDistrict);
     const memory = this.profile.conversationMemory[arch.id];
-    const greeting = buildReturningGreeting(arch, memory, rawGreeting);
+    const greeting = buildReturningGreeting(arch, memory, rawGreeting, this.getEffectiveDriverAge());
 
     sound.playDialogPop();
     speakTurkish(greeting, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
@@ -3609,12 +3610,35 @@ export class GameSimulation {
     }
   }
 
+  private getBusyArchetypeIds(): Set<string> {
+    const busy = new Set<string>(this.lastArchetypeIds);
+    if (this.activeRide) busy.add(this.activeRide.archetype.id);
+    for (let i = 0; i < this.waitingPassengers.length; i++) {
+      busy.add(this.waitingPassengers[i].archetype.id);
+    }
+    for (let i = 0; i < this.tagOffers.length; i++) {
+      busy.add(this.tagOffers[i].archetype.id);
+    }
+    return busy;
+  }
+
+  private rememberSpawnedArchetype(id: string): void {
+    const idx = this.lastArchetypeIds.indexOf(id);
+    if (idx !== -1) this.lastArchetypeIds.splice(idx, 1);
+    this.lastArchetypeIds.push(id);
+    if (this.lastArchetypeIds.length > 28) this.lastArchetypeIds.shift();
+  }
+
   private pickDistinctArchetype(): PassengerArchetype {
-    const candidates = PASSENGER_ARCHETYPES.filter((a) => !this.lastArchetypeIds.includes(a.id));
-    const pool = candidates.length > 0 ? candidates : PASSENGER_ARCHETYPES;
+    const busy = this.getBusyArchetypeIds();
+    const candidates = PASSENGER_ARCHETYPES.filter((a) => !busy.has(a.id));
+    const fallback =
+      candidates.length > 0
+        ? candidates
+        : PASSENGER_ARCHETYPES.filter((a) => !this.lastArchetypeIds.slice(-14).includes(a.id));
+    const pool = fallback.length > 0 ? fallback : PASSENGER_ARCHETYPES;
     const chosen = pool[Math.floor(Math.random() * pool.length)];
-    this.lastArchetypeIds.push(chosen.id);
-    if (this.lastArchetypeIds.length > 14) this.lastArchetypeIds.shift();
+    this.rememberSpawnedArchetype(chosen.id);
     return chosen;
   }
 
@@ -3653,37 +3677,60 @@ export class GameSimulation {
     const ostimUsta = PASSENGER_ARCHETYPES.find((a) => a.id === 'ostim_usta_ismail');
     const pickupZone = getDistrictVisualZone(anchor.x, anchor.z);
 
+    const busyIds = this.getBusyArchetypeIds();
     const pickByPersonalities = (types: PassengerArchetype['personality'][]): PassengerArchetype => {
-      const pool = PASSENGER_ARCHETYPES.filter((a) => types.includes(a.personality) && !this.lastArchetypeIds.includes(a.id));
-      const src = pool.length > 0 ? pool : PASSENGER_ARCHETYPES.filter((a) => types.includes(a.personality));
+      const fresh = PASSENGER_ARCHETYPES.filter((a) => types.includes(a.personality) && !busyIds.has(a.id));
+      const secondary =
+        fresh.length > 0
+          ? fresh
+          : PASSENGER_ARCHETYPES.filter((a) => types.includes(a.personality) && !this.lastArchetypeIds.slice(-12).includes(a.id));
+      const src = secondary.length > 0 ? secondary : PASSENGER_ARCHETYPES.filter((a) => types.includes(a.personality));
       if (src.length === 0) return this.pickDistinctArchetype();
       const chosen = src[Math.floor(Math.random() * src.length)];
-      this.lastArchetypeIds.push(chosen.id);
-      if (this.lastArchetypeIds.length > 14) this.lastArchetypeIds.shift();
+      this.rememberSpawnedArchetype(chosen.id);
       return chosen;
+    };
+
+    const pickByDistrictOrPersonalities = (
+      distId: DistrictId,
+      types: PassengerArchetype['personality'][]
+    ): PassengerArchetype => {
+      const distMatches = PASSENGER_ARCHETYPES.filter(
+        (a) => a.preferredPickups.includes(distId) && !busyIds.has(a.id)
+      );
+      if (distMatches.length > 0 && Math.random() < 0.65) {
+        const chosen = distMatches[Math.floor(Math.random() * distMatches.length)];
+        this.rememberSpawnedArchetype(chosen.id);
+        return chosen;
+      }
+      return pickByPersonalities(types);
     };
 
     let arch: PassengerArchetype;
     if (storyPick) {
       arch = storyPick.story.archetype;
-    } else if (missionKind === 'matchday' && (agFan || gbFan) && Math.random() < 0.72) {
+    } else if (missionKind === 'matchday' && (agFan || gbFan) && Math.random() < 0.65) {
       const team = this.activeEvent?.teamTag;
-      if (team === 'ankaragucu' && agFan) arch = agFan;
-      else if (team === 'genclerbirligi' && gbFan) arch = gbFan;
-      else arch = Math.random() < 0.5 && agFan ? agFan : gbFan ?? this.pickDistinctArchetype();
-    } else if ((missionKind === 'wedding' || missionKind === 'concert') && eventGuest && Math.random() < 0.45) {
+      if (team === 'ankaragucu' && agFan && !busyIds.has(agFan.id)) arch = agFan;
+      else if (team === 'genclerbirligi' && gbFan && !busyIds.has(gbFan.id)) arch = gbFan;
+      else arch = pickByPersonalities(['football_fan', 'student', 'worker']);
+      this.rememberSpawnedArchetype(arch.id);
+    } else if ((missionKind === 'wedding' || missionKind === 'concert') && eventGuest && !busyIds.has(eventGuest.id) && Math.random() < 0.35) {
       arch = eventGuest;
-    } else if (arabTourist && (missionKind === 'airport' || missionKind === 'hotel') && Math.random() < 0.42) {
+      this.rememberSpawnedArchetype(arch.id);
+    } else if (arabTourist && (missionKind === 'airport' || missionKind === 'hotel') && !busyIds.has(arabTourist.id) && Math.random() < 0.25) {
       arch = arabTourist;
-    } else if (pickupZone === 'ostim' && ostimUsta && Math.random() < 0.55) {
+      this.rememberSpawnedArchetype(arch.id);
+    } else if (pickupZone === 'ostim' && ostimUsta && !busyIds.has(ostimUsta.id) && Math.random() < 0.28) {
       arch = ostimUsta;
-    } else if (Math.random() < 0.48) {
-      if (pickupZone === 'ostim') arch = pickByPersonalities(['worker', 'business']);
-      else if (pickupZone === 'ulus') arch = pickByPersonalities(['retiree', 'auntie', 'tourist']);
-      else if (pickupZone === 'cankaya') arch = pickByPersonalities(['vip', 'business', 'artist']);
-      else if (pickupZone === 'dikmen') arch = pickByPersonalities(['auntie', 'worker', 'student']);
-      else if (pickupZone === 'esenboga') arch = pickByPersonalities(['traveler', 'tourist', 'vip']);
-      else arch = pickByPersonalities(['civil_servant', 'business', 'student']);
+      this.rememberSpawnedArchetype(arch.id);
+    } else if (Math.random() < 0.56) {
+      if (pickupZone === 'ostim') arch = pickByDistrictOrPersonalities(anchor.district, ['worker', 'business']);
+      else if (pickupZone === 'ulus') arch = pickByDistrictOrPersonalities(anchor.district, ['retiree', 'auntie', 'tourist', 'artist']);
+      else if (pickupZone === 'cankaya') arch = pickByDistrictOrPersonalities(anchor.district, ['vip', 'business', 'artist', 'student']);
+      else if (pickupZone === 'dikmen') arch = pickByDistrictOrPersonalities(anchor.district, ['auntie', 'worker', 'student', 'retiree']);
+      else if (pickupZone === 'esenboga') arch = pickByDistrictOrPersonalities(anchor.district, ['traveler', 'tourist', 'vip']);
+      else arch = pickByDistrictOrPersonalities(anchor.district, ['civil_servant', 'business', 'student', 'auntie']);
     } else {
       arch = this.pickDistinctArchetype();
     }
@@ -4310,7 +4357,8 @@ export class GameSimulation {
     const greetLine = buildReturningGreeting(
       arch,
       memory,
-      `Selamün aleyküm ${pAddrTag}, kolay gelsin! TAG çağrısını ben verdim, ${destName} tarafına gideceğiz.`
+      `Selamün aleyküm ${pAddrTag}, kolay gelsin! TAG çağrısını ben verdim, ${destName} tarafına gideceğiz.`,
+      driverAge
     );
 
     let stage: 'greeting' | 'verify' | 'chat' | 'rejected' = 'greeting';
@@ -4794,15 +4842,21 @@ export class GameSimulation {
     this.playerSpeed = 0;
 
     const mood: PortraitMood = lostItem || satisfaction >= 75 ? 'happy' : satisfaction >= 48 ? 'neutral' : 'annoyed';
+    const isGenerousTip = tip > 0 && tip >= baseFare * 0.12;
+    const tipText = tip > 0 ? `Bahşiş +₺${tip}` : 'Bahşiş yok';
     const satLabel = lostItem
       ? `📦 ${lostItem.label} İadesi Ödülü (+₺${totalPay})`
       : satisfaction >= 75
-      ? `Teşekkür & Bol Bahşiş (+₺${tip})`
+      ? isGenerousTip
+        ? `Teşekkür & Cömert Bahşiş (+₺${tip})`
+        : tip > 0
+        ? `Keyifli Varış (${tipText})`
+        : `Teşekkürler · Tam Ücret`
       : wasDelayed
-      ? `Gecikme Şikayeti (Bahşiş ₺${tip})`
+      ? `Gecikme Şikayeti (${tipText})`
       : satisfaction >= 48
-      ? `Keyifli Varış (Bahşiş +₺${tip})`
-      : `Sürüş Şikayeti (Bahşiş ₺${tip})`;
+      ? `Keyifli Varış (${tipText})`
+      : `Sürüş Şikayeti (${tipText})`;
     const storyLine = storyRewardMoney > 0 && storyToast ? ` · ${storyToast}` : '';
     const careerTag = career === 'tag' ? 'TAG şoförü' : '06 taksici';
     const driverAge = this.getEffectiveDriverAge();
@@ -4810,20 +4864,22 @@ export class GameSimulation {
     const pAddr = resolvePassengerAddressToDriver(arch, driverAge, memory);
     const dAddr = resolveDriverAddressToPassenger(arch, driverAge, memory);
     const starBadge = `★ ${rideStars.toFixed(1)}/5`;
+    const paySummary = tip > 0 ? `Ücret ₺${Math.round(baseFare)} + Bahşiş ₺${tip}` : `Ücret ₺${Math.round(baseFare)}`;
 
     const ankaraFarewell = lostItem
       ? `Allah razı olsun ${pAddr}! ${lostItem.label} emanetimi eksiksiz getirdin — gerçek Ankara esnafısın! Şu ₺${totalPay} helali hoş olsun, benden sana tam 5 yıldız!`
       : satisfaction >= 75
-      ? `${farewellLine} Helal olsun ${careerTag}, eline koluna sağlık ${pAddr}! (Ücret ₺${Math.round(baseFare)} + Bahşiş ₺${tip} · ${starBadge})`
+      ? `${farewellLine} Helal olsun ${careerTag}, eline koluna sağlık ${pAddr}! (${paySummary} · ${starBadge})`
       : wasDelayed
-      ? `Valla ${pAddr} biraz geciktik, işim az aksadı ama sağ salim geldik. ${farewellLine} (Toplam ₺${totalPay} · ${starBadge})`
+      ? `Valla ${pAddr} biraz geciktik, işim az aksadı ama sağ salim geldik. ${farewellLine} (${paySummary} · ${starBadge})`
       : satisfaction >= 48
-      ? `${farewellLine} Eyvallah ${pAddr}, hayırlı işler bol kazançlar! (Toplam ₺${totalPay} · ${starBadge})`
-      : `Aman ${pAddr}, Kızılay ayazında bile bu kadar sarsılmadım! ${farewellLine} (Toplam ₺${totalPay} · ${starBadge})`;
+      ? `${farewellLine} Eyvallah ${pAddr}, hayırlı işler bol kazançlar! (${paySummary} · ${starBadge})`
+      : `Aman ${pAddr}, Kızılay ayazında bile bu kadar sarsılmadım! ${farewellLine} (${paySummary} · ${starBadge})`;
 
     const farewellHistory: Array<{ sender: 'driver' | 'passenger'; text: string }> = [
       { sender: 'passenger', text: ankaraFarewell },
     ];
+    const farewellUsedKeys: string[] = [];
 
     sound.playDialogPop();
     speakTurkish(farewellLine, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
@@ -4908,8 +4964,11 @@ export class GameSimulation {
           learnedResponses: this.profile.learnedResponses,
           turnCount: farewellHistory.length,
           memory: this.profile.conversationMemory[arch.id],
+          usedReplyKeys: farewellUsedKeys,
           history: farewellHistory,
+          driverAge,
         });
+        if (res.replyKey) farewellUsedKeys.push(res.replyKey);
         farewellHistory.push({ sender: 'passenger', text: res.reply });
         session.text = res.reply;
         session.speakerMood = res.mood;
@@ -4941,35 +5000,19 @@ export class GameSimulation {
       ? Math.max(ride.estimatedFare * 0.8, Math.round(ride.meterFare))
       : ride.fixedFare;
 
-    const satFactor = Math.max(0, (ride.satisfaction - 42) / 58);
-    const chatBonus =
-      ride.chattedCount > 0 && ride.satisfaction >= 70
-        ? baseFare * 0.1 * Math.min(1.8, 0.7 + ride.chattedCount * 0.35)
-        : 0;
-    // Generous smooth & safe driving tip bonus + passenger cabin request fulfillment/decline impact!
-    const isSmoothDrive = (ride.crashCount ?? 0) === 0 && ride.satisfaction >= 66;
-    const smoothTipBonus = isSmoothDrive
-      ? baseFare *
-        (ride.missionKind === 'airport' || ride.missionKind === 'hotel' || ride.missionKind === 'matchday'
-          ? 0.24
-          : 0.16)
-      : 0;
-    let requestTipDelta = 0;
+    // Realistic optional tipping across BOTH Taxi & TAG (~45% no tip, mostly 2–10%, rare generous cap <= 20%)!
     let requestFarewellNote = '';
     const req = ride.passengerRequest;
     if (req?.status === 'fulfilled') {
       if (req.type === 'smooth_drive') {
         if ((ride.crashCount ?? 0) === 0) {
-          requestTipDelta = baseFare * 0.14;
-          requestFarewellNote = 'Pamuk gibi yumuşak sürdün kaptan, hiç sarsılmadım! ';
+          requestFarewellNote = 'Pamuk gibi yumuşak sürdün, hiç sarsılmadım! ';
         } else {
           requestFarewellNote = 'Rahat sürüş istemiştim ama biraz sarsıldık yine de sağ salim geldik. ';
         }
       } else if (req.type === 'quiet') {
-        requestTipDelta = baseFare * 0.1;
         requestFarewellNote = 'Sessiz sakin yolculuk gerçekten ilaç gibi geldi, anlayışın için teşekkürler! ';
       } else {
-        requestTipDelta = baseFare * 0.08;
         const ackMap: Record<string, string> = {
           ac: 'Klimayı açman çok ferahlattı, ince düşüncen için sağ olasın! ',
           window: 'Camı aralayınca temiz hava çok iyi geldi, teşekkürler! ',
@@ -4978,16 +5021,22 @@ export class GameSimulation {
         };
         requestFarewellNote = ackMap[req.type] ?? '';
       }
-    } else if (req?.status === 'declined') {
-      requestTipDelta = -baseFare * 0.05;
     }
 
-    const rawTip = isLostItemReturn
-      ? 0
-      : Math.max(0, baseFare * 0.28 * satFactor + chatBonus + smoothTipBonus + requestTipDelta) *
-        ride.archetype.tipGenerosity *
-        (1 + veh.tipBonus);
-    const tip = Math.round(Math.max(0, rawTip));
+    const tipEval = computeRealisticRideTip({
+      baseFare,
+      satisfaction: ride.satisfaction,
+      crashCount: ride.crashCount ?? 0,
+      hardBrakeCount: ride.hardBrakeCount ?? 0,
+      chattedCount: ride.chattedCount,
+      requestStatus: req?.status,
+      tipGenerosity: ride.archetype.tipGenerosity,
+      vehicleTipBonus: veh.tipBonus,
+      missionKind: ride.missionKind,
+      isLostItemReturn,
+      isVipOrTourist: Boolean(ride.archetype.isVip || ride.archetype.isTourist),
+    });
+    const tip = tipEval.tip;
     const totalPay = Math.round(baseFare + tip);
 
     this.profile.money += totalPay;
@@ -5036,7 +5085,7 @@ export class GameSimulation {
     const newLevelInfo = computeTagLevel(this.profile.xp);
     this.profile.tagLevel = newLevelInfo.level;
 
-    // Save Conversation Memory for this NPC!
+    // Save Rich Persistent Conversation Memory for this recurring customer!
     const prevMem = this.profile.conversationMemory[ride.archetype.id];
     const finalMood: PortraitMood = ride.satisfaction >= 74 ? 'happy' : ride.satisfaction < 48 ? 'annoyed' : 'neutral';
     this.profile.conversationMemory[ride.archetype.id] = {
@@ -5044,6 +5093,8 @@ export class GameSimulation {
       lastTopics: Array.from(new Set([...(prevMem?.lastTopics ?? []), ...ride.sessionTopics])).slice(-5),
       lastMood: finalMood,
       lastTip: tip,
+      lastDistrict: ride.dropoffDistrict,
+      lastWeather: this.weather,
     };
 
     const wasDelayed = Boolean(

@@ -123,32 +123,43 @@ function getDestName(destinationId?: string): string {
 export function buildReturningGreeting(
   passenger: PassengerArchetype,
   memory: PassengerMemoryEntry | undefined,
-  baseGreeting: string
+  baseGreeting: string,
+  driverAge = 36
 ): string {
   if (!memory || memory.ridesCount <= 0) return baseGreeting;
   const count = memory.ridesCount + 1;
+  const pAddr = resolvePassengerAddressToDriver(passenger, driverAge, memory);
   if (memory.lastMood === 'annoyed') {
     return passenger.isTourist
-      ? `Aa yine sen kaptan! Geçen sefer biraz sarsılmıştık, bugün daha sakin gidelim olur mu? ${baseGreeting}`
-      : `Ooo yine mi sen kaptan? Geçen sefer biraz gerilmiştik ama bu ${count}. yolculukta arayı düzeltelim! ${baseGreeting}`;
+      ? `Aa yine sen ${pAddr}! Geçen sefer biraz sarsılmıştık, bugün daha sakin gidelim olur mu? ${baseGreeting}`
+      : `Ooo yine mi sen ${pAddr}? Geçen sefer biraz gerilmiştik ama bu ${count}. yolculukta arayı düzeltelim! ${baseGreeting}`;
+  }
+  if (memory.lastDistrict) {
+    const prevDistName = getDestName(memory.lastDistrict);
+    if (memory.lastWeather === 'snow_heavy' || memory.lastWeather === 'snow_light') {
+      return `Ooo ${pAddr}, geçen karda ${prevDistName} yoluna beraber gitmiştik hatırladın mı? Yine sana denk geldim (${count}. kez)! ${baseGreeting}`;
+    }
+    if (count >= 3 && memory.ridesCount % 2 === 0) {
+      return `Vay ${pAddr}, ${prevDistName} seferinden sonra yine buluştuk (${count}. yolculuk)! Artık Ankara’da müdavimin oldum! ${baseGreeting}`;
+    }
   }
   const lastTopic = memory.lastTopics[memory.lastTopics.length - 1];
   if (lastTopic === 'food') {
-    return `Vay kaptan! Geçen seferki Aspava muhabbetinden sonra gece kalkıp dürüm söyledim valla! ${baseGreeting}`;
+    return `Vay ${pAddr}! Geçen seferki Aspava muhabbetinden sonra gece kalkıp dürüm söyledim valla! ${baseGreeting}`;
   }
   if (lastTopic === 'football') {
-    return `Ooo tribün dostu kaptanım, yine denk geldik! ${baseGreeting}`;
+    return `Ooo tribün dostu ${pAddr}, yine denk geldik! ${baseGreeting}`;
   }
   if (lastTopic === 'weather') {
-    return `Selam kaptan, geçen sefer Ankara ayazından dertleşmiştik hatırladın mı? ${baseGreeting}`;
+    return `Selam ${pAddr}, geçen sefer Ankara havasından dertleşmiştik hatırladın mı? ${baseGreeting}`;
   }
   if (lastTopic === 'music') {
-    return `Aaa benim Angara havası seven kaptanım! Yine senin arabaya düştük (${count}. kez)! ${baseGreeting}`;
+    return `Aaa benim Angara havası seven ${pAddr}! Yine senin arabaya düştük (${count}. kez)! ${baseGreeting}`;
   }
-  if (memory.lastTip >= 25) {
-    return `Kaptan seni görmek ne güzel! Geçen yolculuk çok keyifliydi, yine müdavimin oldum! ${baseGreeting}`;
+  if (memory.lastTip >= 15) {
+    return `${pAddr.charAt(0).toLocaleUpperCase('tr-TR') + pAddr.slice(1)} seni görmek ne güzel! Geçen yolculuk çok keyifliydi, yine müdavimin oldum! ${baseGreeting}`;
   }
-  return `Ooo yine sen kaptan! Artık Ankara'da özel şoförüm oldun (${count}. yolculuk)! ${baseGreeting}`;
+  return `Ooo yine sen ${pAddr}! Artık Ankara'da özel şoförüm oldun (${count}. yolculuk)! ${baseGreeting}`;
 }
 
 /**
@@ -2350,55 +2361,105 @@ export function evaluateFreeConversation(
       ? [
           { key: 'ak_dik1', text: `Dikmen yokuşları dik ama manzarası ve mahalle fırınının sıcacık ekmeği her şeye değer ${pAddrDist}!`, followUpTopic: 'food' },
         ]
+      : hasAny(norm, ['kizilay', 'guvenpark', 'ataturk bulvari'])
+      ? [
+          { key: 'ak_kiz1', text: `Kızılay Ankara’nın kalbi ${pAddrDist}; iş hanları, kitapçılar, akşam kalabalığı hiç bitmiyor!`, followUpTopic: 'ankara' },
+          { key: 'ak_kiz2', text: `Güvenpark’ın önünden geçerken insan Ankara’da olduğunu hemen hissediyor ${pAddrDist}!`, followUpTopic: 'work' },
+        ]
+      : hasAny(norm, ['esenboga', 'havalimani'])
+      ? [
+          { key: 'ak_ese1', text: `Esenboğa yolu ferah ama kışın ayazı sert olur ${pAddrDist}, yine de açık yol insanı rahatlatıyor!`, followUpTopic: 'weather' },
+        ]
       : hasAny(norm, ['cankaya', 'tunali', 'kugulu', 'atakule'])
       ? [
-          { key: 'ak_can1', text: `Çankaya ve Tunalı’nın parkları, ağaçlı sokakları, şık kafeleri Ankara’ya ayrı zarafet katıyor ${pAddrDist}!`, followUpTopic: 'ankara' },
+          { key: 'ak_can1', text: `Çankaya’nın yeni rezidansları, Tunalı’nın kafeleri ve Kuğulu Park Ankara’ya ayrı zarafet katıyor ${pAddrDist}!`, followUpTopic: 'ankara' },
         ]
       : [
           { key: 'ak_1', text: `Ankara’nın her semtinin ayrı karakteri var ${pAddrDist}! Şu an ${curDist} tarafından geçip ${destName}'e süzülmek bile keyifli. En çok hangi semti seviyorsun?`, followUpTopic: 'ankara' },
           { key: 'ak_2', text: `Anıtkabir’in vakarı, Ankara Kalesi’nin taş sokakları, Atakule’nin manzarası... Bu şehrin kıymetini bilen bilir ${pAddrDist}!`, followUpTopic: 'ankara' },
-          { key: 'ak_3', text: `Bak ${curDist} tarafında yıllar önce harika bir pastane vardı, hâlâ duruyor mu acaba? Senin bildiğin eski bir mekan var mı?`, followUpTopic: 'food' },
+          { key: 'ak_3', text: `Bak ${curDist} tarafında yıllar önce harika bir pastane vardı, hâlâ duruyor mu acaba? Senin bildiğin eski bir mekan var mı ${pAddrDist}?`, followUpTopic: 'food' },
         ];
     return finish(pickFresh(pool, seed, used), 'chat', 'ankara', 'happy', 11);
+  }
+
+  // 16B. Direct Identity / Occupation / Name / Origin questions (always answer directly!)
+  const pAddrDirect = resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory);
+  if (hasAny(norm, ['adin ne', 'ismin ne', 'isminiz', 'kimsin', 'ne is', 'meslek', 'meslegin', 'nerelisin', 'kac yas', 'ne yapiyorsun'])) {
+    const ageHint =
+      passenger.portrait.age === 'senior'
+        ? 'Yılların Ankara tecrübesi var bende'
+        : passenger.portrait.age === 'young'
+        ? 'Genç yaşta Başkent temposuna alıştım'
+        : 'Uzun zamandır Ankara’da koşturuyorum';
+    const pool: CandidateReply[] = [
+      {
+        key: 'id_self_1',
+        text: `Ben ${passenger.name}, ${passenger.roleTitle.toLocaleLowerCase('tr-TR')} olarak çalışıyorum ${pAddrDirect}. ${ageHint} — sen ne zamandır direksiyon başındasın?`,
+        followUpTopic: 'work',
+      },
+      {
+        key: 'id_self_2',
+        text: `Adım ${passenger.name} ${pAddrDirect}, ${passenger.roleTitle}yim. Bugün ${curDist} tarafından ${destName} yönüne yetişmeye çalışıyorum, senin günün nasıl gidiyor?`,
+        followUpTopic: 'work',
+      },
+    ];
+    return finish(pickFresh(pool, seed, used), 'chat', 'work', 'happy', 10);
+  }
+
+  // 16C. Direct Route / Destination / ETA questions (answer with exact current district & destination!)
+  if (hasAny(norm, ['nereye', 'neresi', 'ne kadar kaldi', 'yakin mi', 'uzak mi', 'kac dakika', 'hangi semt', 'neredeyiz', 'varir miyiz'])) {
+    const pool: CandidateReply[] = [
+      {
+        key: 'rt_dest_1',
+        text: `${destName} tarafına gidiyoruz ${pAddrDirect}, şu an ${curDist} civarındayız — senin sürüşle rahatça varırız!`,
+        followUpTopic: 'traffic',
+      },
+      {
+        key: 'rt_dest_2',
+        text: `Hedef ${destName} ${pAddrDirect}! Acelem yok, sağ salim ve konforlu gidelim yeter.`,
+        followUpTopic: 'ankara',
+      },
+    ];
+    return finish(pickFresh(pool, seed, used), 'chat', 'traffic', 'happy', 9);
   }
 
   // 17. Humor / jokes / laughter
   if (hasAny(norm, ['fikra', 'saka', 'espri', 'haha', 'hehe', 'hahaha', 'komik', 'gul', 'ciddi misin', 'valla mi', 'superdi'])) {
     const pool: CandidateReply[] = [
-      { key: 'jk_1', text: 'Hahaha alemsin kaptan! Ankara’da yolcuyu güldüren şoför nadir bulunur, bugün şanslı günümmüş! Bir de iyi müzik açarsan tam olacak!', followUpTopic: 'music' },
-      { key: 'jk_2', text: 'Bak gülmekten gözümden yaş geldi! Ankara’nın resmi esprisi: "Burası gri değil, sadece ciddi duruyor!" Sende başka hikaye var mı?', followUpTopic: 'ankara' },
+      { key: 'jk_1', text: `Hahaha alemsin ${pAddrDirect}! Ankara’da yolcuyu güldüren şoför nadir bulunur, bugün şanslı günümmüş!`, followUpTopic: 'music' },
+      { key: 'jk_2', text: `Bak gülmekten gözümden yaş geldi ${pAddrDirect}! Ankara’nın resmi esprisi: "Burası gri değil, sadece ciddi duruyor!" Sende başka hikaye var mı?`, followUpTopic: 'ankara' },
     ];
     return finish(pickFresh(pool, seed, used), 'chat', 'humor', 'happy', 13);
   }
 
-  // 18. Greetings & politeness
+  // 18. Greetings & politeness (strictly age-appropriate Turkish addressing!)
   if (hasAny(norm, ['selam', 'merhaba', 'gunaydin', 'iyi aksamlar', 'hos geldin', 'nasilsin', 'naber', 'keyifler', 'kolay gelsin'])) {
     if (passenger.isTourist) {
       const pool: CandidateReply[] = [
-        { key: 'gr_t1', text: 'Merhaba dostum! Çok iyiyim, teşekkürler! Ankara insanı gerçekten çok misafirperver — sende mesai nasıl gidiyor?', followUpTopic: 'work' },
-        { key: 'gr_t2', text: 'Selam kaptan, keyfim harika! Ankara’yı gezdikçe daha çok seviyorum!', followUpTopic: 'ankara' },
+        { key: 'gr_t1', text: `Merhaba ${pAddrDirect}! Çok iyiyim, teşekkürler! Ankara insanı gerçekten çok misafirperver — sende mesai nasıl gidiyor?`, followUpTopic: 'work' },
+        { key: 'gr_t2', text: `Selam ${pAddrDirect}, keyfim harika! Ankara’yı gezdikçe daha çok seviyorum!`, followUpTopic: 'ankara' },
       ];
       return finish(pick(pool), 'chat', 'greeting', 'happy', 10);
     }
     const remembered = context.memory && context.memory.ridesCount > 0 ? 'Seni tekrar görmek güzel! ' : '';
     const pool: CandidateReply[] = [
-      { key: 'gr_1', text: `${remembered}Aleykümselam gardaşım, kolay gelsin! Sende mesai nasıl gidiyor, Başkent sokakları açıldı mı?`, followUpTopic: 'work' },
-      { key: 'gr_2', text: `${remembered}Sağ olasın be kaptan, hele bi senin gibi güler yüzlü 06 şoförüne denk gelmek günümü açtı!`, followUpTopic: 'ankara' },
-      { key: 'gr_3', text: `${remembered}İyidir valla gardaşım, Ankara koşturmacası işte! Akşama sıcak bir çay mı Aspava mı var planda?`, followUpTopic: 'food' },
+      { key: 'gr_1', text: `${remembered}Aleykümselam ${pAddrDirect}, kolay gelsin! Sende mesai nasıl gidiyor, Başkent sokakları açıldı mı?`, followUpTopic: 'work' },
+      { key: 'gr_2', text: `${remembered}Sağ olasın ${pAddrDirect}, senin gibi güler yüzlü 06 şoförüne denk gelmek günümü açtı!`, followUpTopic: 'ankara' },
+      { key: 'gr_3', text: `${remembered}İyidir çok şükür ${pAddrDirect}, Ankara koşturmacası işte! Akşama sıcak bir çay mı Aspava mı var planda?`, followUpTopic: 'food' },
     ];
     return finish(pick(pool), 'chat', 'greeting', 'happy', 10);
   }
 
-  // 19. Compliments, thanks & apologies
+  // 19. Compliments, thanks & apologies (age-appropriate addressing, realistic — no unrealistic tip promises!)
   if (hasAny(norm, ['tesekkur', 'sag ol', 'eyvallah', 'harika', 'super', 'guzel', 'helal', 'rica', 'pardon', 'kusura bakma', 'ozur'])) {
     const isApology = hasAny(norm, ['pardon', 'kusura bakma', 'ozur']);
     const pool: CandidateReply[] = isApology
       ? [
-          { key: 'ap_1', text: 'Hiç sorun değil kaptan, olur öyle şeyler trafikte! Kibarlığın yeter, keyifle devam edelim.', followUpTopic: 'ankara' },
+          { key: 'ap_1', text: `Hiç sorun değil ${pAddrDirect}, olur öyle şeyler trafikte! Kibarlığın yeter, keyifle devam edelim.`, followUpTopic: 'ankara' },
         ]
       : [
-          { key: 'th_1', text: 'Asıl ben teşekkür ederim kaptan, çok kibar insansın! Sana kesin 5 yıldız ve güzel bir bahşiş benden!', followUpTopic: 'ankara' },
-          { key: 'th_2', text: 'Eyvallah abi, neşemiz bol olsun! Böyle şoförler çoğalsa Ankara trafiği bile keyifli olur!', followUpTopic: 'music' },
+          { key: 'th_1', text: `Asıl ben teşekkür ederim ${pAddrDirect}, çok kibar insansın! Seninle yolculuk gerçekten çok rahat geçiyor.`, followUpTopic: 'ankara' },
+          { key: 'th_2', text: `Eyvallah ${pAddrDirect}, neşemiz bol olsun! Böyle şoförler çoğalsa Ankara trafiği bile keyifli olur!`, followUpTopic: 'music' },
         ];
     return finish(pick(pool), 'chat', 'thanks', 'happy', 12);
   }
@@ -2494,53 +2555,61 @@ export function evaluateFreeConversation(
     return finish(pick(clarifyPool), 'chat', 'clarify', 'neutral', 0);
   }
 
-  // 20. Context-aware & question-aware 100% Turkish personality fallback (NEVER empty, NEVER repetitive!)
+  // 20. Context-aware, age-appropriate & question-aware 100% Turkish personality fallback (NEVER repetitive!)
   const askedQuestion = raw.includes('?') || hasAny(norm, ['mi', 'mu', 'mi?', 'ne', 'nasil', 'kim', 'nerede', 'kac', 'sence']);
+  const weatherCue =
+    context.weather === 'snow_heavy' || context.weather === 'snow_light'
+      ? 'karlı'
+      : context.weather === 'rain'
+      ? 'yağmurlu'
+      : context.weather === 'fog'
+      ? 'sisli'
+      : 'ferah';
   const fallbackByType: Record<string, CandidateReply[]> = {
     tourist: [
-      { key: 'fb_tou1', text: askedQuestion ? 'Ne güzel sordun kaptan! Türkçem geliştikçe Ankara’yı daha çok seviyorum — burada senin en sevdiğin yer neresi?' : `Çok haklısın dostum! ${curDist} sokaklarından ${destName} yönüne giderken şehri izlemek çok keyifli!`, followUpTopic: 'ankara' },
-      { key: 'fb_tou2', text: 'Aynen öyle kaptan! Burada akşam yemekten sonra herkes mutlaka çay içiyor, bu gelenek çok hoşuma gitti!', followUpTopic: 'food' },
-      { key: 'fb_tou3', text: `Çok naziksin dostum, seninle sohbet edince ${destName} yolu hemen bitiverdi sanki!`, followUpTopic: 'work' },
+      { key: 'fb_tou1', text: askedQuestion ? `Ne güzel sordun ${pAddr}! Türkçem geliştikçe Ankara’yı daha çok seviyorum — burada senin en sevdiğin yer neresi?` : `Çok haklısın ${pAddr}! ${curDist} sokaklarından ${destName} yönüne bu ${weatherCue} havada giderken şehri izlemek çok keyifli!`, followUpTopic: 'ankara' },
+      { key: 'fb_tou2', text: `Aynen öyle ${pAddr}! Burada akşam yemekten sonra herkes mutlaka çay içiyor, bu gelenek çok hoşuma gitti!`, followUpTopic: 'food' },
+      { key: 'fb_tou3', text: `Çok naziksin ${pAddr}, seninle sohbet edince ${destName} yolu hemen bitiverdi sanki!`, followUpTopic: 'work' },
     ],
     student: [
-      { key: 'fb_stu1', text: askedQuestion ? 'Valla bana sorarsan Ankara’da her şeyin çözümü iki bardak çay ve iyi bir arkadaş grubu! Sen ne dersin abi?' : 'Valla aynen öyle abi, üniversite yıllarında Ankara insana çok şey katıyor. Sınavlar bitse de Kuğulu’da otursak!', followUpTopic: 'food' },
-      { key: 'fb_stu2', text: 'Haha bunu yurttaki arkadaşlara kesin anlatırım kaptan! Senin öğrencilik anıların var mı buralarda?', followUpTopic: 'ankara' },
+      { key: 'fb_stu1', text: askedQuestion ? `Valla bana sorarsan ${pAddr}, Ankara’da her şeyin çözümü iki bardak çay ve iyi bir arkadaş grubu! Sen ne dersin?` : `Aynen öyle ${pAddr}, üniversite yıllarında Ankara insana çok şey katıyor. Sınavlar bitse de Kuğulu’da otursak!`, followUpTopic: 'food' },
+      { key: 'fb_stu2', text: `Haha bunu arkadaşlara kesin anlatırım ${pAddr}! Senin öğrencilik anıların var mı buralarda?`, followUpTopic: 'ankara' },
     ],
     civil_servant: [
-      { key: 'fb_civ1', text: askedQuestion ? 'Güzel soru şoför bey, Başkent’te her şey biraz düzen ve sabır istiyor doğrusu. Siz nasıl görüyorsunuz?' : 'Doğru tespit şoför bey, mesai bitince insan böyle sakin bir sohbetle kafa dinlemek istiyor.', followUpTopic: 'work' },
-      { key: 'fb_civ2', text: `Katılıyorum size! ${curDist} tarafından geçerken eski günler geldi aklıma, zaman çabuk geçiyor.`, followUpTopic: 'ankara' },
+      { key: 'fb_civ1', text: askedQuestion ? `Güzel soru ${pAddr}, Başkent’te her şey biraz düzen ve sabır istiyor doğrusu. Siz nasıl görüyorsunuz?` : `Doğru tespit ${pAddr}, mesai bitince insan böyle sakin bir sohbetle kafa dinlemek istiyor.`, followUpTopic: 'work' },
+      { key: 'fb_civ2', text: `Katılıyorum size ${pAddr}! ${curDist} tarafından geçerken eski günler geldi aklıma, zaman çabuk geçiyor.`, followUpTopic: 'ankara' },
     ],
     retiree: [
-      { key: 'fb_ret1', text: askedQuestion ? 'Vallahi evladım, 40 yıllık Ankara tecrübemle söyleyeyim: bu şehirde dostluk eskimez! Sen de öyle düşünmez misin?' : 'Çok doğru söyledin evladım, senin gibi aklı başında sohbeti tatlı gençler görmek beni mutlu ediyor.', followUpTopic: 'ankara' },
-      { key: 'fb_ret2', text: 'Eskiden Ulus’tan Kızılay’a yürürken herkes birbirine selam verirdi oğlum. Şimdiki gençler hep telefonda!', followUpTopic: 'work' },
+      { key: 'fb_ret1', text: askedQuestion ? `Vallahi ${pAddr}, 40 yıllık Ankara tecrübemle söyleyeyim: bu şehirde dostluk eskimez! Sen de öyle düşünmez misin?` : `Çok doğru söyledin ${pAddr}, senin gibi aklı başında sohbeti tatlı insanlarla yolculuk etmek beni mutlu ediyor.`, followUpTopic: 'ankara' },
+      { key: 'fb_ret2', text: `Eskiden Ulus’tan Kızılay’a yürürken herkes birbirine selam verirdi ${pAddr}. Şimdiki gençler hep telefonda!`, followUpTopic: 'work' },
     ],
     impatient: [
-      { key: 'fb_imp1', text: askedQuestion ? `Kısaca söyleyeyim kaptan: şu an tek derdim ${destName}'e vaktinde inmek, sonra konuşuruz haha!` : 'Aynen aynen haklısın kaptan, muhabbet güzel ama gazı da unutmayalım!', followUpTopic: 'traffic' },
-      { key: 'fb_imp2', text: 'Tamam kaptan süpersin, biraz daha akıcı gidersek benden ekstra bahşiş garanti!', followUpTopic: 'money' },
+      { key: 'fb_imp1', text: askedQuestion ? `Kısaca söyleyeyim ${pAddr}: şu an tek derdim ${destName}'e vaktinde inmek, sonra konuşuruz haha!` : `Aynen haklısın ${pAddr}, muhabbet güzel ama akıcı gidelim!`, followUpTopic: 'traffic' },
+      { key: 'fb_imp2', text: `Tamam ${pAddr} süpersin, vaktinde inelim de bugün yetişecek çok işim var!`, followUpTopic: 'work' },
     ],
     business: [
-      { key: 'fb_bus1', text: askedQuestion ? 'Net konuşayım: Ankara’da işini dürüst yapan her zaman uzun vadede kazanır. Sizde işler bu ay nasıl?' : 'Güzel bir bakış açısı kaptan, toplantı öncesi iyi kafa dağıttım sayende.', followUpTopic: 'money' },
-      { key: 'fb_bus2', text: 'Böyle pratik düşünen insanlarla konuşmak keyifli, yolculuk çok rahat geçiyor.', followUpTopic: 'work' },
+      { key: 'fb_bus1', text: askedQuestion ? `Net konuşayım ${pAddr}: Ankara’da işini dürüst yapan her zaman uzun vadede kazanır. Sizde işler bu ay nasıl?` : `Güzel bir bakış açısı ${pAddr}, toplantı öncesi iyi kafa dağıttım sayende.`, followUpTopic: 'work' },
+      { key: 'fb_bus2', text: `Böyle pratik düşünen insanlarla konuşmak keyifli ${pAddr}, yolculuk çok rahat geçiyor.`, followUpTopic: 'ankara' },
     ],
     auntie: [
-      { key: 'fb_aun1', text: askedQuestion ? 'Ay oğlum ne güzel sordun! Benim fikrim: insanın ağzının tadı yerinde olsun gerisi hallolur. Sen yemek yedin mi bakayım?' : 'Ay çok doğru dedin evladım! Bunu bizim apartmandaki komşulara da anlatacağım!', followUpTopic: 'food' },
-      { key: 'fb_aun2', text: 'Valla seninle sohbet o kadar tatlı ki yol hemen bitti sanki, ellerine sağlık!', followUpTopic: 'weather' },
+      { key: 'fb_aun1', text: askedQuestion ? `Ay ${pAddr} ne güzel sordun! Benim fikrim: insanın ağzının tadı yerinde olsun gerisi hallolur. Sen yemek yedin mi bakayım?` : `Ay çok doğru dedin ${pAddr}! Bunu bizim apartmandaki komşulara da anlatacağım!`, followUpTopic: 'food' },
+      { key: 'fb_aun2', text: `Valla seninle sohbet o kadar tatlı ki ${curDist} yolunu hiç anlamadım ${pAddr}, ellerine sağlık!`, followUpTopic: 'weather' },
     ],
     football_fan: [
-      { key: 'fb_fan1', text: askedQuestion ? 'Valla kaptan her konuyu dönüp dolaşıp maça bağlarım ben, haha! Hafta sonu statta mısın?' : 'İyi dedin gardaş, bu sohbet 90 dakika uzatmasız akar valla!', followUpTopic: 'football' },
+      { key: 'fb_fan1', text: askedQuestion ? `Valla ${pAddr} her konuyu dönüp dolaşıp Başkent futboluna bağlarım ben, haha! Hafta sonu statta mısın?` : `İyi dedin ${pAddr}, bu sohbet 90 dakika uzatmasız akar valla!`, followUpTopic: 'football' },
     ],
     night_owl: [
-      { key: 'fb_owl1', text: askedQuestion ? 'Gecenin bu saatinde derin soru sordun kaptan! Bence bir sıcak çorba içince bütün cevaplar bulunur, ne dersin?' : 'Valla tam gece muhabbeti oldu bu, arkadan hafif bir müzik de olsa tadından yenmez!', followUpTopic: 'music' },
+      { key: 'fb_owl1', text: askedQuestion ? `Gecenin bu saatinde derin soru sordun ${pAddr}! Bence bir sıcak çorba içince bütün cevaplar bulunur, ne dersin?` : `Valla tam gece muhabbeti oldu bu ${pAddr}, arkadan hafif bir müzik de olsa tadından yenmez!`, followUpTopic: 'music' },
     ],
     default: [
-      { key: 'fb_def1', text: askedQuestion ? `Güzel soru gardaş! Bence ${destName} tarafına varana kadar bunun cevabını çözeriz — senin fikrin ne?` : 'Valla haklısın kaptan, Angara mesaisinde her gün ayrı bir hikaye çıkıyor!', followUpTopic: 'ankara' },
-      { key: 'fb_def2', text: 'Bak bunu hiç böyle düşünmemiştim reis, güzel tespit! Peki bugün başka ilginç bir olay oldu mu yolda?', followUpTopic: 'work' },
-      { key: 'fb_def3', text: `İyi dedin kaptan, seninle muhabbet acayip sardı! ${curDist} sokaklarından geçerken zaman su gibi akıyor.`, followUpTopic: 'food' },
+      { key: 'fb_def1', text: askedQuestion ? `Güzel soru ${pAddr}! ${passenger.roleTitle} gözüyle bakınca ${destName} tarafına varana kadar bunu çözeriz — senin fikrin ne?` : `Valla haklısın ${pAddr}, Angara mesaisinde her gün ayrı bir hikaye çıkıyor!`, followUpTopic: 'ankara' },
+      { key: 'fb_def2', text: `Bak bunu hiç böyle düşünmemiştim ${pAddr}, güzel tespit! Peki bugün başka ilginç bir olay oldu mu yolda?`, followUpTopic: 'work' },
+      { key: 'fb_def3', text: `İyi dedin ${pAddr}, seninle muhabbet acayip sardı! Bu ${weatherCue} havada ${curDist} sokaklarından geçmek çok keyifli.`, followUpTopic: 'food' },
     ],
   };
 
   const pool = fallbackByType[passenger.personality] ?? fallbackByType.default;
-  return finish(pick(pool), 'chat', 'chat', 'happy', 8);
+  return finish(pickFresh(pool, seed, used), 'chat', 'chat', 'happy', 8);
 }
 
 export function createFareNegotiation(

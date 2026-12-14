@@ -173,6 +173,8 @@ export interface PassengerMemoryEntry {
   lastTopics: string[];
   lastMood: PortraitMood;
   lastTip: number;
+  lastDistrict?: DistrictId;
+  lastWeather?: WeatherMood;
 }
 
 export interface HighScoreEntry {
