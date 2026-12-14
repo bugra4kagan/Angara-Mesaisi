@@ -30,6 +30,7 @@ import {
   getNodeHubRadius,
   getRoadNameAt,
   getTrafficLightState,
+  isInsideCompactFootprint,
   isPointBlockedBySolid,
   isValidSidewalkSpawn,
   worldDistToKm,
@@ -463,7 +464,7 @@ export class GameSimulation {
     this.renderer = new CityRenderer(canvasHost, profile.graphicsQuality);
 
     this.initPedestrians();
-    this.syncTrafficPool(28);
+    this.syncTrafficPool(14);
 
     // Battery-friendly pause when browser tab / mobile app goes to background
     document.addEventListener('visibilitychange', this.handleVisibilityChange);
@@ -698,15 +699,17 @@ export class GameSimulation {
     this.callbacks.onProfileChanged(this.profile);
   }
 
-  resumeSavedShift(): { career: CareerMode; sessionMode: SessionMode; difficulty: Difficulty } {
+  resumeSavedShift(overrideDifficulty?: Difficulty): { career: CareerMode; sessionMode: SessionMode; difficulty: Difficulty } {
     const saved = this.profile.savedShift;
     if (!saved) {
       const career = this.profile.preferredCareer ?? 'taxi';
-      this.startSession(career, 'career', 'medium');
-      return { career, sessionMode: 'career', difficulty: 'medium' };
+      const fallbackDiff = overrideDifficulty ?? 'medium';
+      this.startSession(career, 'career', fallbackDiff);
+      return { career, sessionMode: 'career', difficulty: fallbackDiff };
     }
-    this.startSession(saved.career, saved.sessionMode, saved.difficulty, true);
-    this.timeMinutes = saved.timeMinutes;
+    const effectiveDifficulty = overrideDifficulty ?? saved.difficulty ?? 'medium';
+    this.startSession(saved.career, saved.sessionMode, effectiveDifficulty, true);
+    this.timeMinutes = Number.isFinite(saved.timeMinutes) ? saved.timeMinutes : 300;
     this.sessionEarned = saved.sessionEarned;
     this.sessionTips = saved.sessionTips ?? 0;
     this.sessionExpenses = { ...createEmptyLedger(), ...saved.sessionExpenses };
@@ -720,10 +723,33 @@ export class GameSimulation {
       : [];
     this.tagDailyBonusEarned = saved.tagDailyBonusEarned ?? 0;
     this.recentReviewNote = saved.recentReviewNote ?? '';
-    // Snap restored coordinates cleanly onto the nearest clear real OSM road so saves never spawn inside buildings or monuments
-    const snapped = getNearestRoadSegment(saved.playerX, saved.playerZ);
-    this.playerX = snapped.projX;
-    this.playerZ = snapped.projZ;
+
+    // Upgrade legacy pre-compact saves cleanly without resetting any career progress:
+    // if saved coordinates fell outside the compact Ankara footprint, spawn safely on Atatürk Bulvarı (Kızılay).
+    const hasFiniteCoords = Number.isFinite(saved.playerX) && Number.isFinite(saved.playerZ);
+    const inCompactMap = hasFiniteCoords && isInsideCompactFootprint(saved.playerX, saved.playerZ);
+    let relocatedFromLegacyEdge = false;
+    if (inCompactMap) {
+      const snapped = getNearestRoadSegment(saved.playerX, saved.playerZ);
+      if (snapped.dist <= 95) {
+        this.playerX = snapped.projX;
+        this.playerZ = snapped.projZ;
+        this.playerAngle = Number.isFinite(saved.playerAngle) ? saved.playerAngle : Math.PI;
+        this.currentRoadName = snapped.edge.name;
+      } else {
+        relocatedFromLegacyEdge = true;
+      }
+    } else {
+      relocatedFromLegacyEdge = true;
+    }
+
+    if (relocatedFromLegacyEdge) {
+      this.playerX = KIZILAY_START_POS.x;
+      this.playerZ = KIZILAY_START_POS.z;
+      this.playerAngle = Math.PI;
+      this.currentRoadName = getRoadNameAt(this.playerX, this.playerZ);
+    }
+
     if (isPointBlockedBySolid(this.playerX, this.playerZ, 1.8)) {
       const safeNode = OSM_NODES[getNearestRoadNode(this.playerX, this.playerZ)];
       if (safeNode) {
@@ -732,18 +758,38 @@ export class GameSimulation {
       }
     }
     this.resolveBuildingCollisions();
-    this.playerAngle = saved.playerAngle;
-    this.currentRoadName = snapped.edge.name;
-    this.lastPlateRentalHour = Math.floor(saved.timeMinutes / 60);
-    this.lastStandFeeHour = Math.floor(saved.timeMinutes / 60);
+    this.lastPlateRentalHour = Math.floor(this.timeMinutes / 60);
+    this.lastStandFeeHour = Math.floor(this.timeMinutes / 60);
+
+    // Re-sync NPC traffic, passengers/offers & shared 3D city chunks around the actual restored location!
+    const targetTraffic = effectiveDifficulty === 'easy' ? 10 : effectiveDifficulty === 'hard' ? 18 : 14;
+    this.trafficCars = [];
+    this.syncTrafficPool(targetTraffic);
+    this.waitingPassengers = [];
+    this.tagOffers = [];
+    if (saved.career === 'taxi') {
+      for (let i = 0; i < 16; i++) {
+        this.spawnWaitingPassenger(i === 0);
+      }
+    } else {
+      this.refreshTagDemandZones(true);
+      this.populateTagOffers(this.getDesiredTagOfferCount());
+    }
+    if (this.profile.graphicsQuality) {
+      this.renderer.setGraphicsQuality(this.profile.graphicsQuality, true);
+    }
+    this.renderer.syncWorldForSession(this.playerX, this.playerZ, this.playerAngle, this.timeMinutes, this.weather);
+
     this.persistShiftSnapshot();
     this.callbacks.onProfileChanged(this.profile);
     this.callbacks.onToast(
-      `Kaldığın mesaiden devam edildi (${saved.career === 'taxi' ? 'Sarı Taksi' : 'TAG'} · ${saved.tripsCompleted} sefer).`,
+      relocatedFromLegacyEdge
+        ? `Kompakt Ankara haritasına göre Kızılay'dan devam edildi (${saved.career === 'taxi' ? 'Sarı Taksi' : 'TAG'} · ${saved.tripsCompleted} sefer).`
+        : `Kaldığın mesaiden devam edildi (${saved.career === 'taxi' ? 'Sarı Taksi' : 'TAG'} · ${saved.tripsCompleted} sefer).`,
       'gold'
     );
     this.pushHudSnapshot();
-    return { career: saved.career, sessionMode: saved.sessionMode, difficulty: saved.difficulty };
+    return { career: saved.career, sessionMode: saved.sessionMode, difficulty: effectiveDifficulty };
   }
 
   setCustomNavTarget(target: CustomNavTarget | null): void {
@@ -992,7 +1038,12 @@ export class GameSimulation {
     this.lastTagOfferTime = this.elapsedSec;
     this.lastPassengerSpawn = this.elapsedSec;
 
+    // Ensure shared graphics quality & synchronous 3x3 compact city core on Frame 1 for BOTH Taxi and TAG!
+    if (this.profile.graphicsQuality) {
+      this.renderer.setGraphicsQuality(this.profile.graphicsQuality, true);
+    }
     if (!skipInitialSave) {
+      this.renderer.syncWorldForSession(this.playerX, this.playerZ, this.playerAngle, this.timeMinutes, this.weather);
       this.persistShiftSnapshot();
       this.callbacks.onProfileChanged(this.profile);
     }
@@ -1021,14 +1072,22 @@ export class GameSimulation {
     this.recentRequestTypes = [];
     this.waitingPassengers = [];
 
+    const targetTraffic = this.difficulty === 'easy' ? 10 : this.difficulty === 'hard' ? 18 : 14;
+    this.trafficCars = [];
+    this.syncTrafficPool(targetTraffic);
+
     if (newCareer === 'taxi') {
       for (let i = 0; i < 16; i++) this.spawnWaitingPassenger(i === 0);
       this.callbacks.onToast('Sarı Ankara Taksisine geçtin! Sürekli yolcu talebi, taksimetre + plaka/durak gideri.', 'gold');
     } else {
-      for (let i = 0; i < 5; i++) this.spawnWaitingPassenger(false);
-      this.populateTagOffers(4);
+      this.refreshTagDemandZones(true);
+      this.populateTagOffers(this.getDesiredTagOfferCount());
       this.callbacks.onToast('TAG sivil aracına geçtin! Telefondaki çoklu çağrılardan dilediğini seç.', 'dark');
     }
+    if (this.profile.graphicsQuality) {
+      this.renderer.setGraphicsQuality(this.profile.graphicsQuality, true);
+    }
+    this.renderer.syncWorldForSession(this.playerX, this.playerZ, this.playerAngle, this.timeMinutes, this.weather);
     this.persistShiftSnapshot();
     this.callbacks.onProfileChanged(this.profile);
     this.pushHudSnapshot();
@@ -3829,9 +3888,13 @@ export class GameSimulation {
         : undefined;
 
       // Occasional VIP Transfer (priority for Silver/Gold/Diamond & Comfort/Premium)
+      // Preserve live city-event missions (matchday, wedding, concert, holiday) & district-authentic passengers!
+      const isEventMission = Boolean(
+        wp.missionKind && (wp.missionKind === 'matchday' || wp.missionKind === 'wedding' || wp.missionKind === 'concert' || wp.missionKind === 'holiday')
+      );
       const vipChance =
         offerCategory === 'premium' ? 0.65 : tier.id === 'diamond' || tier.id === 'gold' ? 0.34 : 0.18;
-      const isVipTransfer = !wp.storyId && Math.random() < vipChance;
+      const isVipTransfer = !wp.storyId && !isEventMission && Math.random() < vipChance;
       if (isVipTransfer && vipPool.length > 0) {
         wp.archetype = vipPool[Math.floor(Math.random() * vipPool.length)];
         if (Math.random() < 0.5) {

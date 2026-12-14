@@ -142,7 +142,16 @@ function hydrateCareerSlot(career: CareerMode, raw: Partial<CareerSlotData> | un
           )
         : createDefaultCustomization().ownedIds,
     },
-    savedShift: raw.savedShift && raw.savedShift.career === career ? { ...raw.savedShift } : null,
+    savedShift:
+      raw.savedShift && raw.savedShift.career === career
+        ? {
+            ...raw.savedShift,
+            timeMinutes: Number.isFinite(raw.savedShift.timeMinutes) ? raw.savedShift.timeMinutes : 300,
+            playerX: Number.isFinite(raw.savedShift.playerX) ? raw.savedShift.playerX : 0,
+            playerZ: Number.isFinite(raw.savedShift.playerZ) ? raw.savedShift.playerZ : 0,
+            playerAngle: Number.isFinite(raw.savedShift.playerAngle) ? raw.savedShift.playerAngle : Math.PI,
+          }
+        : null,
     highScores:
       Array.isArray(raw.highScores) && raw.highScores.length > 0
         ? raw.highScores.map((h) => ({ ...h }))

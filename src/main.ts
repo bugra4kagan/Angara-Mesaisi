@@ -243,8 +243,7 @@ function bootstrap(): void {
         mainMenu.setVisible(false);
         hud.setVisible(true);
         if (profile.savedShift && profile.savedShift.career === career) {
-          lastSessionConfig = sim.resumeSavedShift();
-          lastSessionConfig.difficulty = difficulty;
+          lastSessionConfig = sim.resumeSavedShift(difficulty);
         } else {
           lastSessionConfig = { career, sessionMode: 'career', difficulty };
           sim.startSession(career, 'career', difficulty);

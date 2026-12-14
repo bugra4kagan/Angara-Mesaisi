@@ -1815,10 +1815,42 @@ export class CityRenderer {
     }
   }
 
+  /**
+   * Synchronously prepares the shared 3D city world (3x3 high-detail chunk core, landmarks, lighting & camera)
+   * whenever a Taxi or TAG session starts, resumes a saved shift, or switches careers.
+   * Guarantees 100% visual & streaming parity on Frame 1 across both careers.
+   */
+  syncWorldForSession(
+    playerX: number,
+    playerZ: number,
+    playerAngle: number,
+    timeMinutes: number,
+    weather: WeatherMood
+  ): void {
+    this.lastChunkKey = '';
+    this.lastLandmarkCheckX = 99999;
+    this.lastLandmarkCheckZ = 99999;
+    this.lastLightingMinutes = -999;
+    this.lastLightingWeather = null;
+    this.cameraInitialized = false;
+    this.arrowYawInitialized = false;
+    this.pendingChunkQueue.length = 0;
+    this.smoothHillPitch = 0;
+    this.smoothBodyRoll = 0;
+
+    this.updateStreamedChunks(playerX, playerZ, true);
+    this.updateStreamedLandmarks(playerX, playerZ);
+    this.updateLighting(timeMinutes, weather);
+
+    const playerY = getAnkaraElevation(playerX, playerZ) + 0.16;
+    this.playerGroup.position.set(playerX, playerY, playerZ);
+    this.playerGroup.rotation.set(0, playerAngle, 0);
+  }
+
   // ==================== DYNAMIC CHUNK STREAMING & LOD ====================
-  private updateStreamedChunks(playerX: number, playerZ: number): void {
+  private updateStreamedChunks(playerX: number, playerZ: number, forceSyncCore = false): void {
     const { cx: pcx, cz: pcz, key } = getChunkCoords(playerX, playerZ);
-    const isInitialBootstrap = this.loadedChunks.size === 0;
+    const isInitialBootstrap = forceSyncCore || this.loadedChunks.size === 0;
 
     if (key !== this.lastChunkKey) {
       this.lastChunkKey = key;
@@ -1857,12 +1889,17 @@ export class CityRenderer {
       }
       this.pendingChunkQueue.sort((a, b) => a.dist2 - b.dist2);
 
-      // On first frame only, synchronously load immediate 3x3 high-detail core so initial view is instant & complete
+      // On initial boot or session start/resume, synchronously load the immediate 3x3 high-detail core so Frame 1 is complete
       if (isInitialBootstrap) {
         while (this.pendingChunkQueue.length > 0 && this.pendingChunkQueue[0].dist2 <= 2) {
           const item = this.pendingChunkQueue.shift()!;
+          const existing = this.loadedChunks.get(item.key);
+          if (existing && existing.lod === item.lod) continue;
           const data = getChunkData(item.cx, item.cz);
           const built = this.buildChunkMesh(item.cx, item.cz, item.lod, data);
+          if (existing) {
+            this.disposeChunk(existing);
+          }
           this.worldRoot.add(built.group);
           this.loadedChunks.set(item.key, built);
         }
@@ -3240,13 +3277,16 @@ export class CityRenderer {
       activeIds.add(car.id);
       let mesh = this.trafficMeshes.get(car.id);
       if (!mesh) {
+        const isFriendlyTag = Boolean(car.familiarLabel && !car.isTaxi && !car.isPolice);
         mesh = createOutlinedVehicleMesh(
           car.color,
-          car.isPolice ? '#1652b5' : '#e6ebf2',
-          car.isPolice ? 'sedan' : car.familiarLabel ? 'sedan' : car.id % 3 === 0 ? 'hatchback' : 'sedan',
+          car.isPolice ? '#1652b5' : isFriendlyTag ? '#22c55e' : '#e6ebf2',
+          car.isPolice || isFriendlyTag || car.familiarLabel ? 'sedan' : car.id % 3 === 0 ? 'hatchback' : 'sedan',
           car.isTaxi,
           this.textures,
-          Boolean(car.isPolice)
+          Boolean(car.isPolice),
+          undefined,
+          isFriendlyTag
         );
         mesh.userData.headlightBeam = (mesh.getObjectByName('headlightBeam') as THREE.Mesh | undefined) ?? null;
         if (car.isPolice) {
