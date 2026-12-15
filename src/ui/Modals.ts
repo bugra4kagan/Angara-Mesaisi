@@ -29,6 +29,7 @@ import {
   getEffectiveVehiclePlate,
   getNextGarageUpgradeCost,
   getPropertyById,
+  getVehicleAccidents,
   getVehicleDamage,
   hydrateBossState,
   validateCustomPlate,
@@ -279,6 +280,7 @@ export class ModalManager {
   private outcomeDlg = createDialogShell('SONUÇ');
   private accountDlg = createDialogShell('HESAP & BULUT YEDEK');
   private repairDlg = createDialogShell('OSTİM SERVİS & YOL YARDIM');
+  private conditionDlg = createDialogShell('ARAÇ DURUMU & BAKIM');
 
   private onDialogStateChange?: (openCount: number) => void;
 
@@ -297,6 +299,7 @@ export class ModalManager {
       this.outcomeDlg.dialog,
       this.accountDlg.dialog,
       this.repairDlg.dialog,
+      this.conditionDlg.dialog,
     ];
     for (const d of all) {
       d.addEventListener('close', () => {
@@ -848,8 +851,14 @@ export class ModalManager {
   }
 
   // ==================== 2. MAĞAZA: GALERİ · ÖZELLEŞTİR · EMLAK · İŞLETME ====================
-  openStore(profile: PlayerProfile, onUpdateProfile: (p: PlayerProfile) => void): void {
+  openStore(
+    profile: PlayerProfile,
+    onUpdateProfile: (p: PlayerProfile) => void,
+    storeCtx?: { repairDiscountPct?: number; repairShopName?: string }
+  ): void {
     const { dialog, body, footer } = this.storeDlg;
+    const locRepairDiscount = storeCtx?.repairDiscountPct ?? 0;
+    const locRepairShopName = storeCtx?.repairShopName;
     if (!profile.customization) profile.customization = createDefaultCustomization();
     const initialCareer = profile.preferredCareer ?? 'taxi';
     profile.boss = hydrateBossState(initialCareer, profile.boss ?? profile.careers?.[initialCareer]?.boss);
@@ -1932,24 +1941,32 @@ export class ModalManager {
 
             card.append(head, desc, stats);
 
-            // Owned vehicle condition & direct partial/full repair controls
+            // Owned vehicle condition, accident history & direct partial/full repair controls
             if (owned) {
               const dmg = getVehicleDamage(boss, v.id);
+              const healthPct = Math.max(0, Math.round(100 - dmg));
+              const vehAcc = getVehicleAccidents(boss, v.id);
               const condRow = document.createElement('div');
               condRow.className = 'boss-summary-bar';
               condRow.style.padding = '5px 8px';
               condRow.style.fontSize = '11px';
               const condTxt = document.createElement('span');
               condTxt.style.color = dmg >= 70 ? '#b91c1c' : dmg >= 35 ? '#b45309' : '#15803d';
+              const discHint =
+                locRepairDiscount > 0
+                  ? `${locRepairShopName ?? 'Servis'} -%${locRepairDiscount}`
+                  : 'OSTİM’de -%20';
               condTxt.textContent =
-                dmg <= 0 ? '✅ Kondisyon: %100 (Hasar Yok)' : `🔧 Araç Hasarı: %${Math.round(dmg)} (OSTİM’de -%20 indirimli)`;
+                dmg <= 0
+                  ? `✅ Sağlık %100 · Hasar %0 · Kaza: ${vehAcc} (Toplam: ${boss.lifetimeAccidents ?? 0})`
+                  : `🔧 Sağlık %${healthPct} · Hasar %${Math.round(dmg)} · Kaza: ${vehAcc} (${discHint})`;
               condRow.appendChild(condTxt);
 
               if (dmg > 0) {
                 const repBtns = document.createElement('div');
                 repBtns.className = 'boss-btn-row';
-                const qPartial = computeRepairCost(v, dmg, 'partial', 0);
-                const qFull = computeRepairCost(v, dmg, 'full', 0);
+                const qPartial = computeRepairCost(v, dmg, 'partial', locRepairDiscount);
+                const qFull = computeRepairCost(v, dmg, 'full', locRepairDiscount);
 
                 if (dmg >= 25) {
                   const pBtn = document.createElement('button');
@@ -1965,6 +1982,7 @@ export class ModalManager {
                     sound.playCash();
                     profile.money -= qPartial.cost;
                     boss.vehicleDamage[v.id] = qPartial.targetDamage;
+                    // Never reset lifetimeAccidents or vehicleAccidents on repair!
                     commitProfile(`🔧 ${v.name} kısmen onarıldı (Hasar: %${Math.round(qPartial.targetDamage)}).`);
                     render();
                   });
@@ -1984,6 +2002,7 @@ export class ModalManager {
                   sound.playCash();
                   profile.money -= qFull.cost;
                   boss.vehicleDamage[v.id] = 0;
+                  // Never reset lifetimeAccidents or vehicleAccidents on repair!
                   commitProfile(`🔧 ${v.name} tamamen onarıldı (%0 hasar)!`);
                   render();
                 });
@@ -2110,6 +2129,174 @@ export class ModalManager {
       });
       footer.appendChild(closeBtn);
     }
+
+    this.show(dialog);
+  }
+
+  // ==================== 2c. ARAÇ DURUMU & KAZA GEÇMİŞİ PANELİ ====================
+  openVehicleConditionPanel(opts: {
+    career: CareerMode;
+    vehicle: VehicleDef;
+    plateText: string;
+    damagePct: number;
+    shiftAccidents: number;
+    vehicleAccidents: number;
+    lifetimeAccidents: number;
+    money: number;
+    shopName?: string;
+    discountPct?: number;
+    onRepair: (mode: 'partial' | 'full' | 'emergency') => void;
+    onOpenStore: () => void;
+  }): void {
+    const { dialog, body, footer } = this.conditionDlg;
+    body.replaceChildren();
+    footer.replaceChildren();
+
+    const isTag = opts.career === 'tag';
+    const dmg = Math.max(0, Math.min(100, Math.round(opts.damagePct)));
+    const health = 100 - dmg;
+    const discount = opts.discountPct ?? 0;
+    const qPartial = computeRepairCost(opts.vehicle, dmg, 'partial', discount);
+    const qFull = computeRepairCost(opts.vehicle, dmg, 'full', discount);
+    const barColor = dmg >= 70 ? '#dc2626' : dmg >= 35 ? '#d97706' : '#16a34a';
+
+    const topCard = document.createElement('div');
+    topCard.className = `boss-card ${isTag ? 'is-owned-tag' : 'is-owned-taxi'}`;
+    topCard.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+        <div>
+          <div style="font-weight:900;font-size:15px;">🚗 ${opts.vehicle.name}</div>
+          <div style="font-size:11.5px;font-weight:800;color:#475569;margin-top:2px;">
+            ${isTag ? 'TAG SİVİL' : '06 TAKSİ'} · Plaka: ${opts.plateText}
+          </div>
+        </div>
+        <span class="boss-pill" style="background:${barColor};font-size:12px;padding:4px 8px;">
+          SAĞLIK %${health}
+        </span>
+      </div>
+      <div>
+        <div style="display:flex;justify-content:space-between;font-size:11.5px;font-weight:800;margin-bottom:4px;">
+          <span style="color:#15803d;">Sağlamlık: %${health}</span>
+          <span style="color:${barColor};">Hasar: %${dmg}</span>
+        </div>
+        <div class="cond-bar-track">
+          <div class="cond-bar-fill" style="width:${health}%;background:${barColor};"></div>
+        </div>
+      </div>
+    `;
+    body.appendChild(topCard);
+
+    const statsGrid = document.createElement('div');
+    statsGrid.className = 'cond-stats-grid';
+    statsGrid.innerHTML = `
+      <div class="cond-stat-box">
+        <div class="cond-stat-val">${opts.shiftAccidents}</div>
+        <div class="cond-stat-lbl">BU VARDİYA KAZA</div>
+      </div>
+      <div class="cond-stat-box">
+        <div class="cond-stat-val">${opts.vehicleAccidents}</div>
+        <div class="cond-stat-lbl">BU ARAÇ KAZASI</div>
+      </div>
+      <div class="cond-stat-box">
+        <div class="cond-stat-val">${opts.lifetimeAccidents}</div>
+        <div class="cond-stat-lbl">KARİYER TOPLAM</div>
+      </div>
+    `;
+    body.appendChild(statsGrid);
+
+    const repairCard = document.createElement('div');
+    repairCard.className = 'boss-card';
+    repairCard.innerHTML = `
+      <div style="font-weight:900;font-size:13.5px;">🔧 Tahmini Onarım & Servis Durumu</div>
+      <div style="font-size:11.5px;font-weight:700;color:#334155;">
+        Kasa: <strong>₺${Math.round(opts.money).toLocaleString('tr-TR')}</strong> ·
+        ${
+          dmg <= 0
+            ? 'Araç sapasağlam, onarım gerekmiyor.'
+            : `Tahmini Tam Tamir: <strong>₺${qFull.cost}</strong>${
+                discount > 0
+                  ? ` <span style="color:#15803d;">(${opts.shopName ?? 'Servis'} -%${discount} indirimli!)</span>`
+                  : ' (OSTİM Oto Sanayi’de -%20 indirim uygulanır)'
+              }`
+        }
+      </div>
+      <div style="font-size:10.5px;font-weight:700;color:#64748b;">
+        Not: Onarım araç hasarını düşürür; kariyer ve araç kaza geçmişi kalıcı olarak korunur.
+      </div>
+    `;
+
+    const actionCol = document.createElement('div');
+    actionCol.style.display = 'flex';
+    actionCol.style.flexDirection = 'column';
+    actionCol.style.gap = '7px';
+    actionCol.style.marginTop = '4px';
+
+    if (dmg > 0) {
+      const fullBtn = document.createElement('button');
+      fullBtn.type = 'button';
+      const canFull = opts.money >= qFull.cost;
+      fullBtn.className = `comic-btn ${canFull ? 'comic-btn--success' : ''}`;
+      fullBtn.textContent = `TAM ONARIM (%0 Hasar) · ₺${qFull.cost}`;
+      fullBtn.disabled = !canFull;
+      fullBtn.addEventListener('click', () => {
+        if (!canFull) return;
+        opts.onRepair('full');
+        dialog.close();
+      });
+      actionCol.appendChild(fullBtn);
+
+      if (dmg >= 25) {
+        const partBtn = document.createElement('button');
+        partBtn.type = 'button';
+        const canPart = opts.money >= qPartial.cost;
+        partBtn.className = `comic-btn ${canPart ? 'comic-btn--yellow' : ''}`;
+        partBtn.textContent = `KISMİ ONARIM (%${Math.round(qPartial.targetDamage)} Hasar) · ₺${qPartial.cost}`;
+        partBtn.disabled = !canPart;
+        partBtn.addEventListener('click', () => {
+          if (!canPart) return;
+          opts.onRepair('partial');
+          dialog.close();
+        });
+        actionCol.appendChild(partBtn);
+      }
+
+      if (dmg >= 95 || opts.money < qPartial.cost) {
+        const emBtn = document.createElement('button');
+        emBtn.type = 'button';
+        emBtn.className = 'comic-btn comic-btn--dark';
+        emBtn.textContent = `ÜCRETSİZ ACİL YOL YARDIM (%${EMERGENCY_RECOVERY_DAMAGE_TARGET} Geçici Onarım)`;
+        emBtn.addEventListener('click', () => {
+          sound.playClick();
+          opts.onRepair('emergency');
+          dialog.close();
+        });
+        actionCol.appendChild(emBtn);
+      }
+    }
+
+    const storeShortcut = document.createElement('button');
+    storeShortcut.type = 'button';
+    storeShortcut.className = `comic-btn ${isTag ? 'comic-btn--green' : 'comic-btn--yellow'}`;
+    storeShortcut.textContent = 'MAĞAZA (GALERİ · PLAKA · EMLAK · İŞLETME)';
+    storeShortcut.addEventListener('click', () => {
+      sound.playClick();
+      dialog.close();
+      opts.onOpenStore();
+    });
+    actionCol.appendChild(storeShortcut);
+
+    repairCard.appendChild(actionCol);
+    body.appendChild(repairCard);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'comic-btn continue-big-btn';
+    closeBtn.textContent = 'MESAİYE DÖN';
+    closeBtn.addEventListener('click', () => {
+      sound.playClick();
+      dialog.close();
+    });
+    footer.appendChild(closeBtn);
 
     this.show(dialog);
   }
@@ -2661,6 +2848,7 @@ export class ModalManager {
     currentCareer: CareerMode;
     onResume: () => void;
     onOpenFinance: () => void;
+    onOpenVehicleCondition?: () => void;
     onOpenProfile: () => void;
     onOpenStore: () => void;
     onOpenHelp: () => void;
@@ -2676,7 +2864,7 @@ export class ModalManager {
       b.className = `comic-btn ${variant}`;
       b.style.width = '100%';
       b.style.padding = '10px 14px';
-      b.style.fontSize = '18px';
+      b.style.fontSize = '17px';
       b.style.display = 'flex';
       b.style.alignItems = 'center';
       b.style.justifyContent = 'center';
@@ -2694,16 +2882,23 @@ export class ModalManager {
       return b;
     };
 
-    const resumeVariant = params.currentCareer === 'tag' ? 'comic-btn--green' : 'comic-btn--yellow';
+    const careerBtnVariant = params.currentCareer === 'tag' ? 'comic-btn--green' : 'comic-btn--yellow';
 
-    body.append(
-      makeBtn('MESAİYE DEVAM ET', resumeVariant, params.onResume),
+    const items: HTMLElement[] = [
+      makeBtn('MESAİYE DEVAM ET', careerBtnVariant, params.onResume),
+      makeBtn('MAĞAZA', careerBtnVariant, params.onOpenStore, renderPixelIconHtml('store', 22)),
+    ];
+    if (params.onOpenVehicleCondition) {
+      items.push(makeBtn('ARAÇ DURUMU & TAMİR', '', params.onOpenVehicleCondition));
+    }
+    items.push(
       makeBtn('GELİR / GİDER RAPORU', '', params.onOpenFinance, renderPixelIconHtml('chart_up', 22)),
       makeBtn('SÜRÜŞ AYARLARI & SES', '', params.onOpenProfile),
-      makeBtn('MAĞAZA VE ARAÇLAR', '', params.onOpenStore),
       makeBtn('NASIL OYNANIR?', '', params.onOpenHelp),
       makeBtn('ANA MENÜYE DÖN', 'comic-btn--danger', params.onQuitToMenu)
     );
+
+    body.append(...items);
 
     this.show(dialog);
   }

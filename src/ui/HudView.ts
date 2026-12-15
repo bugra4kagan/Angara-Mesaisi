@@ -30,6 +30,7 @@ export interface HudCallbacks {
   onAcceptRadioCall: () => void;
   onRejectRadioCall: () => void;
   onOpenRepairShop?: () => void;
+  onOpenVehicleCondition?: () => void;
 }
 
 export class HudView {
@@ -54,6 +55,7 @@ export class HudView {
   private econGrossEl: HTMLElement;
   private econExpEl: HTMLElement;
   private econNetEl: HTMLElement;
+  private vehicleStatusBtn: HTMLButtonElement;
 
   // Blue GPS banner removed: navigation lives cleanly in the minimap & vehicle roof arrow!
 
@@ -225,7 +227,21 @@ export class HudView {
     this.econNetEl = document.createElement('span');
     this.econNetEl.className = 'hud-econ-net';
     this.econNetEl.textContent = 'Net: ₺0';
-    econStrip.append(this.econGrossEl, this.econExpEl, this.econNetEl);
+
+    // Always-visible compact Vehicle Health & Damage % pill (1-tap opens Araç Durumu panel!)
+    this.vehicleStatusBtn = document.createElement('button');
+    this.vehicleStatusBtn.type = 'button';
+    this.vehicleStatusBtn.className = 'hud-health-pill is-taxi';
+    this.vehicleStatusBtn.setAttribute('aria-label', 'Araç sağlığı ve hasar durumunu aç');
+    this.vehicleStatusBtn.textContent = '💚 %100 · H:%0';
+    this.vehicleStatusBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.vehicleStatusBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      sound.playClick();
+      callbacks.onOpenVehicleCondition?.();
+    });
+
+    econStrip.append(this.econGrossEl, this.econExpEl, this.econNetEl, this.vehicleStatusBtn);
 
     headerStack.append(topBar, this.tickerBar, econStrip);
     this.root.appendChild(headerStack);
@@ -848,6 +864,15 @@ export class HudView {
     }
 
     const dmg = Math.round(snap.vehicleDamage ?? 0);
+    const health = Math.max(0, Math.min(100, Math.round(snap.vehicleHealth ?? 100 - dmg)));
+    const isTagCareer = snap.career === 'tag';
+    this.vehicleStatusBtn.classList.toggle('is-tag', isTagCareer);
+    this.vehicleStatusBtn.classList.toggle('is-taxi', !isTagCareer);
+    this.vehicleStatusBtn.classList.toggle('is-warn', dmg >= 35 && dmg < 70);
+    this.vehicleStatusBtn.classList.toggle('is-crit', dmg >= 70);
+    const healthIcon = dmg >= 70 ? '🔧' : dmg >= 35 ? '⚠️' : '💚';
+    this.vehicleStatusBtn.textContent = `${healthIcon} %${health} · H:%${dmg}`;
+
     const showRepairBtn = Boolean((snap.nearRepairShop && dmg > 0) || dmg >= 70);
     this.repairBtn.classList.toggle('is-hidden', !showRepairBtn);
     if (showRepairBtn) {

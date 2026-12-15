@@ -299,6 +299,8 @@ export interface BossCareerState {
   claimedMilestones: string[];
   customPlates: Record<string, CustomPlateRecord>; // per-vehicle custom fictional plate!
   vehicleDamage: Record<string, number>; // per-vehicle persistent 0..100 damage!
+  lifetimeAccidents: number; // persistent career lifetime collision count (never reset by repairs!)
+  vehicleAccidents: Record<string, number>; // per-vehicle persistent collision history!
 }
 
 export interface TagDriverTierInfo {
@@ -890,5 +892,10 @@ export interface GameHudSnapshot {
   xp: number;
   nextLevelXp: number;
   vehicleDamage?: number; // 0..100 active vehicle condition damage
+  vehicleHealth?: number; // 0..100 active vehicle health (100 - damage)
+  shiftAccidents?: number;
+  lifetimeAccidents?: number;
+  vehicleAccidents?: number;
+  estimatedRepairCost?: number;
   nearRepairShop?: { id: string; name: string; district: DistrictId; discountPct: number } | null;
 }

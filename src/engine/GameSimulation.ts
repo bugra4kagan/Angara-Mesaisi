@@ -62,6 +62,7 @@ import {
   getBusinessTiers,
   getEffectiveVehiclePlate,
   getPropertyById,
+  getVehicleAccidents,
   getVehicleDamage,
   hydrateBossState,
 } from '../data/bossProgression';
@@ -396,6 +397,8 @@ export class GameSimulation {
   private ridesSinceDispute = 3;
   private lastPoliceAssistSec = -300;
   private breakdownPromptOpen = false;
+  private shiftAccidents = 0;
+  private lastAccidentCountSec = -10;
 
   // Player vehicle physics (spawns on real Atatürk Bulvarı, Kızılay Meydanı!)
   playerX = KIZILAY_START_POS.x;
@@ -1010,6 +1013,8 @@ export class GameSimulation {
     this.lastMaintenanceDist = 0;
     this.ridesSinceDispute = 3;
     this.breakdownPromptOpen = false;
+    this.shiftAccidents = 0;
+    this.lastAccidentCountSec = -10;
     this.nitroCharge = 100;
     this.nitroActive = false;
     this.nitroTimeLeft = 0;
@@ -3324,12 +3329,35 @@ export class GameSimulation {
     return { ok: true, cost: quote.cost, newDamage: quote.targetDamage, message: msg };
   }
 
+  /**
+   * Deduplicated collision event recorder (1.5s cooldown prevents a single wall/traffic contact
+   * from incrementing shift, vehicle, or lifetime accident counters multiple times).
+   */
+  recordCollisionAccident(impactSpeed: number): boolean {
+    if (this.elapsedSec - this.lastAccidentCountSec < 1.5) return false;
+    this.lastAccidentCountSec = this.elapsedSec;
+    const veh = this.getActiveVehicle();
+    const boss = this.getBossState();
+    this.shiftAccidents += 1;
+    boss.lifetimeAccidents = (boss.lifetimeAccidents ?? 0) + 1;
+    boss.vehicleAccidents[veh.id] = getVehicleAccidents(boss, veh.id) + 1;
+    const impactDmg = Math.max(4, Math.min(11, Math.round(Math.abs(impactSpeed) * 0.45 + 3.5)));
+    this.applyVehicleDamage(impactDmg, true);
+    saveProfile(this.profile);
+    this.callbacks.onProfileChanged(this.profile);
+    return true;
+  }
+
+  getShiftAccidents(): number {
+    return this.shiftAccidents;
+  }
+
   private onMinorCrash(): void {
-    // Rebalanced maintenance repair cost (-50%) + gradual arcade collision damage (4..11 points)
+    // Count each collision event strictly once using a 1.5s deduplication cooldown!
+    const counted = this.recordCollisionAccident(this.playerSpeed);
+    if (!counted) return;
     const repairCost = this.career === 'taxi' ? 6 : 4;
     this.recordExpense('maintenance', repairCost, 'Hasar', '#ff8b7b');
-    const impactDmg = Math.max(4, Math.min(11, Math.round(Math.abs(this.playerSpeed) * 0.45 + 3.5)));
-    this.applyVehicleDamage(impactDmg, true);
     if (this.activeRide && this.activeRide.phase === 'carrying') {
       this.activeRide.crashCount = (this.activeRide.crashCount ?? 0) + 1;
       const askedSmooth = Boolean(this.activeRide.cabinState?.smoothDriveRequested);
@@ -6149,6 +6177,7 @@ export class GameSimulation {
     const bossHud = this.getBossState();
     const curDamage = getVehicleDamage(bossHud, activeVehHud.id);
     const nearShop = REPAIR_SHOPS.find((s) => Math.hypot(this.playerX - s.x, this.playerZ - s.z) <= 52) ?? null;
+    const estRepair = computeRepairCost(activeVehHud, curDamage, 'full', nearShop?.discountPct ?? 0).cost;
 
     const snap: GameHudSnapshot = {
       money: Math.round(this.profile.money),
@@ -6190,6 +6219,11 @@ export class GameSimulation {
       xp: this.profile.xp,
       nextLevelXp: lvl.nextLevelXp,
       vehicleDamage: curDamage,
+      vehicleHealth: Math.max(0, Math.round(100 - curDamage)),
+      shiftAccidents: this.shiftAccidents,
+      lifetimeAccidents: bossHud.lifetimeAccidents ?? 0,
+      vehicleAccidents: getVehicleAccidents(bossHud, activeVehHud.id),
+      estimatedRepairCost: estRepair,
       nearRepairShop: nearShop
         ? { id: nearShop.id, name: nearShop.name, district: nearShop.district, discountPct: nearShop.discountPct }
         : null,

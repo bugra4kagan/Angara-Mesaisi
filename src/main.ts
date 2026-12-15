@@ -9,7 +9,13 @@ import { CareerMode, Difficulty, GameHudSnapshot, SessionMode, TagRideOffer } fr
 import { loadProfile, saveProfile, switchCareerProfile } from './systems/storage';
 import { cloudAccount } from './systems/cloudAccount';
 import { getVehicleById } from './data/vehicles';
-import { getPropertyById, getVehicleDamage, hydrateBossState } from './data/bossProgression';
+import {
+  getEffectiveVehiclePlate,
+  getPropertyById,
+  getVehicleAccidents,
+  getVehicleDamage,
+  hydrateBossState,
+} from './data/bossProgression';
 import type { MapPropertyMarker } from './ui/mapRenderer';
 import { sound } from './systems/audio';
 import { exitNativeApp, initNativeBridge, isNativeApp } from './systems/nativeBridge';
@@ -192,11 +198,52 @@ function bootstrap(): void {
     );
   };
 
+  const openStoreModal = () => {
+    const shop = inGame ? latestHudSnap?.nearRepairShop ?? null : null;
+    modals.openStore(
+      profile,
+      (updated) => {
+        profile = updated;
+        sim.updateProfile(updated);
+        mainMenu.updateProfile(updated);
+        if (inGame) sim.pushHudSnapshot();
+      },
+      shop ? { repairDiscountPct: shop.discountPct, repairShopName: shop.name } : undefined
+    );
+  };
+
+  const openVehicleConditionModal = () => {
+    if (!inGame) return;
+    const career = lastSessionConfig.career;
+    const veh = sim.getActiveVehicle();
+    const boss = hydrateBossState(career, profile.boss ?? profile.careers?.[career]?.boss);
+    const dmg = getVehicleDamage(boss, veh.id);
+    const shop = latestHudSnap?.nearRepairShop ?? null;
+    const plate = getEffectiveVehiclePlate(veh, boss, profile.customization);
+    modals.openVehicleConditionPanel({
+      career,
+      vehicle: veh,
+      plateText: plate.text,
+      damagePct: dmg,
+      shiftAccidents: sim.getShiftAccidents(),
+      vehicleAccidents: getVehicleAccidents(boss, veh.id),
+      lifetimeAccidents: boss.lifetimeAccidents ?? 0,
+      money: profile.money,
+      shopName: shop?.name,
+      discountPct: shop?.discountPct ?? 0,
+      onRepair: (mode) => {
+        sim.repairActiveVehicle(mode, shop?.discountPct ?? 0);
+      },
+      onOpenStore: () => openStoreModal(),
+    });
+  };
+
   const openPause = () => {
     modals.openPauseMenu({
       currentCareer: lastSessionConfig.career,
       onResume: () => {},
       onOpenFinance: () => openFinanceModal(),
+      onOpenVehicleCondition: () => openVehicleConditionModal(),
       onOpenProfile: () => {
         modals.openProfile(profile, (updated) => {
           profile = updated;
@@ -204,13 +251,7 @@ function bootstrap(): void {
           mainMenu.updateProfile(updated);
         });
       },
-      onOpenStore: () => {
-        modals.openStore(profile, (updated) => {
-          profile = updated;
-          sim.updateProfile(updated);
-          mainMenu.updateProfile(updated);
-        });
-      },
+      onOpenStore: () => openStoreModal(),
       onOpenHelp: () => modals.openHelp(),
       onQuitToMenu: () => returnToMainMenu(),
     });
@@ -257,22 +298,10 @@ function bootstrap(): void {
       sim.triggerNitro();
     },
     onOpenRepairShop: () => {
-      if (!inGame) return;
-      const veh = sim.getActiveVehicle();
-      const boss = hydrateBossState(lastSessionConfig.career, profile.boss ?? profile.careers?.[lastSessionConfig.career]?.boss);
-      const dmg = getVehicleDamage(boss, veh.id);
-      const shop = latestHudSnap?.nearRepairShop ?? null;
-      modals.openRepairShopModal({
-        vehicle: veh,
-        damagePct: dmg,
-        money: profile.money,
-        isBreakdown: dmg >= 100,
-        shopName: shop?.name,
-        discountPct: shop?.discountPct ?? 0,
-        onRepair: (mode) => {
-          sim.repairActiveVehicle(mode, shop?.discountPct ?? 0);
-        },
-      });
+      openVehicleConditionModal();
+    },
+    onOpenVehicleCondition: () => {
+      openVehicleConditionModal();
     },
   });
 

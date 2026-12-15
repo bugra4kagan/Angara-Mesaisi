@@ -727,6 +727,11 @@ function mergeBossStates(
   }
   const mergedDrivers = Array.from(driverMap.values()).slice(0, 6);
 
+  const mergedVehAcc: Record<string, number> = { ...b.vehicleAccidents };
+  for (const [vid, cnt] of Object.entries(a.vehicleAccidents)) {
+    mergedVehAcc[vid] = Math.max(cnt, mergedVehAcc[vid] ?? 0);
+  }
+
   return hydrateBossState(career, {
     ownedPropertyIds,
     rentedPropertyId,
@@ -740,6 +745,8 @@ function mergeBossStates(
     claimedMilestones: Array.from(new Set([...a.claimedMilestones, ...b.claimedMilestones])),
     customPlates: { ...b.customPlates, ...a.customPlates },
     vehicleDamage: { ...b.vehicleDamage, ...a.vehicleDamage },
+    lifetimeAccidents: Math.max(a.lifetimeAccidents, b.lifetimeAccidents),
+    vehicleAccidents: mergedVehAcc,
   });
 }
 

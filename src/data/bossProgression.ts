@@ -841,6 +841,11 @@ export function getVehicleDamage(boss: BossCareerState | undefined | null, vehic
   return typeof raw === 'number' && Number.isFinite(raw) ? clampVehicleDamage(raw) : 0;
 }
 
+export function getVehicleAccidents(boss: BossCareerState | undefined | null, vehicleId: string): number {
+  const raw = boss?.vehicleAccidents?.[vehicleId];
+  return typeof raw === 'number' && Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 0;
+}
+
 export function computeRepairCost(
   vehicle: VehicleDef,
   damagePct: number,
@@ -963,6 +968,8 @@ export function createDefaultBossState(career: CareerMode): BossCareerState {
     claimedMilestones: [],
     customPlates: {},
     vehicleDamage: {},
+    lifetimeAccidents: 0,
+    vehicleAccidents: {},
   };
 }
 
@@ -1022,6 +1029,22 @@ export function hydrateBossState(career: CareerMode, raw?: Partial<BossCareerSta
     }
   }
 
+  const vehicleAccidents: Record<string, number> = {};
+  let sumVehAcc = 0;
+  if (raw.vehicleAccidents && typeof raw.vehicleAccidents === 'object') {
+    for (const [vid, cnt] of Object.entries(raw.vehicleAccidents)) {
+      if (!vid.startsWith(prefix) || typeof cnt !== 'number' || !Number.isFinite(cnt) || cnt < 0) continue;
+      const clean = Math.floor(cnt);
+      vehicleAccidents[vid] = clean;
+      sumVehAcc += clean;
+    }
+  }
+  const rawLife =
+    typeof raw.lifetimeAccidents === 'number' && Number.isFinite(raw.lifetimeAccidents) && raw.lifetimeAccidents >= 0
+      ? Math.floor(raw.lifetimeAccidents)
+      : 0;
+  const lifetimeAccidents = Math.max(rawLife, sumVehAcc);
+
   return {
     ownedPropertyIds,
     rentedPropertyId,
@@ -1044,6 +1067,8 @@ export function hydrateBossState(career: CareerMode, raw?: Partial<BossCareerSta
       : [],
     customPlates,
     vehicleDamage,
+    lifetimeAccidents,
+    vehicleAccidents,
   };
 }
 

@@ -3491,6 +3491,95 @@ dialog.comic-dialog::backdrop {
   grid-template-columns: repeat(4, 1fr);
 }
 
+/* ==================== COMPACT HUD VEHICLE HEALTH & CAREER MAĞAZA ACCENTS ==================== */
+.hud-health-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1.8px solid #f59e0b;
+  background: rgba(15, 23, 42, 0.9);
+  color: #f8fafc;
+  font-size: 10.5px;
+  font-weight: 900;
+  line-height: 1.15;
+  letter-spacing: 0.2px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  pointer-events: auto;
+  touch-action: manipulation;
+}
+
+.hud-health-pill.is-tag {
+  border-color: #22c55e;
+}
+
+.hud-health-pill.is-warn {
+  background: rgba(180, 83, 9, 0.94);
+  color: #fef3c7;
+}
+
+.hud-health-pill.is-crit {
+  background: rgba(185, 28, 28, 0.96);
+  color: #ffffff;
+}
+
+.menu-util-btn.is-taxi-store {
+  background: linear-gradient(180deg, #ffe066 0%, #f4b41a 100%);
+  color: #141720;
+  border-color: #141720;
+}
+
+.menu-util-btn.is-tag-store {
+  background: linear-gradient(180deg, #34d399 0%, #16a34a 100%);
+  color: #ffffff;
+  border-color: #141720;
+}
+
+.cond-bar-track {
+  width: 100%;
+  height: 12px;
+  border-radius: 6px;
+  border: 2px solid var(--ink);
+  background: #e2e8f0;
+  overflow: hidden;
+}
+
+.cond-bar-fill {
+  height: 100%;
+  transition: width 0.2s ease;
+}
+
+.cond-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+
+.cond-stat-box {
+  border: 2px solid var(--ink);
+  border-radius: 7px;
+  padding: 6px 7px;
+  background: #f8fafc;
+  text-align: center;
+}
+
+.cond-stat-val {
+  font-size: 16px;
+  font-weight: 900;
+  color: var(--ink);
+  line-height: 1.15;
+}
+
+.cond-stat-lbl {
+  font-size: 10px;
+  font-weight: 800;
+  color: #475569;
+  margin-top: 2px;
+}
+
 .garage-preview-card {
   background: var(--navy);
   border: 3px solid var(--ink);

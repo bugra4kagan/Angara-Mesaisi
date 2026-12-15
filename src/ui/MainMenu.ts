@@ -22,6 +22,7 @@ export class MainMenu {
   private subEl: HTMLElement;
   private avatarEl: HTMLElement;
   private continueBtn: HTMLButtonElement;
+  private storeBtn: HTMLButtonElement;
   private difficulty: Difficulty = 'medium';
   private diffButtons: Array<{ id: Difficulty; el: HTMLButtonElement }> = [];
 
@@ -194,8 +195,10 @@ export class MainMenu {
       return btn;
     };
 
+    this.storeBtn = makeUtilityBtn('store', 'MAĞAZA', callbacks.onOpenStore);
+    this.storeBtn.classList.add('is-taxi-store');
     utilRow.append(
-      makeUtilityBtn('store', 'MAĞAZA', callbacks.onOpenStore),
+      this.storeBtn,
       makeUtilityBtn('trophy', 'SIRALAMA', callbacks.onOpenLeaderboard),
       makeUtilityBtn('profile', 'PROFİL', callbacks.onOpenDriverProfile)
     );
@@ -221,6 +224,8 @@ export class MainMenu {
     );
 
     const sh = profile.savedShift;
+    this.storeBtn.classList.toggle('is-taxi-store', activeCareer !== 'tag');
+    this.storeBtn.classList.toggle('is-tag-store', activeCareer === 'tag');
     if (sh) {
       const isTaxi = sh.career === 'taxi';
       this.continueBtn.classList.remove('is-hidden', 'is-taxi', 'is-tag');
