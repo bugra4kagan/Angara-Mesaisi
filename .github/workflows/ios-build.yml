@@ -1,9 +1,6 @@
 name: Build Angara Mesaisi iOS Simulator
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:
@@ -11,12 +8,12 @@ permissions:
 
 concurrency:
   group: ios-build-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build-ios-simulator:
     name: Build iOS Simulator (Capacitor 7 / Xcode)
-    runs-on: macos-15
+    runs-on: macos-15-intel
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -50,6 +47,8 @@ jobs:
       - name: Build iOS Simulator App (unsigned verification)
         working-directory: ios/App
         run: |
+          echo "Runner arch: $(uname -m)"
+          xcodebuild -version
           xcodebuild \
             -workspace App.xcworkspace \
             -scheme App \
