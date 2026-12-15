@@ -18,8 +18,11 @@ import {
 } from '../types/game';
 import { getDistrictById } from '../data/ankaraMapData';
 
+export type DialogueSpeakerRole = 'passenger' | 'colleague' | 'stand_manager' | 'police';
+
 export interface FreeChatContext {
   phase: 'pickup' | 'in_ride' | 'rival';
+  speakerRole?: DialogueSpeakerRole;
   career?: CareerMode;
   currentDistrictName?: string;
   destinationId?: string;
@@ -905,25 +908,49 @@ export function buildRequestChoices(
  * Infers the exact active conversation topic directly from the passenger's latest message
  * so offered driver response choices ALWAYS match what the passenger just said or asked!
  */
-export function inferTopicFromPassengerText(text: string, fallback = 'ankara'): string {
+/**
+ * Infers the exact active conversation topic directly from the NPC's latest message
+ * so offered player response choices ALWAYS match what the NPC just said or asked!
+ * Never falls back to unrelated Ankara neighborhoods unless the caller passes 'ankara'
+ * or the NPC explicitly discussed Ankara districts/landmarks.
+ */
+export function inferTopicFromPassengerText(text: string, fallback = 'work'): string {
   const norm = normalizeTr(text);
-  if (hasAny(norm, ['klimayi', 'klima ac', 'serinlige al', 'sicaga ac', 'ilik ac'])) return 'req_ac';
-  if (hasAny(norm, ['cami hafif', 'cami biraz', 'cami ac', 'cami arala'])) return 'req_window';
+  if (hasAny(norm, ['klimayi ac', 'klima acar', 'klimayi bir', 'serinlige alir', 'sicaga acar', 'ilik acar'])) return 'req_ac';
+  if (hasAny(norm, ['cami hafif', 'cami biraz', 'cami acar', 'cami arala'])) return 'req_window';
   if (hasAny(norm, ['sesini biraz kis', 'sesi biraz yuksek', 'azicik kis'])) return 'req_volume_down';
   if (hasAny(norm, ['sessiz sakin gidebilir', 'sessiz bir yolculuk', 'dinleneyim'])) return 'req_quiet';
   if (hasAny(norm, ['ani fren', 'pamuk gibi rahat', 'sakin ve rahat surelim'])) return 'req_smooth_drive';
+  if (hasAny(norm, ['polis', '155', 'memur', 'devriye', 'emniyet', 'tutanak', 'asayis'])) return 'police';
   if (hasAny(norm, ['dugun', 'konvoy', 'gelin', 'damat', 'misket', 'taki'])) return 'wedding';
   if (hasAny(norm, ['konser', 'cso', 'congresium', 'sahne', 'bilet'])) return 'concert';
   if (hasAny(norm, ['bayram', 'baklava', 'tatil', 'ziyaret', '29 ekim', '23 nisan', 'cumhuriyet'])) return 'holiday';
-  if (hasAny(norm, ['esenboga', 'ucak', 'ucus', 'valiz', 'havalimani', 'terminal'])) return 'airport';
   if (hasAny(norm, ['pazarlik', 'yuvarlayalim', 'anlasalim', 'olur mu', 'sabit ucret'])) return 'negotiation';
-  if (hasAny(norm, ['aspava', 'simit', 'cay', 'kahve', 'yemek', 'durum', 'helva', 'corba', 'lokanta', 'acik', 'tok', 'kahvalti', 'borek', 'pide'])) return 'food';
+
+  const mentionsAirportOrHotel = hasAny(norm, ['esenboga', 'ucak', 'ucus', 'valiz', 'havalimani', 'terminal', 'otel']);
+  const mentionsEarningsOrTips = hasAny(norm, [
+    'bahsis', 'ucret', 'taksimetre', 'plaka', 'kira', 'masraf', 'pahali', 'ekonomi', 'para',
+    'fiyat', 'kazanc', 'bereketli', 'karli', 'bonus', 'talep', 'kademe', 'elmas', 'kasa', 'cebin', 'piyango', 'tarife',
+  ]);
+  if (mentionsAirportOrHotel && mentionsEarningsOrTips) return 'airport_earnings';
+  if (mentionsAirportOrHotel) return 'airport';
+  if (mentionsEarningsOrTips) return 'money';
+
+  if (hasAny(norm, ['unutulan', 'unutmus', 'emanet', 'cuzdan', 'telefonunu', 'yildiz', 'puan', 'mudavim', 'yorum', 'kod', 'iptal', 'telsiz', 'vip', 'musteri', 'yolcu'])) {
+    return 'customers';
+  }
+  if (hasAny(norm, ['ostim', 'tamir', 'hasar', 'bakim', 'motor', 'lastik', 'jant', 'araba', 'arac', 'sedan', 'model', 'konfor sinifi', 'premium', 'fren', 'kaporta'])) {
+    return 'vehicle';
+  }
+  if (hasAny(norm, ['aile', 'cocuk', 'torun', 'anne', 'baba', 'esim', 'hanim', 'evde', 'akraba', 'komsu'])) {
+    return 'family';
+  }
   if (hasAny(norm, ['futbol', 'mac', 'stad', 'tribun', 'sampiyon', 'derbi', 'gol', 'takim', 'skor', 'ankaragucu', 'genclerbirligi', 'alkaralar', 'gecekondu'])) return 'football';
-  if (hasAny(norm, ['muzik', 'sarki', 'radyo', 'turku', 'angara havasi', 'baglari', 'dinle', '90 lar'])) return 'music';
+  if (hasAny(norm, ['aspava', 'simit', 'cay', 'kahve', 'yemek', 'durum', 'helva', 'corba', 'lokanta', 'acik', 'tok', 'kahvalti', 'borek', 'pide', 'semaver'])) return 'food';
+  if (hasAny(norm, ['muzik', 'sarki', 'radyo', 'turku', 'angara havasi', 'baglari', 'dinle', '90 lar', 'ritim'])) return 'music';
   if (hasAny(norm, ['ayaz', 'hava', 'soguk', 'yagmur', 'kar', 'gunes', 'usut', 'sicacik', 'kalorifer', 'klima', 'mevsim'])) return 'weather';
-  if (hasAny(norm, ['trafik', 'kestirme', 'yetis', 'toplanti', 'acele', 'kirmizi', 'isik', 'hizli', 'yavas', 'radar', 'direksiyon'])) return 'traffic';
-  if (hasAny(norm, ['bahsis', 'ucret', 'taksimetre', 'plaka', 'kira', 'masraf', 'pahali', 'ekonomi', 'para', 'fiyat'])) return 'money';
-  if (hasAny(norm, ['mesai', 'evrak', 'vize', 'sinav', 'okul', 'is ', 'patron', 'izin', 'yorgun', 'kac yildir', 'saat'])) return 'work';
+  if (hasAny(norm, ['trafik', 'kestirme', 'yetis', 'toplanti', 'acele', 'kirmizi', 'isik', 'hizli', 'yavas', 'radar', 'direksiyon', 'serit', 'yollar'])) return 'traffic';
+  if (hasAny(norm, ['mesai', 'vardiya', 'evrak', 'vize', 'sinav', 'okul', 'is ', 'patron', 'izin', 'yorgun', 'kac yildir', 'saat', 'sefer', 'durak', 'saban', 'cemil', 'fikret', 'murat'])) return 'work';
   if (hasAny(norm, ['rahat', 'konfor', 'temiz', 'sarsil', 'sikint', 'kusura bakma', 'ayip', 'sinir', 'geril'])) return 'comfort';
   if (hasAny(norm, ['merhaba', 'selam', 'hos bulduk', 'kolay gelsin', 'nasilsin', 'naber', 'tanis'])) return 'greeting';
   if (hasAny(norm, ['kizilay', 'tunali', 'anitkabir', 'atakule', 'kale', 'ulus', 'kugulu', 'semt', 'mahalle', 'ankara', 'baskent'])) return 'ankara';
@@ -965,22 +992,738 @@ export function buildPersonalityGreetingTail(
 }
 
 /**
- * Generates 3 meaningful, non-repetitive DRIVER response choices tailored directly to the
- * PASSENGER's latest message topic and personality (strict player-vs-passenger role separation!).
+ * Dedicated driver-to-driver / stand-manager contextual choices (Niyazi Abi, Şaban, Cemil, Fikret Abi,
+ * Murat, Kaan, Elif, Kerem Abi). Every single option directly responds to the NPC's latest topic
+ * with ZERO passenger-ride lines and ZERO random jumps to Ankara neighborhoods!
+ */
+function buildColleagueContextualChoices(
+  topic: string,
+  colleague: PassengerArchetype,
+  opts: { destinationName: string; career: CareerMode; seed: number; driverAge?: number; memory?: PassengerMemoryEntry; speakerRole: 'colleague' | 'stand_manager' }
+): DialogueChoice[] {
+  const { career, seed, speakerRole } = opts;
+  const v = Math.abs(seed) % 2;
+  const dAddr = resolveDriverAddressToPassenger(colleague, opts.driverAge ?? 36, opts.memory);
+  const pAddr = resolvePassengerAddressToDriver(colleague, opts.driverAge ?? 36, opts.memory);
+  const isTag = career === 'tag';
+  const isNiyazi = speakerRole === 'stand_manager';
+
+  const bank: Record<string, DialogueChoice[]> = {
+    airport_earnings: v === 0
+      ? [
+          {
+            id: `col_ae1_${seed}`,
+            label: `Aynen ${dAddr}, Esenboğa ve otel transferleri hem temiz kazandırıyor hem bahşişi güzel.`,
+            tone: 'friendly',
+            reply: `Kesinlikle ${pAddr}! Bagaja yardım edip sakin sürünce gelen misafirler hem güzel bahşiş bırakıyor hem tekrar arıyor.`,
+            moodAfter: 'happy',
+            satisfactionDelta: 12,
+            followUpTopic: 'airport_earnings',
+          },
+          {
+            id: `col_ae2_${seed}`,
+            label: `Sen bugün Esenboğa hattından kaç sefer çıkardın ${dAddr}?`,
+            tone: 'ankara',
+            reply: isNiyazi
+              ? `Duraktan sabahtan beri üç Esenboğa uçuşu verdik ${pAddr}, akşam inişleri daha da hareketli olacak!`
+              : `Sabah iki havalimanı bir de Çankaya otel yaptım ${pAddr}, tek seferde neredeyse yarım vardiya çıktı!`,
+            moodAfter: 'happy',
+            satisfactionDelta: 11,
+            followUpTopic: 'airport_earnings',
+          },
+          {
+            id: `col_ae3_${seed}`,
+            label: isTag
+              ? `Uygulamada talep bölgesiyle birleşince havalimanı tarifesi iyice yükseliyor.`
+              : `Yakıt masrafını çıkarınca bile Esenboğa seferi kasayı rahatlatıyor.`,
+            tone: 'friendly',
+            reply: `Doğru hesap ${pAddr}, uzun yolda boş dönmemeye bakarsan günün en kârlı işi o oluyor!`,
+            moodAfter: 'smug',
+            satisfactionDelta: 10,
+            followUpTopic: 'money',
+          },
+        ]
+      : [
+          {
+            id: `col_ae4_${seed}`,
+            label: `Havalimanı yolcuları genelde dakik oluyor, uçağa yetişince çok teşekkür ediyorlar.`,
+            tone: 'friendly',
+            reply: `Aynen ${pAddr}! Zamanında terminale bırakınca 5 yıldız da geliyor, yüzler de gülüyor.`,
+            moodAfter: 'happy',
+            satisfactionDelta: 11,
+            followUpTopic: 'customers',
+          },
+          {
+            id: `col_ae5_${seed}`,
+            label: `Otel kapılarında bugün hareket nasıl, sıraya girmeye değer mi ${dAddr}?`,
+            tone: 'ankara',
+            reply: `Özellikle öğleden sonra iş çıkışı ve akşam uçuşları öncesi otel önleri çok bereketli oluyor ${pAddr}.`,
+            moodAfter: 'smug',
+            satisfactionDelta: 10,
+            followUpTopic: 'airport_earnings',
+          },
+          {
+            id: `col_ae6_${seed}`,
+            label: `Benim aracın bagajı ve konforu havalimanı işlerine birebir.`,
+            tone: 'friendly',
+            reply: `Konforlu araç büyük avantaj ${pAddr}, uzun yolda yolcu rahat edince puan da kazanç da artıyor!`,
+            moodAfter: 'happy',
+            satisfactionDelta: 10,
+            followUpTopic: 'vehicle',
+          },
+        ],
+    airport: [
+      {
+        id: `col_air1_${seed}`,
+        label: `Esenboğa hattı bugün açık mı ${dAddr}, uçuş yoğunluğu nasıl?`,
+        tone: 'friendly',
+        reply: `Sabah inişleri bayağı yoğundu ${pAddr}, terminal önü hareketli — iyi kazanç çıkıyor oradan.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'airport_earnings',
+      },
+      {
+        id: `col_air2_${seed}`,
+        label: `Valizli havalimanı misafirleri sakin sürüşe çok dikkat ediyor.`,
+        tone: 'ankara',
+        reply: `Aynen öyle ${pAddr}, ani fren yapmadan ulaştırınca hem bahşiş hem de yüksek yıldız geliyor.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 10,
+        followUpTopic: 'airport_earnings',
+      },
+      {
+        id: `col_air3_${seed}`,
+        label: isNiyazi ? `Yeni Esenboğa çağrısı düşerse telsizden bana pasla ${dAddr}!` : `Dönüşte de şehir merkezine yolcu bulursak değme keyfimize.`,
+        tone: 'friendly',
+        reply: isNiyazi
+          ? `Sözüm söz ${pAddr}, ilk uçuş çağrısı senin telsize düşecek!`
+          : `Kesinlikle ${pAddr}, iki yönlü dolu gelince mesainin tadı bambaşka oluyor!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'money',
+      },
+    ],
+    money: v === 0
+      ? [
+          {
+            id: `col_mn1_${seed}`,
+            label: isTag
+              ? `Çok şükür ${dAddr}, talep bölgelerini ve günlük bonusu yakalayınca kasa güzel doluyor.`
+              : `Çok şükür ${dAddr}, yakıt ve bakımı çıkarınca yine güzel ekmek kalıyor.`,
+            tone: 'friendly',
+            reply: `Allah bereket versin ${pAddr}! Düzenli çalışıp masrafları kontrol eden şoför sonunda kendi işini bile büyütüyor.`,
+            moodAfter: 'happy',
+            satisfactionDelta: 12,
+            followUpTopic: 'money',
+          },
+          {
+            id: `col_mn2_${seed}`,
+            label: `Senin bu hafta kazançlar ve bahşişler nasıl gidiyor ${dAddr}?`,
+            tone: 'ankara',
+            reply: `Fena değil ${pAddr}, her yolcu bahşiş bırakmasa da efendi davranınca uzun seferler kasayı kurtarıyor!`,
+            moodAfter: 'happy',
+            satisfactionDelta: 11,
+            followUpTopic: 'customers',
+          },
+          {
+            id: `col_mn3_${seed}`,
+            label: `Biriktirip daha üst sınıf bir araç ya da Ankara’da kendi evimi almayı hedefliyorum.`,
+            tone: 'friendly',
+            reply: `Helal olsun ${pAddr}, güzel hedef! İyi bir araba hem konforu hem de VIP sefer kazancını ikiye katlar.`,
+            moodAfter: 'smug',
+            satisfactionDelta: 12,
+            followUpTopic: 'vehicle',
+          },
+        ]
+      : [
+          {
+            id: `col_mn4_${seed}`,
+            label: isTag
+              ? `Komisyonsuz net sabit ücret ve kademe primi işi bayağı keyifli yapıyor.`
+              : `Kendi 06 T plakanı ve durağını kurunca giderler de ciddi azalıyor.`,
+            tone: 'ankara',
+            reply: `Kesinlikle ${pAddr}! Sabırlı birikimle şoförlükten patronluğa yürümek en akıllıca plan.`,
+            moodAfter: 'happy',
+            satisfactionDelta: 12,
+            followUpTopic: 'work',
+          },
+          {
+            id: `col_mn5_${seed}`,
+            label: `Bugün kazanç açısından en bereketli saatler hangileri sence ${dAddr}?`,
+            tone: 'friendly',
+            reply: `Sabah işe gidiş ve akşam 17 sonrası müthiş hareketli ${pAddr}, bir de havalimanı düşerse tadından yenmez!`,
+            moodAfter: 'smug',
+            satisfactionDelta: 10,
+            followUpTopic: 'airport_earnings',
+          },
+          {
+            id: `col_mn6_${seed}`,
+            label: `Masraflar artsa da aracın bakımını aksatmamak lazım.`,
+            tone: 'friendly',
+            reply: `Çok doğru ${pAddr}, OSTİM’de zamanında bakım yaptırırsan yolda kalıp büyük masraf çıkarmaz.`,
+            moodAfter: 'happy',
+            satisfactionDelta: 11,
+            followUpTopic: 'vehicle',
+          },
+        ],
+    customers: v === 0
+      ? [
+          {
+            id: `col_cu1_${seed}`,
+            label: `Doğru söylüyorsun ${dAddr}, güler yüzlü karşılayınca yolcular da 5 yıldız verip teşekkür ediyor.`,
+            tone: 'friendly',
+            reply: `Aynen ${pAddr}! İyi puan toplayınca hem müdavim müşteriler artıyor hem de VIP çağrılar daha sık geliyor.`,
+            moodAfter: 'happy',
+            satisfactionDelta: 12,
+            followUpTopic: 'customers',
+          },
+          {
+            id: `col_cu2_${seed}`,
+            label: `Unutulan telefon ya da cüzdan çıkarsa hemen geri götürmek en doğrusu.`,
+            tone: 'ankara',
+            reply: `Helal olsun ${pAddr}, dürüstlük bu mesleğin şerefi! Geçen emanet götürdüm, yolcu teşekkür edip güzel ödül verdi.`,
+            moodAfter: 'happy',
+            satisfactionDelta: 13,
+            followUpTopic: 'customers',
+          },
+          {
+            id: `col_cu3_${seed}`,
+            label: `Bazen huysuz ya da pazarlıkçı yolcu çıkıyor ama tatlı dille çözülüyor.`,
+            tone: 'friendly',
+            reply: `Aynen öyle ${pAddr}, sinirlenmeden konuşunca çoğu sakinleşiyor — baktın uzuyor, 155 polis ekibi zaten huzurla çözüyor.`,
+            moodAfter: 'smug',
+            satisfactionDelta: 11,
+            followUpTopic: 'police',
+          },
+        ]
+      : [
+          {
+            id: `col_cu4_${seed}`,
+            label: isTag
+              ? `4 haneli doğrulama kodunu her binişte kontrol ediyorum, kafa rahat oluyor.`
+              : `Telsizden gelen müdavim müşterilerle sohbet etmek vardiya yorgunluğunu alıyor.`,
+            tone: 'friendly',
+            reply: `İşini titiz yapınca müşteri hemen fark ediyor ${pAddr}, o yüzden puanın yüksek kalıyor!`,
+            moodAfter: 'happy',
+            satisfactionDelta: 12,
+            followUpTopic: 'customers',
+          },
+          {
+            id: `col_cu5_${seed}`,
+            label: `Bugün seni güldüren ya da şaşırtan bir yolcu denk geldi mi ${dAddr}?`,
+            tone: 'funny',
+            reply: `Gelmez mi ${pAddr}! Az önce biri Ankara’ya ilk kez gelmiş, Aspava’yı sokak adı sanıp oraya gidelim dedi, gülüşerek anlattım!`,
+            moodAfter: 'happy',
+            satisfactionDelta: 11,
+            followUpTopic: 'food',
+          },
+          {
+            id: `col_cu6_${seed}`,
+            label: `Yolcu sessizlik isterse ya da klima aç derse hemen ayarlıyorum.`,
+            tone: 'friendly',
+            reply: `En ince detay o zaten ${pAddr}, yolcu rahat etti mi bahşişi de yorumu da güzel oluyor.`,
+            moodAfter: 'happy',
+            satisfactionDelta: 11,
+            followUpTopic: 'money',
+          },
+        ],
+    vehicle: [
+      {
+        id: `col_vh1_${seed}`,
+        label: `Aracı temiz ve bakımlı tutunca hem sürüş rahat hem yolcu memnun kalıyor ${dAddr}.`,
+        tone: 'friendly',
+        reply: `Çok doğru ${pAddr}! Hasar birikmeden OSTİM sanayide elden geçirmek hem ucuz hem güvenli oluyor.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'vehicle',
+      },
+      {
+        id: `col_vh2_${seed}`,
+        label: `Galerideki üst sınıf araçlara göz koydum, konfor ve VIP seferler için şart.`,
+        tone: 'ankara',
+        reply: `Yakışır ${pAddr}! Üst segment araba aldın mı bir de özel 06 plaka taktın mı bütün şehir dönüp bakar!`,
+        moodAfter: 'smug',
+        satisfactionDelta: 11,
+        followUpTopic: 'money',
+      },
+      {
+        id: `col_vh3_${seed}`,
+        label: `Senin araç nasıl gidiyor ${dAddr}, yakıt ya da bakım masrafı yoruyor mu?`,
+        tone: 'friendly',
+        reply: `Çok şükür tıkır tıkır çalışıyor ${pAddr}, sakin sürüp ani fren yapmayınca masrafı da az çıkıyor.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 10,
+        followUpTopic: 'work',
+      },
+    ],
+    family: [
+      {
+        id: `col_fm1_${seed}`,
+        label: `Çok şükür evdekiler iyi ${dAddr}, akşam sağ salim eve dönünce bütün yorgunluk bitiyor.`,
+        tone: 'friendly',
+        reply: `Allah huzurunuzu bozmasın ${pAddr}, bunca koşturmaca zaten ailemizin yüzü gülsün diye!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 13,
+        followUpTopic: 'family',
+      },
+      {
+        id: `col_fm2_${seed}`,
+        label: `Senin evdekiler nasıl ${dAddr}, çoluk çocuk iyiler inşallah?`,
+        tone: 'friendly',
+        reply: `Sağ olasın ${pAddr}, şükür iyiler — hafta sonu fırsat bulursak beraber parkta çay içmeye çıkacağız.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'food',
+      },
+      {
+        id: `col_fm3_${seed}`,
+        label: `Ankara’da kendi evimizi alıp düzeni iyice oturtmak için çalışıyoruz.`,
+        tone: 'ankara',
+        reply: `Allah gönlüne göre versin ${pAddr}, kendi evinden mesaiye çıkıp dönmenin keyfi bambaşka!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'money',
+      },
+    ],
+    football: [
+      {
+        id: `col_fb1_${seed}`,
+        label: `Bu hafta Başkent takımları taraftarı sevindirir bence ${dAddr}!`,
+        tone: 'ankara',
+        reply: `İnşallah ${pAddr}! Maç günleri stadyum hattı hem çok keyifli hem de bol kazançlı oluyor.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'football',
+      },
+      {
+        id: `col_fb2_${seed}`,
+        label: `Ankaragücü de Gençlerbirliği de bu şehrin ruhu, derbi günü tribünler şenleniyor.`,
+        tone: 'friendly',
+        reply: `Aynen öyle ${pAddr}, atkılı taraftarları stada taşırken araba içi tam maç havasına giriyor!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'customers',
+      },
+      {
+        id: `col_fb3_${seed}`,
+        label: `Maç çıkışı trafik biraz sıkışıyor ama kestirmelerden rahat çıkarız.`,
+        tone: 'smug' as DialogueChoice['tone'],
+        reply: `Bizim işimiz o zaten ${pAddr}, stadyum çıkışında yan yollardan akıp gideriz!`,
+        moodAfter: 'smug',
+        satisfactionDelta: 10,
+        followUpTopic: 'traffic',
+      },
+    ],
+    food: [
+      {
+        id: `col_fd1_${seed}`,
+        label: `Bir bardak taze demli çay ve çıtır Ankara simidi üstüne yok ${dAddr}!`,
+        tone: 'friendly',
+        reply: `Kesinlikle ${pAddr}! Semaver sıcakken iki yudum çay içtin mi bütün direksiyon yorgunluğu dağılıyor.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'food',
+      },
+      {
+        id: `col_fd2_${seed}`,
+        label: `Mesai bitince güzel bir Aspava’da soslu dürüm ve irmik helvası hak ettik!`,
+        tone: 'ankara',
+        reply: `Ağzımı sulandırdın ${pAddr}! Akşam vardiya sonrası denk gelirsek çaylar benden olsun!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 13,
+        followUpTopic: 'work',
+      },
+      {
+        id: `col_fd3_${seed}`,
+        label: `Ben çayımı hızlıca içip hemen yeni seferlere çıkayım, iş bekler.`,
+        tone: 'friendly',
+        reply: `Hayırlı işler ${pAddr}, bereketli ve kazasız seferler dilerim!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 10,
+        followUpTopic: 'work',
+      },
+    ],
+    traffic: [
+      {
+        id: `col_tr1_${seed}`,
+        label: `Bugün ana bulvarlar gayet akıcı ${dAddr}, senin bildiğin güzel kestirme var mı?`,
+        tone: 'friendly',
+        reply: `Sıhhiye–Ulus hattında sağ şerit çok rahat akıyor ${pAddr}, bir de radar noktalarına dikkat ettin mi tamamdır!`,
+        moodAfter: 'smug',
+        satisfactionDelta: 12,
+        followUpTopic: 'traffic',
+      },
+      {
+        id: `col_tr2_${seed}`,
+        label: `Akşam iş çıkışı biraz yoğunlaşıyor ama sakin sürünce hiç stres olmuyor.`,
+        tone: 'ankara',
+        reply: `En güzeli o ${pAddr}, acele edip hasar almaktansa sakin gidip tam kazanç almak daha kârlı!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'vehicle',
+      },
+      {
+        id: `col_tr3_${seed}`,
+        label: `Trafik polisi ve devriyeler bugün sıkı, kurallara uymak şart.`,
+        tone: 'friendly',
+        reply: `Aynen öyle ${pAddr}, temiz sürüşle hem ceza yemiyoruz hem yolcular kendini güvende hissediyor.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 10,
+        followUpTopic: 'police',
+      },
+    ],
+    music: [
+      {
+        id: `col_mu1_${seed}`,
+        label: `Kısık seste hafif bir Ankara havası ya da 90’lar açtım mı vardiya su gibi akıyor.`,
+        tone: 'friendly',
+        reply: `Aynen ${pAddr}! Yolcu isterse sesi ayarlıyoruz, istemezse sessiz sakin sürüyoruz — en temiz yöntem.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'customers',
+      },
+      {
+        id: `col_mu2_${seed}`,
+        label: `Sen direksiyonda en çok ne dinliyorsun ${dAddr}?`,
+        tone: 'ankara',
+        reply: `Sabah hafif türkü, akşam Tunalı tarafında nostaljik pop iyi gidiyor ${pAddr}, kafa dağıtıyor!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'music',
+      },
+      {
+        id: `col_mu3_${seed}`,
+        label: `Konser akşamları müzik sohbeti açılınca yolcular çok keyif alıyor.`,
+        tone: 'friendly',
+        reply: `Haklısın ${pAddr}, CSO Ada ve konser çıkışları hem sohbeti güzel hem bahşişi bereketli oluyor!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'money',
+      },
+    ],
+    weather: [
+      {
+        id: `col_wt1_${seed}`,
+        label: `Ankara havası belli olmuyor ${dAddr}, sabah ayaz öğlen güneş!`,
+        tone: 'ankara',
+        reply: `Aynen ${pAddr}, yağmur ya da kar bastırdı mı talep de artıyor ama fren mesafesine ekstra dikkat şart!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'traffic',
+      },
+      {
+        id: `col_wt2_${seed}`,
+        label: `Arabanın klimasını/kaloriferini iyi ayarlayınca yolcular soğukta çok memnun oluyor.`,
+        tone: 'friendly',
+        reply: `Çok doğru ${pAddr}, soğuk havada sıcacık arabaya binen yolcu mutlaka yüksek puan bırakıyor!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'customers',
+      },
+      {
+        id: `col_wt3_${seed}`,
+        label: `Böyle havalarda lastik ve bakım kontrolünü ihmal etmemek lazım.`,
+        tone: 'friendly',
+        reply: `Kesinlikle ${pAddr}, karlı ayazlı havada sağlam araç insanın en büyük güvencesi.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'vehicle',
+      },
+    ],
+    police: [
+      {
+        id: `col_po1_${seed}`,
+        label: `Polis ekipleri sağ olsun, tatsız bir yolcu anlaşmazlığı çıkınca huzurla çözüyorlar.`,
+        tone: 'friendly',
+        reply: `Aynen ${pAddr}, kavgasız gürültüsüz resmi çözüm en doğrusu — kurallara uyan şoförün içi hep rahat olur.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'customers',
+      },
+      {
+        id: `col_po2_${seed}`,
+        label: `Radar ve kırmızı ışıklara dikkat ettikçe ceza yemeden temiz kazanıyoruz.`,
+        tone: 'ankara',
+        reply: `Doğru söylüyorsun ${pAddr}, bir radar cezası iki seferin kârını götürür — sakin sürmek en kârlısı!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'money',
+      },
+      {
+        id: `col_po3_${seed}`,
+        label: `Devriyeler artınca gece mesaisinde kendimizi daha güvende hissediyoruz.`,
+        tone: 'friendly',
+        reply: `Kesinlikle ${pAddr}, huzurlu sokaklarda direksiyon sallamak bambaşka.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 10,
+        followUpTopic: 'work',
+      },
+    ],
+    work: v === 0
+      ? [
+          {
+            id: `col_wk1_${seed}`,
+            label: `Çok şükür ${dAddr}, mesai tempolu ama keyifli gidiyor — sende işler nasıl?`,
+            tone: 'friendly',
+            reply: isNiyazi
+              ? `Durakta çay sıcak, telsiz hareketli ${pAddr}! Bugün Esenboğa ve otel çağrıları iyi kazandırıyor.`
+              : `Bende de güzel akıyor ${pAddr}, az önce temiz birkaç sefer attım, akşam hareketi daha da iyi olacak!`,
+            moodAfter: 'happy',
+            satisfactionDelta: 12,
+            followUpTopic: isNiyazi ? 'airport_earnings' : 'money',
+          },
+          {
+            id: `col_wk2_${seed}`,
+            label: `Bugün şehirde özel bir etkinlik, maç ya da yoğun bir hat var mı ${dAddr}?`,
+            tone: 'ankara',
+            reply: `Şehir bugün canlı ${pAddr}, özellikle stadyum, otel ve konser çıkışlarında yolcular hiç eksik olmuyor!`,
+            moodAfter: 'happy',
+            satisfactionDelta: 11,
+            followUpTopic: 'customers',
+          },
+          {
+            id: `col_wk3_${seed}`,
+            label: `Mesai uzun ama arada böyle kısa mola verip sohbet etmek iyi geliyor.`,
+            tone: 'friendly',
+            reply: `Kesinlikle ${pAddr}, biraz soluklanıp bir çay içmek direksiyon başında zihni tazeliyor!`,
+            moodAfter: 'happy',
+            satisfactionDelta: 11,
+            followUpTopic: 'food',
+          },
+        ]
+      : [
+          {
+            id: `col_wk4_${seed}`,
+            label: isNiyazi
+              ? `Şaban, Cemil ve diğerleri bugün nasıl ${dAddr}, durakta yeni havadis var mı?`
+              : `Aileye de vakit ayırabiliyor musun ${dAddr}, mesai saatleri nasıl gidiyor?`,
+            tone: 'friendly',
+            reply: isNiyazi
+              ? `Bizim ekip her zamanki gibi neşeli ${pAddr}! Şaban yine hayal kuruyor, Cemil kestirme peşinde — hepsi selam söylüyor.`
+              : `Dengeyi tutturmaya çalışıyorum ${pAddr}, akşam belli saatte bırakıp aileyle sofraya oturmak en güzeli.`,
+            moodAfter: 'happy',
+            satisfactionDelta: 12,
+            followUpTopic: isNiyazi ? 'work' : 'family',
+          },
+          {
+            id: `col_wk5_${seed}`,
+            label: `İyi bir filo ve kendi işletmemi kurmak için düzenli çalışıyorum.`,
+            tone: 'ankara',
+            reply: `Helal olsun ${pAddr}, hem kendi aracına iyi bakıp hem kazancı doğru değerlendirirsen kısa sürede büyürsün!`,
+            moodAfter: 'smug',
+            satisfactionDelta: 12,
+            followUpTopic: 'money',
+          },
+          {
+            id: `col_wk6_${seed}`,
+            label: `Trafik de rahat bugün, kazasız belasız devam edelim.`,
+            tone: 'friendly',
+            reply: `Aynen ${pAddr}, kazasız belasız bol bereketli seferler olsun!`,
+            moodAfter: 'happy',
+            satisfactionDelta: 10,
+            followUpTopic: 'traffic',
+          },
+        ],
+    wedding: [
+      {
+        id: `col_wd1_${seed}`,
+        label: `Ankara düğünleri şenlik gibi oluyor ${dAddr}, misafirler hep keyifli biniyor!`,
+        tone: 'ankara',
+        reply: `Aynen ${pAddr}, düğün çıkışlarında hem sohbet güzel oluyor hem de güzel bahşiş bırakıyorlar!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'money',
+      },
+      {
+        id: `col_wd2_${seed}`,
+        label: `Konvoy trafiğine girmeden yan yollardan ulaştırmak en iyisi.`,
+        tone: 'friendly',
+        reply: `Kesinlikle ${pAddr}, zamanında salona yetiştirince herkes çok memnun kalıyor.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 10,
+        followUpTopic: 'traffic',
+      },
+      {
+        id: `col_wd3_${seed}`,
+        label: `Misket havası çalarken bütün mahalle neşeleniyor valla!`,
+        tone: 'funny',
+        reply: `Haha Ankara’da düğün demek misket demek ${pAddr}, bütün stres uçup gidiyor!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'music',
+      },
+    ],
+    concert: [
+      {
+        id: `col_cn1_${seed}`,
+        label: `Konser akşamları CSO Ada ve merkez hattı bayağı canlanıyor ${dAddr}!`,
+        tone: 'friendly',
+        reply: `Aynen ${pAddr}, konser çıkışı hem nezih yolcular biniyor hem de seferler peş peşe geliyor.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'customers',
+      },
+      {
+        id: `col_cn2_${seed}`,
+        label: `Yolda hafif müzik açınca konser yolcuları iyice havaya giriyor.`,
+        tone: 'ankara',
+        reply: `Çok iyi taktik ${pAddr}, puanlar da bahşişler de hemen yükseliyor!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'money',
+      },
+      {
+        id: `col_cn3_${seed}`,
+        label: `Kapı açılışına yetişmeleri için sakin ama akıcı sürmek lazım.`,
+        tone: 'friendly',
+        reply: `Kesinlikle ${pAddr}, vaktinde indirince çok teşekkür ediyorlar.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 10,
+        followUpTopic: 'traffic',
+      },
+    ],
+    holiday: [
+      {
+        id: `col_hl1_${seed}`,
+        label: `Bayram ve tatil günleri Ankara sokakları hem huzurlu hem bereketli oluyor ${dAddr}!`,
+        tone: 'friendly',
+        reply: `Öyle ${pAddr}, aile ziyaretine giden yolcular hep güler yüzlü, sohbetler çok sıcak oluyor.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'family',
+      },
+      {
+        id: `col_hl2_${seed}`,
+        label: `Elde baklava tepsisiyle binen yolcular için pamuk gibi sürüyorum.`,
+        tone: 'funny',
+        reply: `Haha en önemli kural o ${pAddr}, tepsi devrilmezse 5 yıldız garanti!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'customers',
+      },
+      {
+        id: `col_hl3_${seed}`,
+        label: `Tatil günleri uzun mesafe ve havalimanı işleri de artıyor.`,
+        tone: 'ankara',
+        reply: `Aynen ${pAddr}, Esenboğa ve AŞTİ hattı hiç boş kalmıyor!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'airport_earnings',
+      },
+    ],
+    ankara: [
+      {
+        id: `col_ak1_${seed}`,
+        label: `Ankara sokaklarının havası bambaşka ${dAddr}, her semtin kendi karakteri var.`,
+        tone: 'ankara',
+        reply: `Gerçekten öyle ${pAddr}, Ulus’un tarihi dokusu ayrı, Çankaya’nın temposu ayrı güzel.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'ankara',
+      },
+      {
+        id: `col_ak2_${seed}`,
+        label: `Bugün hangi semtlerde daha çok yolcu ve iş çıkıyor sence ${dAddr}?`,
+        tone: 'friendly',
+        reply: `Kızılay, Tunalı ve Çankaya hattı hep canlı ${pAddr}, arada Esenboğa da yakalarsan gün kurtuluyor!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'airport_earnings',
+      },
+      {
+        id: `col_ak3_${seed}`,
+        label: `Bu şehrin kestirmelerini bilmek meslekte büyük rahatlık veriyor.`,
+        tone: 'friendly',
+        reply: `Kesinlikle ${pAddr}, ara yolları bildin mi trafikte hiç vakit kaybetmiyorsun.`,
+        moodAfter: 'smug',
+        satisfactionDelta: 10,
+        followUpTopic: 'traffic',
+      },
+    ],
+  };
+
+  // Fix any stray 'smug' tone typed onto DialogueChoice (keep strict valid tone)
+  const rawList = bank[topic] ?? bank.work;
+  return rawList.map((c) => ({
+    ...c,
+    tone: c.tone === ('smug' as DialogueChoice['tone']) ? 'ankara' : c.tone,
+  }));
+}
+
+/**
+ * Generates 3 meaningful, non-repetitive PLAYER response choices strictly grounded in the
+ * NPC's latest message, active topic, and speaker role (passenger vs colleague vs stand manager vs police).
  */
 export function buildContextualChoices(
   topic: string,
   passenger: PassengerArchetype,
-  opts: { destinationName: string; career: CareerMode; seed: number; driverAge?: number; memory?: PassengerMemoryEntry }
+  opts: {
+    destinationName: string;
+    career: CareerMode;
+    seed: number;
+    driverAge?: number;
+    memory?: PassengerMemoryEntry;
+    speakerRole?: DialogueSpeakerRole;
+    latestNpcText?: string;
+  }
 ): DialogueChoice[] {
   const { destinationName, career, seed } = opts;
   const variant = Math.abs(seed) % 2;
   const dAddr = resolveDriverAddressToPassenger(passenger, opts.driverAge ?? 36, opts.memory);
   const pAddr = resolvePassengerAddressToDriver(passenger, opts.driverAge ?? 36, opts.memory);
+  const role: DialogueSpeakerRole = opts.speakerRole ?? 'passenger';
+
+  // Derive topic strictly from the NPC's latest message when available (except locked cabin/quiet states)
+  const isLockedSpecial = topic.startsWith('req_') || topic === 'quiet_ack' || topic === 'negotiation';
+  const effectiveTopic =
+    !isLockedSpecial && opts.latestNpcText
+      ? inferTopicFromPassengerText(opts.latestNpcText, topic || 'work')
+      : topic || 'work';
+
+  // Route colleague & Niyazi Abi chats to dedicated driver-to-driver contextual generator!
+  if (role === 'colleague' || role === 'stand_manager') {
+    return buildColleagueContextualChoices(effectiveTopic, passenger, {
+      ...opts,
+      speakerRole: role,
+    });
+  }
+
+  // Dedicated peaceful Police Officer dialogue choices
+  if (role === 'police' || effectiveTopic === 'police') {
+    return [
+      {
+        id: `ch_pol1_${seed}`,
+        label: 'Çok teşekkürler Memur Bey, olayı sakince çözdüğünüz için sağ olun.',
+        tone: 'friendly',
+        reply: `Rica ederiz ${pAddr}, görevimiz vatandaşın ve esnafın huzurunu sağlamak. Kazasız hayırlı mesailer!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 10,
+        followUpTopic: 'police',
+      },
+      {
+        id: `ch_pol2_${seed}`,
+        label: 'Bugün Ankara trafiğinde devriyeler nasıl gidiyor Memur Bey?',
+        tone: 'ankara',
+        reply: `Şükür sakin gidiyor ${pAddr}, hız limitlerine ve kurallara uyan şoförler sayesinde yollar düzenli akıyor.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 8,
+        followUpTopic: 'traffic',
+      },
+      {
+        id: `ch_pol3_${seed}`,
+        label: 'Kolay gelsin Memur Bey, ben hemen mesaiye devam edeyim.',
+        tone: 'friendly',
+        reply: `İyi çalışmalar ${pAddr}, emniyet kemeriniz takılı olsun, yolunuz açık olsun!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 8,
+        followUpTopic: 'work',
+      },
+    ];
+  }
 
   // Handle active passenger cabin requests & quiet-ride acknowledgement FIRST (works for tourists & locals alike!)
-  if (topic.startsWith('req_')) {
-    const reqType = topic.slice(4) as PassengerRequestType;
+  if (effectiveTopic.startsWith('req_')) {
+    const reqType = effectiveTopic.slice(4) as PassengerRequestType;
     if (['ac', 'window', 'music', 'volume_down', 'quiet', 'smooth_drive'].includes(reqType)) {
       return buildRequestChoices(reqType, passenger, {
         seed,
@@ -989,7 +1732,7 @@ export function buildContextualChoices(
       });
     }
   }
-  if (topic === 'quiet_ack') {
+  if (effectiveTopic === 'quiet_ack') {
     return [
       {
         id: `ch_qack_${seed}`,
@@ -1002,7 +1745,7 @@ export function buildContextualChoices(
       },
     ];
   }
-  if (topic === 'wedding') {
+  if (effectiveTopic === 'wedding') {
     return [
       {
         id: `ch_wed1_${seed}`,
@@ -1011,7 +1754,7 @@ export function buildContextualChoices(
         reply: `Haha aynen öyle ${pAddr}! Çiftlere mutluluklar dileyip pisti açacağız, eline sağlık!`,
         moodAfter: 'happy',
         satisfactionDelta: 12,
-        followUpTopic: 'music',
+        followUpTopic: 'wedding',
       },
       {
         id: `ch_wed2_${seed}`,
@@ -1020,7 +1763,7 @@ export function buildContextualChoices(
         reply: `Ne kadar naziksin ${pAddr}, çok teşekkürler — güzel bir bahşiş hak ettin!`,
         moodAfter: 'happy',
         satisfactionDelta: 11,
-        followUpTopic: 'ankara',
+        followUpTopic: 'money',
       },
       {
         id: `ch_wed3_${seed}`,
@@ -1033,7 +1776,7 @@ export function buildContextualChoices(
       },
     ];
   }
-  if (topic === 'concert') {
+  if (effectiveTopic === 'concert') {
     return [
       {
         id: `ch_con1_${seed}`,
@@ -1042,7 +1785,7 @@ export function buildContextualChoices(
         reply: `Gerçekten öyle ${pAddr}! Ankara’nın kültür sanat akşamlarını hiçbir şeye değişmem!`,
         moodAfter: 'happy',
         satisfactionDelta: 12,
-        followUpTopic: 'music',
+        followUpTopic: 'concert',
       },
       {
         id: `ch_con2_${seed}`,
@@ -1064,7 +1807,7 @@ export function buildContextualChoices(
       },
     ];
   }
-  if (topic === 'holiday') {
+  if (effectiveTopic === 'holiday') {
     return [
       {
         id: `ch_hol1_${seed}`,
@@ -1073,16 +1816,16 @@ export function buildContextualChoices(
         reply: `Sana da iyi bayramlar ${pAddr}, bol kazançlı ve huzurlu mesailer dilerim!`,
         moodAfter: 'happy',
         satisfactionDelta: 13,
-        followUpTopic: 'food',
+        followUpTopic: 'holiday',
       },
       {
         id: `ch_hol2_${seed}`,
         label: `Baklava kutusu varsa hiç sarsmadan sürüyorum ${dAddr}, merak etmeyin!`,
         tone: 'funny',
-        reply: `Haha ağzını öpeyim ${pAddr}, evet elde tepsiyle biniyoruz valla, sağ olasın!`,
+        reply: `Haha sağ olasın ${pAddr}, evet elde tepsiyle biniyoruz valla — ailenle iyi bayramlar!`,
         moodAfter: 'happy',
         satisfactionDelta: 12,
-        followUpTopic: 'ankara',
+        followUpTopic: 'family',
       },
       {
         id: `ch_hol3_${seed}`,
@@ -1091,11 +1834,11 @@ export function buildContextualChoices(
         reply: `Çok sağ olasın ${pAddr}, huzurlu bir yolculuk oluyor.`,
         moodAfter: 'happy',
         satisfactionDelta: 9,
-        followUpTopic: 'work',
+        followUpTopic: 'traffic',
       },
     ];
   }
-  if (topic === 'airport') {
+  if (effectiveTopic === 'airport' || effectiveTopic === 'airport_earnings') {
     return [
       {
         id: `ch_air1_${seed}`,
@@ -1104,31 +1847,31 @@ export function buildContextualChoices(
         reply: `Çok teşekkürler ${pAddr}! Uçuş öncesi böyle sakin ve güven veren şoför ilaç gibi!`,
         moodAfter: 'happy',
         satisfactionDelta: 12,
-        followUpTopic: 'work',
+        followUpTopic: 'airport',
       },
       {
         id: `ch_air2_${seed}`,
-        label: `Valizler sağlamda ${dAddr}, isterseniz klimayı ya da müziği ayarlayayım.`,
+        label: `Valizler sağlamda ${dAddr}, uçuşunuz yurt içi mi yoksa yurt dışı mı?`,
         tone: 'ankara',
-        reply: `Çok incesin ${pAddr}, gerçekten 5 yıldızlık hizmet veriyorsun!`,
+        reply: `Sağ olasın ${pAddr}, iş seyahati için gidiyorum — dönüşte de yine böyle temiz bir araç denk gelir inşallah!`,
         moodAfter: 'happy',
         satisfactionDelta: 11,
-        followUpTopic: 'ankara',
+        followUpTopic: 'work',
       },
       {
         id: `ch_air3_${seed}`,
         label: `Ankara’ya yine bekleriz ${dAddr}, iyi uçuşlar şimdiden!`,
         tone: 'friendly',
-        reply: `Sağ olasın ${pAddr}, Ankara’nın sıcak insanları hep akılda kalıyor!`,
+        reply: `Teşekkürler ${pAddr}, zamanında terminale yetişince güzel bir bahşiş de helali hoş olsun!`,
         moodAfter: 'happy',
         satisfactionDelta: 10,
-        followUpTopic: 'food',
+        followUpTopic: 'money',
       },
     ];
   }
 
-  if (passenger.isTourist) {
-    if (topic === 'food') {
+  if (passenger.isTourist && (effectiveTopic === 'food' || effectiveTopic === 'ankara' || effectiveTopic === 'greeting')) {
+    if (effectiveTopic === 'food') {
       return [
         {
           id: `ch_tf1_${seed}`,
@@ -1471,31 +2214,118 @@ export function buildContextualChoices(
         id: `ch_mn1_${seed}`,
         label:
           career === 'taxi'
-            ? 'Plaka kirası, akaryakıt derken koşturuyoruz ama güler yüzlü yolcu her şeye değer!'
-            : 'TAG mesaisinde özgürlük güzel, yeter ki yolcular mutlu insin!',
+            ? `Plaka kirası, akaryakıt derken koşturuyoruz ${dAddr} ama güler yüzlü yolcu her şeye değer!`
+            : `TAG mesaisinde özgürlük güzel ${dAddr}, yeter ki yolcular mutlu insin!`,
         tone: 'friendly',
-        reply: 'Helal olsun emeğine kaptan! Senin gibi işini severek yapan şoföre bahşiş helali hoş olsun! Günde kaç saat çalışıyorsun?',
+        reply: `Helal olsun emeğine ${pAddr}! Senin gibi işini severek yapan şoföre bahşiş helali hoş olsun! Günde kaç saat çalışıyorsun?`,
         moodAfter: 'happy',
         satisfactionDelta: 13,
         followUpTopic: 'work',
       },
       {
         id: `ch_mn2_${seed}`,
-        label: 'Çok şükür çark dönüyor, Ankara’nın ekmeği bereketlidir.',
+        label: `Çok şükür çark dönüyor ${dAddr}, dürüst çalışınca ekmek çıkıyor.`,
         tone: 'ankara',
-        reply: 'Allah bereket versin kaptan, dürüst esnaf her zaman kazanır!',
+        reply: `Allah bereket versin ${pAddr}, dürüst esnaf her zaman kazanır — yolcu da hakkını verir!`,
         moodAfter: 'happy',
         satisfactionDelta: 9,
-        followUpTopic: 'ankara',
+        followUpTopic: 'money',
       },
       {
         id: `ch_mn3_${seed}`,
-        label: 'Millet bahşiş bırakmıyor artık, boşuna yoruluyoruz.',
-        tone: 'grumpy',
-        reply: 'Öyle laf sokmaya gerek yok kaptan, hak edene zaten bırakıyoruz.',
-        moodAfter: 'annoyed',
-        satisfactionDelta: -10,
-        followUpTopic: 'comfort',
+        label: 'Masraflar arttı ama yine de temiz hizmet vermeye çalışıyoruz.',
+        tone: 'friendly',
+        reply: `Haklısın ${pAddr}, yakıt ve bakım kolay değil ama senin gibi özenli sürücüler fark yaratıyor.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 8,
+        followUpTopic: 'vehicle',
+      },
+    ],
+    customers: [
+      {
+        id: `ch_cu1_${seed}`,
+        label: `Sizin gibi kibar yolcularla günün bütün yorgunluğu geçiyor ${dAddr}!`,
+        tone: 'friendly',
+        reply: `Ne güzel dedin ${pAddr}, karşılıklı saygı olunca yolculuk gerçekten çok keyifli oluyor!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'customers',
+      },
+      {
+        id: `ch_cu2_${seed}`,
+        label: `Her yolculukta temiz sürüş ve yüksek puan için özen gösteriyorum ${dAddr}.`,
+        tone: 'ankara',
+        reply: `Belli oluyor ${pAddr}, benden şimdiden tam 5 yıldız hak ettin!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'customers',
+      },
+      {
+        id: `ch_cu3_${seed}`,
+        label: `İnerken eşyanızı kontrol etmeyi unutmayın ${dAddr}, ben de arka koltuğa bakarım.`,
+        tone: 'friendly',
+        reply: `Çok düşüncelisin ${pAddr}, gerçekten güven veren bir sürücüsün!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'customers',
+      },
+    ],
+    vehicle: [
+      {
+        id: `ch_vh1_${seed}`,
+        label: `Aracı her sabah temizleyip bakımını aksatmıyorum ${dAddr}, rahatınız önemli.`,
+        tone: 'friendly',
+        reply: `Gerçekten tertemiz ve çok konforlu ${pAddr}, insan bindiği an farkı hissediyor!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'vehicle',
+      },
+      {
+        id: `ch_vh2_${seed}`,
+        label: `Ankara yollarında düzenli bakım şart, OSTİM ustalarına düzenli uğruyorum.`,
+        tone: 'ankara',
+        reply: `En doğrusunu yapıyorsun ${pAddr}, bakımlı araba hem sessiz gidiyor hem güven veriyor!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 10,
+        followUpTopic: 'vehicle',
+      },
+      {
+        id: `ch_vh3_${seed}`,
+        label: `İleride daha da lüks bir modele geçip VIP transferleri büyütmek istiyorum.`,
+        tone: 'friendly',
+        reply: `Allah gönlüne göre versin ${pAddr}, bu titizlikle kesin başarırsın!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 10,
+        followUpTopic: 'money',
+      },
+    ],
+    family: [
+      {
+        id: `ch_fm1_${seed}`,
+        label: `Çok şükür ailemiz iyi ${dAddr}, akşam eve dönünce bütün yorgunluk geçiyor.`,
+        tone: 'friendly',
+        reply: `Allah huzurunuzu daim etsin ${pAddr}, sevdiklerimiz iyi olsun gerisi hallolur!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 13,
+        followUpTopic: 'family',
+      },
+      {
+        id: `ch_fm2_${seed}`,
+        label: `Sizin evdekiler nasıl ${dAddr}, çoluk çocuk iyiler inşallah?`,
+        tone: 'friendly',
+        reply: `Çok sağ olasın ${pAddr}, şükür iyiler — eve dönünce güzel bir akşam yemeği yiyeceğiz hep beraber.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+        followUpTopic: 'food',
+      },
+      {
+        id: `ch_fm3_${seed}`,
+        label: `Aile için koşturuyoruz işte ${dAddr}, herkesin rızkı bol olsun.`,
+        tone: 'ankara',
+        reply: `Amin ${pAddr}, helal kazancın bereketi her zaman başka oluyor.`,
+        moodAfter: 'happy',
+        satisfactionDelta: 11,
+        followUpTopic: 'money',
       },
     ],
     work: variant === 0
@@ -1619,17 +2449,17 @@ export function buildContextualChoices(
   };
 
   const resolvedTopic =
-    topic === 'personal'
-      ? 'work'
-      : topic === 'rivalry'
+    effectiveTopic === 'personal'
+      ? 'family'
+      : effectiveTopic === 'rivalry'
       ? 'money'
-      : topic === 'humor' || topic === 'thanks'
-      ? 'ankara'
-      : topic === 'rude'
+      : effectiveTopic === 'humor' || effectiveTopic === 'thanks'
+      ? 'customers'
+      : effectiveTopic === 'rude'
       ? 'comfort'
-      : topic;
+      : effectiveTopic;
 
-  return bank[resolvedTopic] ?? bank.ankara;
+  return bank[resolvedTopic] ?? bank.work;
 }
 
 export function evaluateFreeConversation(
@@ -1661,7 +2491,16 @@ export function evaluateFreeConversation(
     defaultMood: PortraitMood,
     defaultDelta: number
   ): FreeChatResult => {
-    const nextTopic = picked.followUpTopic !== undefined ? picked.followUpTopic : topicTag;
+    const rawFallbackTopic =
+      picked.followUpTopic !== undefined && picked.followUpTopic !== null
+        ? picked.followUpTopic
+        : topicTag && topicTag !== 'chat' && topicTag !== 'clarify'
+        ? topicTag
+        : context.pendingQuestionTopic || 'work';
+    const nextTopic =
+      topicTag === 'clarify'
+        ? context.pendingQuestionTopic || 'work'
+        : inferTopicFromPassengerText(picked.text, rawFallbackTopic);
     return {
       reply: picked.text,
       mood: picked.mood ?? defaultMood,
@@ -1672,12 +2511,14 @@ export function evaluateFreeConversation(
       followUpTopic: nextTopic,
       followUpChoices:
         context.phase === 'in_ride'
-          ? buildContextualChoices(nextTopic || 'ankara', passenger, {
+          ? buildContextualChoices(nextTopic, passenger, {
               destinationName: destName,
               career,
               seed: seed + 3,
               driverAge: context.driverAge,
               memory: context.memory,
+              speakerRole: context.speakerRole,
+              latestNpcText: picked.text,
             })
           : undefined,
     };
@@ -2532,24 +3373,113 @@ export function evaluateFreeConversation(
     return finish(pickFresh(pool, seed, used), 'chat', t, 'happy', isShortDeny ? 5 : 10);
   }
 
-  // 19C. Ask for clarification cleanly whenever player message is gibberish, cryptic or not understood!
-  const pAddr = resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory);
+  // 19B. Direct natural Turkish handlers for Family, Vehicle/Maintenance, Airport/Earnings, Customers & Police!
+  const pAddrCore = resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory);
+  const isColleagueRole = context.speakerRole === 'colleague' || context.speakerRole === 'stand_manager';
+
+  if (hasAny(norm, ['aile', 'cocuk', 'torun', 'anne', 'baba', 'esim', 'evli', 'bekar', 'evde', 'akraba'])) {
+    const famPool: CandidateReply[] = [
+      {
+        key: 'int_fam_1',
+        text: `Çok şükür evdekiler iyi ${pAddrCore}! Akşam eve dönüp sevdiklerinle sofraya oturmak bütün yorgunluğu alıyor. Senin ailen nasıl?`,
+        followUpTopic: 'family',
+      },
+      {
+        key: 'int_fam_2',
+        text: `Sağ olasın sorduğun için ${pAddrCore}, aile her şeyin başı! Hafta sonu fırsat buldukça hep beraber vakit geçiriyoruz.`,
+        followUpTopic: 'family',
+      },
+    ];
+    return finish(pick(famPool), 'chat', 'family', 'happy', 10);
+  }
+
+  if (hasAny(norm, ['ostim', 'tamir', 'hasar', 'bakim', 'motor', 'lastik', 'jant', 'plaka', 'araban', 'aracin', 'model'])) {
+    const vehPool: CandidateReply[] = [
+      {
+        key: 'int_veh_1',
+        text: isColleagueRole
+          ? `Arabaya gözün gibi bakacaksın ${pAddrCore}! OSTİM sanayide düzenli bakım yaptırırsan hem yolda bırakmaz hem yolcu konfordan memnun kalır.`
+          : `Maşallah aracın çok temiz ve rahat ${pAddrCore}, bakımlı araba bindiğin an kendini belli ediyor!`,
+        followUpTopic: 'vehicle',
+      },
+      {
+        key: 'int_veh_2',
+        text: isColleagueRole
+          ? `Güzel bir üst sınıf araç ve özel plaka işleri bayağı büyütüyor ${pAddrCore}, VIP müşteriler hemen fark ediyor!`
+          : `Çok konforlu bir araç gerçekten ${pAddrCore}, Ankara yollarında hiç sarsılmadan gidiyoruz!`,
+        followUpTopic: 'vehicle',
+      },
+    ];
+    return finish(pick(vehPool), 'chat', 'vehicle', 'happy', 10);
+  }
+
+  if (hasAny(norm, ['esenboga', 'havalimani', 'ucak', 'ucus', 'terminal', 'valiz'])) {
+    const airPool: CandidateReply[] = [
+      {
+        key: 'int_air_1',
+        text: isColleagueRole
+          ? `Esenboğa seferleri gerçekten vardiya kurtarıyor ${pAddrCore}! Sakin sürünce havalimanı yolcuları güzel bahşiş de bırakıyor.`
+          : `Esenboğa yolu uzun ama böyle keyifli sohbetle hiç sıkıcı gelmiyor ${pAddrCore}, zamanında yetişelim yeter!`,
+        followUpTopic: isColleagueRole ? 'airport_earnings' : 'airport',
+      },
+      {
+        key: 'int_air_2',
+        text: isColleagueRole
+          ? `Otel ve havalimanı hattı özellikle sabah ve akşam uçuşlarında çok bereketli oluyor ${pAddrCore}.`
+          : `Valizler bagajda rahat, ben de hiç stres yapmadan uçağa yetişeceğim sayende ${pAddrCore}!`,
+        followUpTopic: isColleagueRole ? 'airport_earnings' : 'airport',
+      },
+    ];
+    return finish(pick(airPool), 'chat', isColleagueRole ? 'airport_earnings' : 'airport', 'happy', 11);
+  }
+
+  if (hasAny(norm, ['polis', '155', 'memur', 'devriye', 'emniyet', 'asayis'])) {
+    const polPool: CandidateReply[] = [
+      {
+        key: 'int_pol_1',
+        text: `Polis ekipleri sağ olsun ${pAddrCore}, sokaklarda devriye görünce hem şoför hem yolcu kendini güvende hissediyor.`,
+        followUpTopic: 'police',
+      },
+      {
+        key: 'int_pol_2',
+        text: `Kurallara uyduktan sonra polislerle hiç sıkıntı olmaz ${pAddrCore}, ters bir yolcu çıkarsa da kavgasız gürültüsüz çözüyorlar.`,
+        followUpTopic: 'police',
+      },
+    ];
+    return finish(pick(polPool), 'chat', 'police', 'happy', 8);
+  }
+
+  // 19C. Ask for topic-aware clarification cleanly whenever player message is gibberish, cryptic or not understood!
+  const pAddr = pAddrCore;
   if (isMessageUnclear(raw, norm)) {
+    const activeT = context.pendingQuestionTopic || 'work';
+    const topicHintMap: Record<string, string> = {
+      airport_earnings: 'Esenboğa seferleri ve kazanç konusunu',
+      airport: 'Esenboğa uçuşunu',
+      money: 'kazanç ve bahşiş konusunu',
+      customers: 'yolcular ve puan konusunu',
+      vehicle: 'araç ve bakım konusunu',
+      family: 'aile konusunu',
+      football: 'maç ve futbol konusunu',
+      food: 'yemek ve çay konusunu',
+      traffic: 'trafik ve yolları',
+      weather: 'hava durumunu',
+      music: 'müzik konusunu',
+      police: 'polis ve devriye konusunu',
+    };
+    const topicHint = topicHintMap[activeT];
     const clarifyPool: CandidateReply[] = [
       {
         key: 'clarify_1',
-        text: `Kusura bakma ${pAddr}, motor sesinden tam anlayamadım — ne demek istedin?`,
-        followUpTopic: context.pendingQuestionTopic || 'ankara',
+        text: topicHint
+          ? `Tam anlayamadım ${pAddr}, az önce konuştuğumuz ${topicHint} mu diyorsun yoksa başka bir şey mi sordun?`
+          : `Kusura bakma ${pAddr}, motor sesinden tam anlayamadım — ne demek istedin?`,
+        followUpTopic: activeT,
       },
       {
         key: 'clarify_2',
         text: `Efendim ${pAddr}? Biraz daha açık söyler misin, tam çıkaramadım söylediklerini.`,
-        followUpTopic: context.pendingQuestionTopic || 'ankara',
-      },
-      {
-        key: 'clarify_3',
-        text: `Pardon ${pAddr}, Ankara rüzgarından mıdır nedir tam duyamadım — tekrar eder misin?`,
-        followUpTopic: context.pendingQuestionTopic || 'ankara',
+        followUpTopic: activeT,
       },
     ];
     return finish(pick(clarifyPool), 'chat', 'clarify', 'neutral', 0);

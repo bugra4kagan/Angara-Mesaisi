@@ -1,5 +1,5 @@
 import { CareerMode, DialogueSession } from '../types/game';
-import { getDriverPortrait, renderComicPortraitHtml } from '../art/portraits';
+import { ensureDistinctNpcPortrait, getDriverPortrait, renderComicPortraitHtml } from '../art/portraits';
 import { renderPixelIconHtml } from '../art/pixelIcons';
 import { isSpeechRecognitionSupported, MicSession, startTurkishMicInput } from '../systems/dialogueEngine';
 import { sound } from '../systems/audio';
@@ -261,13 +261,15 @@ export class DialogueModal {
       this.tensionBox.classList.add('is-hidden');
     }
 
+    const driverSpec = getDriverPortrait(this.currentCareer, driverPortraitId);
+    const distinctSpeakerSpec = ensureDistinctNpcPortrait(session.speakerPortrait, driverSpec);
     this.driverPortraitEl.innerHTML = renderComicPortraitHtml(
-      getDriverPortrait(this.currentCareer, driverPortraitId),
+      driverSpec,
       session.driverMood,
       'Senin portren'
     );
     this.speakerPortraitEl.innerHTML = renderComicPortraitHtml(
-      session.speakerPortrait,
+      distinctSpeakerSpec,
       session.speakerMood,
       session.speakerName
     );

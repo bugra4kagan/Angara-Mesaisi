@@ -1,38 +1,80 @@
 import { CareerMode, PortraitMood, PortraitSpec } from '../types/game';
 
 export const DRIVER_TAXI_PORTRAIT: PortraitSpec = {
-  skin: '#e4ac80',
-  hairColor: '#2d231d',
-  hairStyle: 'receding',
-  shirtColor: '#c97b28',
-  accentColor: '#1b263b',
-  hat: 'flatcap',
-  glasses: 'none',
-  facialHair: 'handlebar',
-  accessory: 'none',
-  age: 'adult',
-  gender: 'm',
-  bgColor: '#f6dfa8',
-  noseStyle: 'big',
-  jawStyle: 'square',
-};
-
-export const DRIVER_TAG_PORTRAIT: PortraitSpec = {
-  skin: '#efc09b',
-  hairColor: '#241c17',
-  hairStyle: 'spiky',
-  shirtColor: '#17994c',
-  accentColor: '#f2fff7',
+  skin: '#e8b58c',
+  hairColor: '#251d18',
+  hairStyle: 'wavy',
+  shirtColor: '#1e3a5f',
+  accentColor: '#f59e0b',
   hat: 'none',
   glasses: 'none',
   facialHair: 'stubble',
   accessory: 'none',
+  age: 'adult',
+  gender: 'm',
+  bgColor: '#e2eefb',
+  noseStyle: 'normal',
+  jawStyle: 'normal',
+};
+
+export const DRIVER_TAG_PORTRAIT: PortraitSpec = {
+  skin: '#f0c4a0',
+  hairColor: '#1f1b18',
+  hairStyle: 'short',
+  shirtColor: '#1e293b',
+  accentColor: '#22c55e',
+  hat: 'none',
+  glasses: 'none',
+  facialHair: 'none',
+  accessory: 'none',
   age: 'young',
   gender: 'm',
-  bgColor: '#cbf0da',
+  bgColor: '#d4f4e4',
   noseStyle: 'normal',
   jawStyle: 'thin',
 };
+
+export const POLICE_OFFICER_PORTRAIT: PortraitSpec = {
+  skin: '#e5b48e',
+  hairColor: '#221c18',
+  hairStyle: 'short',
+  shirtColor: '#152c52',
+  accentColor: '#38bdf8',
+  hat: 'cap',
+  glasses: 'none',
+  facialHair: 'stubble',
+  accessory: 'badge',
+  age: 'adult',
+  gender: 'm',
+  bgColor: '#dbeafe',
+  noseStyle: 'normal',
+  jawStyle: 'square',
+};
+
+/**
+ * Guarantees the NPC portrait facing the player in a conversation never looks like a clone
+ * of the player's currently chosen driver portrait!
+ */
+export function ensureDistinctNpcPortrait(npc: PortraitSpec, driver: PortraitSpec): PortraitSpec {
+  const sameHair = npc.hairStyle === driver.hairStyle && npc.hat === driver.hat;
+  const sameFace = npc.facialHair === driver.facialHair && npc.glasses === driver.glasses;
+  if (!sameHair || !sameFace || npc.gender !== driver.gender) {
+    return npc;
+  }
+  const altBg = npc.bgColor === driver.bgColor ? '#fde8c8' : npc.bgColor;
+  const altGlasses = npc.glasses === 'none' ? 'round' : 'none';
+  const altHat = npc.hat === 'none' ? 'none' : 'none';
+  const altHair = npc.hairStyle === 'short' ? 'curly' : npc.hairStyle === 'curly' ? 'receding' : 'short';
+  const altShirt = npc.shirtColor === driver.shirtColor ? '#6b4423' : npc.shirtColor;
+  return {
+    ...npc,
+    hairStyle: altHair,
+    hat: altHat,
+    glasses: altGlasses,
+    shirtColor: altShirt,
+    bgColor: altBg,
+  };
+}
 
 export interface DriverPortraitPreset {
   id: string;

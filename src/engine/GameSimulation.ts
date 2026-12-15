@@ -128,6 +128,7 @@ import {
   stopSpeaking,
   verifyTagRideCode,
 } from '../systems/dialogueEngine';
+import { POLICE_OFFICER_PORTRAIT } from '../art/portraits';
 import { sound } from '../systems/audio';
 import { computeRealisticRideTip } from '../systems/economy';
 import { createEmptyLedger, saveProfile, sumLedger, switchCareerProfile } from '../systems/storage';
@@ -1705,22 +1706,25 @@ export class GameSimulation {
       { sender: 'passenger', text: openerText },
     ];
     const usedKeys: string[] = [];
-    const sessionTopics: string[] = [];
-    let pendingTopic: string | null = 'ankara';
+    const speakerRole = isNiyazi ? 'stand_manager' : 'colleague';
+    let pendingTopic: string = inferTopicFromPassengerText(openerText, isNiyazi ? 'customers' : 'work');
+    const sessionTopics: string[] = [pendingTopic];
     let turnCount = 0;
 
     this.dialogueActive = true;
     sound.playDialogPop();
     speakTurkish(openerText, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
 
-    const baseChoices = arch.inRideTopics[0].choices.map((c, idx) => ({
-      id: `fam_${arch.id}_${idx}`,
-      label: c.label,
-      tone: 'friendly' as const,
-      reply: c.reply,
-      moodAfter: c.mood,
-      satisfactionDelta: c.satisfactionDelta,
-    }));
+    // Generate Turn 0 choices directly from the colleague's actual openerText & active topic!
+    const baseChoices = buildContextualChoices(pendingTopic, arch, {
+      destinationName: curDist,
+      career: this.career,
+      seed: arch.name.length * 13 + (mem?.ridesCount ?? 0) * 7,
+      driverAge: this.getEffectiveDriverAge(),
+      memory: mem,
+      speakerRole,
+      latestNpcText: openerText,
+    });
 
     const session: DialogueSession = {
       kind: 'in_ride',
@@ -1746,13 +1750,20 @@ export class GameSimulation {
         turnCount++;
         chatHistory.push({ sender: 'driver', text: choice.label });
         chatHistory.push({ sender: 'passenger', text: choice.reply });
+        // Topic-lock next choices STRICTLY to what the colleague just replied!
+        pendingTopic = inferTopicFromPassengerText(choice.reply, choice.followUpTopic || pendingTopic || 'work');
+        if (!sessionTopics.includes(pendingTopic)) sessionTopics.push(pendingTopic);
         session.text = choice.reply;
         session.speakerMood = choice.moodAfter;
         session.chatHistory = [...chatHistory];
-        session.choices = buildContextualChoices(pendingTopic || 'ankara', arch, {
+        session.choices = buildContextualChoices(pendingTopic, arch, {
           destinationName: curDist,
           career: this.career,
           seed: turnCount * 17 + arch.name.length,
+          driverAge: this.getEffectiveDriverAge(),
+          memory: mem,
+          speakerRole,
+          latestNpcText: choice.reply,
         });
         speakTurkish(choice.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
         this.callbacks.onOpenDialogue({ ...session });
@@ -1762,6 +1773,7 @@ export class GameSimulation {
         chatHistory.push({ sender: 'driver', text: msg });
         const res = evaluateFreeConversation(msg, arch, {
           phase: 'in_ride',
+          speakerRole,
           career: this.career,
           currentDistrictName: curDist,
           destinationId: 'kizilay',
@@ -1780,7 +1792,7 @@ export class GameSimulation {
         });
         if (res.topicTag && !sessionTopics.includes(res.topicTag)) sessionTopics.push(res.topicTag);
         if (res.replyKey) usedKeys.push(res.replyKey);
-        pendingTopic = res.followUpTopic ?? 'ankara';
+        pendingTopic = res.followUpTopic ?? inferTopicFromPassengerText(res.reply, pendingTopic);
         chatHistory.push({ sender: 'passenger', text: res.reply });
         session.text = res.reply;
         session.speakerMood = res.mood;
@@ -2158,10 +2170,11 @@ export class GameSimulation {
         ride.chatHistory!.push({ sender: 'passenger', text: choice.reply });
         if (ride.chatHistory!.length > 16) ride.chatHistory = ride.chatHistory!.slice(-16);
 
-        // Derive next response choices strictly from the PASSENGER's latest reply topic!
-        const nextTopic =
-          choice.followUpTopic ??
-          inferTopicFromPassengerText(choice.reply, ride.pendingQuestionTopic || 'ankara');
+        // Derive next response choices strictly from the PASSENGER's latest reply text & topic!
+        const nextTopic = inferTopicFromPassengerText(
+          choice.reply,
+          choice.followUpTopic || ride.pendingQuestionTopic || 'work'
+        );
         ride.pendingQuestionTopic = nextTopic;
         if (!ride.sessionTopics.includes(nextTopic)) ride.sessionTopics.push(nextTopic);
 
@@ -2176,6 +2189,8 @@ export class GameSimulation {
           seed: ride.chattedCount * 23 + ride.topicsAsked * 11,
           driverAge: this.getEffectiveDriverAge(),
           memory: this.profile.conversationMemory[arch.id],
+          speakerRole: 'passenger',
+          latestNpcText: choice.reply,
         });
         session.awaitingContinue = false;
         speakTurkish(choice.reply, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
@@ -5301,21 +5316,40 @@ export class GameSimulation {
         history.push({ sender: 'passenger', text: choice.reply });
         if (choice.id === 'disp_calm') {
           finishDispute(0, '🤝 Sakin iletişimle anlaşmazlık barışçıl çözüldü (Tam ücret korundu).', 'green');
+          session.choices = [];
+          session.awaitingContinue = true;
         } else if (choice.id === 'disp_negotiate') {
           finishDispute(-discountAmt, `🤝 Pazarlıkla anlaşma sağlandı (-₺${discountAmt} jest indirimi).`, 'gold');
+          session.choices = [];
+          session.awaitingContinue = true;
         } else if (choice.id === 'disp_police' && canCallPolice) {
           this.lastPoliceAssistSec = this.elapsedSec;
           this.summonNearbyPolicePatrol();
           sound.playHorn(false);
           finishDispute(35, '🚓 Polis ekibi olayı huzurla çözdü! Tam ücret + ₺35 haklılık tazminatı.', 'green');
+          // Switch active speaker cleanly to Police Officer with dedicated portrait & contextual police follow-up replies!
+          session.speakerName = '06 Polis Ekibi (Memur Bey)';
+          session.speakerPortrait = POLICE_OFFICER_PORTRAIT;
+          session.choices = buildContextualChoices('police', arch, {
+            destinationName: destName,
+            career,
+            seed: 7,
+            driverAge,
+            speakerRole: 'police',
+            latestNpcText: choice.reply,
+          });
+          session.awaitingContinue = false;
+        } else if (choice.id.startsWith('ch_pol')) {
+          session.choices = [];
+          session.awaitingContinue = true;
         } else {
           finishDispute(0, '🤝 Anlaşmazlık kavgasız şekilde kapandı.', 'dark');
+          session.choices = [];
+          session.awaitingContinue = true;
         }
         session.text = choice.reply;
         session.speakerMood = choice.moodAfter;
         session.chatHistory = [...history];
-        session.choices = [];
-        session.awaitingContinue = true;
         this.callbacks.onOpenDialogue({ ...session });
       },
       onFreeMessage: (msg) => {
