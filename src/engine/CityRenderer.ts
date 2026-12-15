@@ -44,6 +44,7 @@ export interface TrafficCarRenderState {
   color: string;
   isTaxi: boolean;
   isPolice?: boolean;
+  bodyStyle?: 'sedan' | 'hatchback' | 'suv' | 'minibus' | 'van';
   familiarLabel?: string;
 }
 
@@ -70,6 +71,8 @@ export interface WorldRenderInput {
   career: CareerMode;
   vehicle: VehicleDef;
   customization?: VehicleCustomizationState;
+  customPlate?: { text: string; accentHex: string };
+  vehicleDamage?: number;
   cameraSettings: CameraSettings;
   trafficCars: TrafficCarRenderState[];
   pedestrians: PedestrianRenderState[];
@@ -644,7 +647,8 @@ function createStylizedTaxiMesh(
   accentColor: string,
   style: 'sedan' | 'hatchback' | 'sport' | 'suv' | 'vip',
   textures: ComicTextureLibrary,
-  customization?: VehicleCustomizationState
+  customization?: VehicleCustomizationState,
+  customPlate?: { text: string; accentHex: string }
 ): THREE.Group {
   const group = new THREE.Group();
   const length = style === 'hatchback' ? 3.85 : style === 'suv' ? 4.45 : style === 'vip' ? 4.5 : 4.25;
@@ -726,12 +730,12 @@ function createStylizedTaxiMesh(
   grille.position.set(0, 0.57, length * 0.5 + 0.08);
   const grilleBar = new THREE.Mesh(new THREE.BoxGeometry(width * 0.46, 0.045, 0.12), chromeMat);
   grilleBar.position.set(0, 0.61, length * 0.5 + 0.09);
-  const plateMat = platePart
-    ? new THREE.MeshBasicMaterial({ map: getLicensePlateTexture(platePart.plateText || '06 T 006', platePart.swatch) })
-    : new THREE.MeshBasicMaterial({ color: '#fbf8ee' });
-  const frontPlate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.15, 0.06), plateMat);
+  const plateText = customPlate?.text || platePart?.plateText || '06 T 006';
+  const plateAccent = customPlate?.accentHex || platePart?.swatch || '#f59e0b';
+  const plateMat = new THREE.MeshBasicMaterial({ map: getLicensePlateTexture(plateText, plateAccent) });
+  const frontPlate = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.17, 0.06), plateMat);
   frontPlate.position.set(0, 0.36, length * 0.5 + 0.17);
-  const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.15, 0.06), plateMat);
+  const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.17, 0.06), plateMat);
   rearPlate.position.set(0, 0.36, -length * 0.5 - 0.15);
   group.add(frontBumper, rearBumper, grille, grilleBar, frontPlate, rearPlate);
 
@@ -906,7 +910,8 @@ function createStylizedTaxiMesh(
 function createStylizedTagSedanMesh(
   bodyColor: string,
   style: 'sedan' | 'hatchback' | 'sport' | 'suv' | 'vip',
-  customization?: VehicleCustomizationState
+  customization?: VehicleCustomizationState,
+  customPlate?: { text: string; accentHex: string }
 ): THREE.Group {
   const group = new THREE.Group();
   const length = style === 'vip' ? 4.55 : style === 'sport' ? 4.35 : 4.3;
@@ -977,12 +982,12 @@ function createStylizedTagSedanMesh(
   grille.position.set(0, 0.54, length * 0.5 + 0.08);
   const grilleChrome = new THREE.Mesh(new THREE.BoxGeometry(width * 0.52, 0.04, 0.12), chromeMat);
   grilleChrome.position.set(0, 0.61, length * 0.5 + 0.09);
-  const plateMat = platePart
-    ? new THREE.MeshBasicMaterial({ map: getLicensePlateTexture(platePart.plateText || '06 ANK 42', platePart.swatch) })
-    : new THREE.MeshBasicMaterial({ map: getLicensePlateTexture('06 ANK 42', '#16a34a') });
-  const frontPlate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.15, 0.06), plateMat);
+  const tagPlateText = customPlate?.text || platePart?.plateText || '06 ANK 42';
+  const tagPlateAccent = customPlate?.accentHex || platePart?.swatch || '#16a34a';
+  const plateMat = new THREE.MeshBasicMaterial({ map: getLicensePlateTexture(tagPlateText, tagPlateAccent) });
+  const frontPlate = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.17, 0.06), plateMat);
   frontPlate.position.set(0, 0.34, length * 0.5 + 0.16);
-  const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.15, 0.06), plateMat);
+  const rearPlate = new THREE.Mesh(new THREE.BoxGeometry(0.74, 0.17, 0.06), plateMat);
   rearPlate.position.set(0, 0.34, -length * 0.5 - 0.15);
   group.add(frontLip, rearDiffuser, grille, grilleChrome, frontPlate, rearPlate);
 
@@ -1127,24 +1132,39 @@ const NPC_HUB_GEO = new THREE.CylinderGeometry(0.2, 0.2, 0.26, 10).rotateZ(Math.
 function createOutlinedVehicleMesh(
   bodyColor: string,
   accentColor: string,
-  style: 'sedan' | 'hatchback' | 'sport' | 'suv' | 'vip',
+  style: 'sedan' | 'hatchback' | 'sport' | 'suv' | 'vip' | 'minibus' | 'van',
   isTaxi: boolean,
   textures: ComicTextureLibrary,
   isPolice = false,
   customization?: VehicleCustomizationState,
-  isTagSedan = false
+  isTagSedan = false,
+  customPlate?: { text: string; accentHex: string }
 ): THREE.Group {
+  const playerStyle: 'sedan' | 'hatchback' | 'sport' | 'suv' | 'vip' =
+    style === 'minibus' || style === 'van' ? 'suv' : style;
   if (isTaxi && !isPolice) {
-    return createStylizedTaxiMesh(bodyColor, accentColor, style, textures, customization);
+    return createStylizedTaxiMesh(bodyColor, accentColor, playerStyle, textures, customization, customPlate);
   }
   if (isTagSedan && !isPolice) {
-    return createStylizedTagSedanMesh(bodyColor, style, customization);
+    return createStylizedTagSedanMesh(bodyColor, playerStyle, customization, customPlate);
   }
 
   const group = new THREE.Group();
-  const length = style === 'hatchback' ? 3.6 : style === 'suv' ? 4.4 : style === 'vip' ? 4.45 : 4.15;
-  const width = style === 'suv' ? 2.22 : 2.02;
-  const bodyH = style === 'suv' ? 0.85 : 0.72;
+  const isMinibus = style === 'minibus';
+  const isVan = style === 'van';
+  const length = isMinibus
+    ? 5.1
+    : isVan
+    ? 4.75
+    : style === 'hatchback'
+    ? 3.6
+    : style === 'suv'
+    ? 4.4
+    : style === 'vip'
+    ? 4.45
+    : 4.15;
+  const width = isMinibus ? 2.26 : isVan ? 2.18 : style === 'suv' ? 2.22 : 2.02;
+  const bodyH = isMinibus ? 1.15 : isVan ? 1.05 : style === 'suv' ? 0.85 : 0.72;
 
   const shadowGeo = new THREE.PlaneGeometry(width + 0.65, length + 0.65);
   const shadowMat = new THREE.MeshBasicMaterial({
@@ -1182,9 +1202,17 @@ function createOutlinedVehicleMesh(
   chassis.position.y = bodyH / 2 + 0.2;
   group.add(chassis);
 
-  const cabinLen = style === 'hatchback' ? length * 0.62 : style === 'suv' ? length * 0.68 : length * 0.52;
-  const cabinH = style === 'suv' ? 0.68 : 0.56;
-  const cabinZ = style === 'hatchback' ? -0.18 : -0.1;
+  const cabinLen = isMinibus
+    ? length * 0.82
+    : isVan
+    ? length * 0.34
+    : style === 'hatchback'
+    ? length * 0.62
+    : style === 'suv'
+    ? length * 0.68
+    : length * 0.52;
+  const cabinH = isMinibus ? 0.84 : isVan ? 0.72 : style === 'suv' ? 0.68 : 0.56;
+  const cabinZ = isMinibus ? -0.14 : isVan ? length * 0.22 : style === 'hatchback' ? -0.18 : -0.1;
 
   const cabinInk = new THREE.Mesh(new THREE.BoxGeometry(width * 0.85 + 0.18, cabinH + 0.14, cabinLen + 0.18), OUTLINE_MAT);
   cabinInk.position.set(0, bodyH + cabinH / 2 + 0.18, cabinZ);
@@ -1194,6 +1222,28 @@ function createOutlinedVehicleMesh(
   const cabinGlass = new THREE.Mesh(new THREE.BoxGeometry(width * 0.85, cabinH, cabinLen), glassMat);
   cabinGlass.position.set(0, bodyH + cabinH / 2 + 0.18, cabinZ);
   group.add(cabinGlass);
+
+  if (isVan) {
+    // Commercial Ankara cargo box behind cab
+    const boxLen = length * 0.56;
+    const boxH = 1.05;
+    const boxZ = -length * 0.2;
+    const cargoInk = new THREE.Mesh(new THREE.BoxGeometry(width * 0.96 + 0.14, boxH + 0.14, boxLen + 0.14), OUTLINE_MAT);
+    cargoInk.position.set(0, bodyH + boxH * 0.38 + 0.12, boxZ);
+    const cargoBox = new THREE.Mesh(
+      new THREE.BoxGeometry(width * 0.94, boxH, boxLen),
+      new THREE.MeshStandardMaterial({ color: '#f1f5f9', roughness: 0.55 })
+    );
+    cargoBox.position.set(0, bodyH + boxH * 0.38 + 0.12, boxZ);
+    group.add(cargoInk, cargoBox);
+  }
+  if (isMinibus) {
+    // Classic Ankara Dolmuş / Minibüs blue stripe along upper band
+    const stripeMat = new THREE.MeshBasicMaterial({ color: '#1d4ed8' });
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(width + 0.04, 0.18, length * 0.92), stripeMat);
+    stripe.position.set(0, bodyH * 0.68 + 0.2, 0);
+    group.add(stripe);
+  }
 
   const roofCap = new THREE.Mesh(
     new THREE.BoxGeometry(width * 0.78, 0.1, cabinLen * 0.76),
@@ -3290,12 +3340,14 @@ export class CityRenderer {
   private ensurePlayerMesh(
     vehicle: VehicleDef,
     career: CareerMode,
-    customization?: VehicleCustomizationState
+    customization?: VehicleCustomizationState,
+    customPlate?: { text: string; accentHex: string }
   ): void {
     const custKey = customization
       ? `${customization.equippedRim}|${customization.equippedWrap}|${customization.equippedPlate}|${customization.equippedRoofSign}|${customization.equippedAccessory}`
       : 'default';
-    const key = `${vehicle.id}|${career}|${custKey}`;
+    const plateKey = customPlate ? `${customPlate.text}|${customPlate.accentHex}` : vehicle.plate;
+    const key = `${vehicle.id}|${career}|${custKey}|${plateKey}`;
     if (this.playerVehicleKey === key && this.playerCarMesh) return;
     if (this.playerCarMesh) this.playerGroup.remove(this.playerCarMesh);
     this.playerCarMesh = createOutlinedVehicleMesh(
@@ -3306,8 +3358,21 @@ export class CityRenderer {
       this.textures,
       false,
       customization,
-      career === 'tag'
+      career === 'tag',
+      customPlate
     );
+    // Attach lightweight non-graphic engine steam puffs (visible only at >= 65% damage)
+    const steamGroup = new THREE.Group();
+    steamGroup.name = 'damageSteamGroup';
+    steamGroup.visible = false;
+    const puffGeo = new THREE.SphereGeometry(0.24, 6, 5);
+    const puffMat = new THREE.MeshBasicMaterial({ color: '#e2e8f0', transparent: true, opacity: 0.55, depthWrite: false });
+    for (let i = 0; i < 3; i++) {
+      const p = new THREE.Mesh(puffGeo, puffMat);
+      p.position.set((i - 1) * 0.22, 1.15 + i * 0.28, 1.55);
+      steamGroup.add(p);
+    }
+    this.playerCarMesh.add(steamGroup);
     this.playerGroup.add(this.playerCarMesh);
     this.playerVehicleKey = key;
     this.selectionRingMat.color.set(career === 'taxi' ? '#f4b41a' : '#24c96b');
@@ -3483,10 +3548,14 @@ export class CityRenderer {
       let mesh = this.trafficMeshes.get(car.id);
       if (!mesh) {
         const isFriendlyTag = Boolean(car.familiarLabel && !car.isTaxi && !car.isPolice);
+        const npcStyle: 'sedan' | 'hatchback' | 'suv' | 'minibus' | 'van' =
+          car.isPolice || isFriendlyTag || car.familiarLabel
+            ? 'sedan'
+            : car.bodyStyle ?? (car.id % 5 === 0 ? 'suv' : car.id % 5 === 1 ? 'hatchback' : 'sedan');
         mesh = createOutlinedVehicleMesh(
           car.color,
           car.isPolice ? '#1652b5' : isFriendlyTag ? '#22c55e' : '#e6ebf2',
-          car.isPolice || isFriendlyTag || car.familiarLabel ? 'sedan' : car.id % 3 === 0 ? 'hatchback' : 'sedan',
+          npcStyle,
           car.isTaxi,
           this.textures,
           Boolean(car.isPolice),
@@ -3833,7 +3902,21 @@ export class CityRenderer {
   render(input: WorldRenderInput): void {
     if (this.contextLost) return;
     this.updateAdaptiveResolution(input.dt || 0.016, input.paused);
-    this.ensurePlayerMesh(input.vehicle, input.career, input.customization);
+    this.ensurePlayerMesh(input.vehicle, input.career, input.customization, input.customPlate);
+    const dmg = input.vehicleDamage ?? 0;
+    const steamGroup = this.playerCarMesh?.getObjectByName('damageSteamGroup');
+    if (steamGroup) {
+      steamGroup.visible = dmg >= 65;
+      if (steamGroup.visible) {
+        for (let i = 0; i < steamGroup.children.length; i++) {
+          const p = steamGroup.children[i];
+          const phase = (input.elapsedSec * 1.8 + i * 0.33) % 1;
+          p.position.y = 1.05 + phase * 1.15;
+          const sc = 0.65 + phase * 0.85;
+          p.scale.set(sc, sc, sc);
+        }
+      }
+    }
     this.updateLighting(input.timeMinutes, input.weather);
 
     // 1. Dynamic Chunk Streaming & 20 Landmarks Streaming

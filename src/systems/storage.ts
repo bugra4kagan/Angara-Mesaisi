@@ -738,6 +738,8 @@ function mergeBossStates(
     hiredDrivers: mergedDrivers,
     businessTotalNet: Math.max(a.businessTotalNet, b.businessTotalNet),
     claimedMilestones: Array.from(new Set([...a.claimedMilestones, ...b.claimedMilestones])),
+    customPlates: { ...b.customPlates, ...a.customPlates },
+    vehicleDamage: { ...b.vehicleDamage, ...a.vehicleDamage },
   });
 }
 

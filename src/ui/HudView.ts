@@ -29,6 +29,7 @@ export interface HudCallbacks {
   onNitroTrigger: () => void;
   onAcceptRadioCall: () => void;
   onRejectRadioCall: () => void;
+  onOpenRepairShop?: () => void;
 }
 
 export class HudView {
@@ -107,6 +108,7 @@ export class HudView {
   private hornFlashBtn: HTMLButtonElement;
   private hornFlashCdFill: HTMLElement;
   private konusBtn: HTMLButtonElement;
+  private repairBtn: HTMLButtonElement;
   private nitroBtn: HTMLButtonElement;
   private nitroLabelEl: HTMLElement;
   private nitroBarFill: HTMLElement;
@@ -414,7 +416,20 @@ export class HudView {
       sound.playClick();
       callbacks.onOpenInRideChat();
     });
-    bottomLeft.appendChild(this.konusBtn);
+    this.repairBtn = document.createElement('button');
+    this.repairBtn.type = 'button';
+    this.repairBtn.className = 'konus-btn is-hidden';
+    this.repairBtn.style.background = '#ea580c';
+    this.repairBtn.style.color = '#ffffff';
+    this.repairBtn.setAttribute('aria-label', 'Tamirhane ve yol yardımı aç');
+    this.repairBtn.textContent = '🔧 SERVİS';
+    isolateHudTouch(this.repairBtn);
+    this.repairBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      sound.playClick();
+      callbacks.onOpenRepairShop?.();
+    });
+    bottomLeft.append(this.konusBtn, this.repairBtn);
 
     // Incoming Taxi Stand Radio Dispatch Card
     this.radioCard = document.createElement('div');
@@ -832,11 +847,21 @@ export class HudView {
       this.rivalCard.classList.remove('is-visible', 'is-tag-chase');
     }
 
+    const dmg = Math.round(snap.vehicleDamage ?? 0);
+    const showRepairBtn = Boolean((snap.nearRepairShop && dmg > 0) || dmg >= 70);
+    this.repairBtn.classList.toggle('is-hidden', !showRepairBtn);
+    if (showRepairBtn) {
+      this.repairBtn.textContent = snap.nearRepairShop
+        ? `🔧 ${snap.nearRepairShop.discountPct > 0 ? 'OSTİM -%' + snap.nearRepairShop.discountPct : 'SERVİS'} (%${dmg})`
+        : `🔧 HASAR %${dmg}`;
+    }
+
     const roadShort = snap.currentRoadName.replace(/\s*\(.*?\)\s*/g, '');
+    const dmgSuffix = dmg >= 35 ? ` · Hasar %${dmg}` : '';
     this.speedHint.textContent =
       snap.nearbyPassenger || snap.activeRide?.phase === 'going_to_pickup'
-        ? `${snap.speedKmh} km/s · Kaldırıma 2m yanaş ve dur`
-        : `${snap.speedKmh} km/s · ${roadShort}`;
+        ? `${snap.speedKmh} km/s · Kaldırıma 2m yanaş ve dur${dmgSuffix}`
+        : `${snap.speedKmh} km/s · ${roadShort}${dmgSuffix}`;
   }
 
   private adjustMinimapZoom(delta: number): void {

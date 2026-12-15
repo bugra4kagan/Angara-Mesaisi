@@ -14,24 +14,35 @@ import {
 import {
   ANKARA_PROPERTIES,
   BOSS_MILESTONES,
+  EMERGENCY_RECOVERY_DAMAGE_TARGET,
   NPC_DRIVER_ROSTER,
+  PLATE_TIER_META,
+  PROPERTY_CATEGORY_LABEL,
+  REPAIR_SHOPS,
   TAXI_LICENSE_PRICE,
   claimEligibleBossMilestones,
   computeBusinessShiftSettlement,
   computeGarageCapacity,
+  computeRepairCost,
   getAvailableFleetVehicles,
   getBusinessTiers,
+  getEffectiveVehiclePlate,
   getNextGarageUpgradeCost,
   getPropertyById,
+  getVehicleDamage,
   hydrateBossState,
+  validateCustomPlate,
 } from '../data/bossProgression';
 import { DaySummaryReport } from '../engine/GameSimulation';
 import {
   AuthProviderId,
   CareerMode,
+  CustomPlateTier,
   Difficulty,
   PassengerReviewEntry,
   PlayerProfile,
+  PropertyCategory,
+  PropertyDef,
   SaveConflictSummary,
   SessionMode,
   ShiftSummarySnapshot,
@@ -41,6 +52,7 @@ import {
   TagRideOffer,
   TagVehicleCategory,
   VehicleCustomizationState,
+  VehicleDef,
 } from '../types/game';
 import { DRIVER_PORTRAIT_PRESETS, renderComicPortraitHtml } from '../art/portraits';
 import { renderPixelIconHtml } from '../art/pixelIcons';
@@ -116,7 +128,8 @@ function createDialogShell(titleText: string, headerExtraClass = ''): {
 function renderGaragePreviewSvg(
   career: CareerMode,
   vehicleColor: string,
-  custom: VehicleCustomizationState
+  custom: VehicleCustomizationState,
+  plateOverride?: { text: string; accentHex: string }
 ): string {
   const isTaxi = career === 'taxi';
   const bodyHex = isTaxi ? (vehicleColor || '#ffbf00') : (vehicleColor || '#f8fafc');
@@ -190,14 +203,67 @@ function renderGaragePreviewSvg(
       <circle cx="218" cy="105" r="18" fill="#181c24" stroke="#0d1016" stroke-width="3"/>
       <circle cx="218" cy="105" r="10.5" fill="${rim.swatch}" stroke="#141720" stroke-width="2"/>
       <circle cx="218" cy="105" r="3.5" fill="#141720"/>
-      <g transform="translate(114, 118)">
-        <rect x="0" y="0" width="92" height="20" rx="3" fill="#fcf8ee" stroke="${plate.swatch === '#fcf8ee' ? '#141720' : plate.swatch}" stroke-width="2.2"/>
-        <rect x="0" y="0" width="14" height="20" rx="2" fill="#15519c"/>
-        <text x="7" y="14" text-anchor="middle" font-size="7.5" font-weight="900" fill="#ffffff">TR</text>
-        <text x="53" y="14" text-anchor="middle" font-size="11" font-weight="900" fill="#141720">${plate.plateText || '06 T 006'}</text>
+      <g transform="translate(106, 118)">
+        <rect x="0" y="0" width="108" height="20" rx="3" fill="#fcf8ee" stroke="${
+          plateOverride?.accentHex || (plate.swatch === '#fcf8ee' ? '#141720' : plate.swatch)
+        }" stroke-width="2.2"/>
+        <rect x="0" y="0" width="15" height="20" rx="2" fill="#15519c"/>
+        <text x="7.5" y="14" text-anchor="middle" font-size="7.5" font-weight="900" fill="#ffffff">TR</text>
+        <text x="61" y="14" text-anchor="middle" font-size="10.5" font-weight="900" fill="#141720">${
+          plateOverride?.text || plate.plateText || '06 T 006'
+        }</text>
       </g>
     </svg>
   `;
+}
+
+function renderPropertyPreviewSvg(prop: PropertyDef): string {
+  const facade = prop.facadeColor || '#e2e8f0';
+  const roof = prop.roofColor || '#9a3412';
+  const floors = Math.max(2, Math.min(16, prop.floors ?? 4));
+  const bH = prop.category === 'residence' ? 42 : prop.category === 'complex' ? 35 : prop.category === 'villa' || prop.category === 'detached_house' ? 24 : 30;
+  const bW = prop.category === 'complex' ? 54 : prop.category === 'villa' ? 50 : prop.category === 'residence' ? 34 : 42;
+  const bx = Math.round((84 - bW) / 2);
+  const by = 52 - bH;
+
+  let roofMarkup = '';
+  if (prop.roofStyle === 'gable') {
+    roofMarkup = `<polygon points="${bx - 4},${by + 1} 42,${by - 12} ${bx + bW + 4},${by + 1}" fill="${roof}" stroke="#141720" stroke-width="2"/>`;
+  } else if (prop.roofStyle === 'mansard') {
+    roofMarkup = `<polygon points="${bx - 2},${by + 1} ${bx + 5},${by - 8} ${bx + bW - 5},${by - 8} ${bx + bW + 2},${by + 1}" fill="${roof}" stroke="#141720" stroke-width="2"/>`;
+  } else if (prop.roofStyle === 'tiled') {
+    roofMarkup = `<polygon points="${bx - 3},${by + 1} ${bx + 3},${by - 7} ${bx + bW - 3},${by - 7} ${bx + bW + 3},${by + 1}" fill="${roof}" stroke="#141720" stroke-width="2"/>`;
+  } else {
+    roofMarkup = `<rect x="${bx - 2}" y="${by - 4}" width="${bW + 4}" height="5" rx="1" fill="${roof}" stroke="#141720" stroke-width="1.8"/>`;
+  }
+
+  const rows = Math.min(5, Math.max(2, Math.round(floors / 2.5)));
+  const cols = prop.category === 'residence' ? 3 : 4;
+  let winMarkup = '';
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const wx = bx + 5 + c * Math.floor((bW - 10) / cols);
+      const wy = by + 4 + r * Math.floor((bH - 13) / rows);
+      winMarkup += `<rect x="${wx}" y="${wy}" width="5" height="4.5" rx="0.8" fill="#38bdf8" stroke="#141720" stroke-width="1"/>`;
+      if (prop.hasBalcony && r > 0 && c % 2 === 0) {
+        winMarkup += `<rect x="${wx - 1}" y="${wy + 4.2}" width="7" height="2" fill="#ffffff" stroke="#141720" stroke-width="0.8"/>`;
+      }
+    }
+  }
+  const gardenMarkup = prop.hasGarden
+    ? `<circle cx="11" cy="46" r="6" fill="#22c55e" stroke="#141720" stroke-width="1.6"/><circle cx="73" cy="46" r="5.5" fill="#16a34a" stroke="#141720" stroke-width="1.6"/>`
+    : '';
+  const garageMarkup = `<rect x="${bx + bW - 14}" y="43" width="10" height="9" rx="1" fill="#475569" stroke="#141720" stroke-width="1.3"/>`;
+
+  return `<svg viewBox="0 0 84 58" xmlns="http://www.w3.org/2000/svg">
+    <rect x="0" y="0" width="84" height="58" rx="6" fill="#dbeafe"/>
+    <rect x="0" y="49" width="84" height="9" fill="#94a3b8"/>
+    ${gardenMarkup}
+    <rect x="${bx}" y="${by}" width="${bW}" height="${bH}" rx="2" fill="${facade}" stroke="#141720" stroke-width="2"/>
+    ${roofMarkup}
+    ${winMarkup}
+    ${garageMarkup}
+  </svg>`;
 }
 
 export class ModalManager {
@@ -212,6 +278,7 @@ export class ModalManager {
   private helpDlg = createDialogShell('NASIL OYNANIR?');
   private outcomeDlg = createDialogShell('SONUÇ');
   private accountDlg = createDialogShell('HESAP & BULUT YEDEK');
+  private repairDlg = createDialogShell('OSTİM SERVİS & YOL YARDIM');
 
   private onDialogStateChange?: (openCount: number) => void;
 
@@ -229,6 +296,7 @@ export class ModalManager {
       this.helpDlg.dialog,
       this.outcomeDlg.dialog,
       this.accountDlg.dialog,
+      this.repairDlg.dialog,
     ];
     for (const d of all) {
       d.addEventListener('close', () => {
@@ -791,6 +859,9 @@ export class ModalManager {
     let previewCareer: CareerMode = initialCareer;
     let previewOverride: Partial<VehicleCustomizationState> = {};
     let noticeBanner = '';
+    let propFilter: 'all' | PropertyCategory = 'all';
+    let plateTier: CustomPlateTier = 'custom';
+    let plateDraft = '';
     const selectedHireVehicle: Record<string, string> = {};
 
     const slotMeta: Array<{ slot: CustomSlot; label: string; field: keyof Omit<VehicleCustomizationState, 'ownedIds'> }> = [
@@ -801,10 +872,13 @@ export class ModalManager {
       { slot: 'accessory', label: 'AKSESUAR', field: 'equippedAccessory' },
     ];
 
-    const categoryLabels: Record<string, { label: string; color: string }> = {
-      apartment: { label: 'DAİRE', color: '#475569' },
+    const categoryLabels: Record<PropertyCategory, { label: string; color: string }> = {
+      old_apartment: { label: 'ESKİ APT.', color: '#9a3412' },
+      apartment: { label: 'APARTMAN', color: '#475569' },
       luxury_apartment: { label: 'LÜKS DAİRE', color: '#2563eb' },
+      complex: { label: 'SİTE KONUT', color: '#15803d' },
       residence: { label: 'REZİDANS', color: '#7c3aed' },
+      detached_house: { label: 'MÜSTAKİL EV', color: '#c2410c' },
       villa: { label: 'VİLLA', color: '#b45309' },
     };
 
@@ -939,7 +1013,16 @@ export class ModalManager {
 
         const prevStage = document.createElement('div');
         prevStage.className = 'garage-preview-stage';
-        prevStage.innerHTML = renderGaragePreviewSvg(previewCareer, activeVeh.color, effectivePreview);
+        const effectivePlateObj = getEffectiveVehiclePlate(activeVeh, boss, effectivePreview);
+        const draftCheck = activeSlot === 'plate' && plateDraft.trim() ? validateCustomPlate(plateDraft, plateTier) : null;
+        prevStage.innerHTML = renderGaragePreviewSvg(
+          previewCareer,
+          activeVeh.color,
+          effectivePreview,
+          draftCheck?.ok
+            ? { text: draftCheck.normalized, accentHex: PLATE_TIER_META[plateTier].accentHex }
+            : effectivePlateObj
+        );
 
         previewCard.append(prevHead, prevStage);
         body.appendChild(previewCard);
@@ -961,6 +1044,102 @@ export class ModalManager {
           slotRow.appendChild(sb);
         }
         body.appendChild(slotRow);
+
+        // Custom Per-Vehicle Fictional License Plate Studio inside PLAKA category!
+        if (activeSlot === 'plate') {
+          const curVehPlate = getEffectiveVehiclePlate(activeVeh, boss, cust);
+          const studio = document.createElement('div');
+          studio.className = `boss-card ${ownedCardCls}`;
+          const stHead = document.createElement('div');
+          stHead.innerHTML = `<div style="font-weight:900;font-size:13.5px;">🪪 KİŞİSEL PLAKA ATÖLYESİ · ${activeVeh.name}</div>
+            <div style="font-size:11px;font-weight:700;color:#334155;margin-top:2px;">
+              Mevcut Plaka: <strong>${curVehPlate.text}</strong> · Ön ve arka tamponda görünür, her araca özel kaydedilir!
+            </div>`;
+          studio.appendChild(stHead);
+
+          const tierRow = document.createElement('div');
+          tierRow.className = 'boss-btn-row';
+          (['standard', 'custom', 'premium'] as CustomPlateTier[]).forEach((t) => {
+            const tm = PLATE_TIER_META[t];
+            const tb = document.createElement('button');
+            tb.type = 'button';
+            tb.className = `garage-slot-pill ${plateTier === t ? 'is-active' : ''}`;
+            tb.textContent = `${tm.label} (₺${tm.price})`;
+            tb.addEventListener('click', () => {
+              sound.playClick();
+              plateTier = t;
+              render();
+            });
+            tierRow.appendChild(tb);
+          });
+          studio.appendChild(tierRow);
+
+          const tMeta = PLATE_TIER_META[plateTier];
+          const tHint = document.createElement('div');
+          tHint.style.fontSize = '11px';
+          tHint.style.fontWeight = '700';
+          tHint.style.color = '#475569';
+          tHint.textContent = tMeta.description;
+          studio.appendChild(tHint);
+
+          const inputRow = document.createElement('div');
+          inputRow.className = 'boss-btn-row';
+          const pInput = document.createElement('input');
+          pInput.type = 'text';
+          pInput.maxLength = 11;
+          pInput.className = 'boss-select';
+          pInput.style.flex = '1';
+          pInput.style.minWidth = '150px';
+          pInput.style.textTransform = 'uppercase';
+          pInput.placeholder = activeCareer === 'taxi' ? 'Örn: 06 T 4206' : 'Örn: 06 ANG 06';
+          pInput.value = plateDraft || curVehPlate.text;
+
+          const errEl = document.createElement('div');
+          errEl.style.fontSize = '11px';
+          errEl.style.fontWeight = '800';
+          errEl.style.color = '#b91c1c';
+
+          const buyPlateBtn = document.createElement('button');
+          buyPlateBtn.type = 'button';
+          buyPlateBtn.className = 'comic-btn comic-btn--success';
+          buyPlateBtn.style.padding = '6px 11px';
+          buyPlateBtn.style.fontSize = '11.5px';
+          buyPlateBtn.textContent = `PLAKAYI TAK · ₺${tMeta.price}`;
+
+          const syncPlateValidity = () => {
+            plateDraft = pInput.value;
+            const res = validateCustomPlate(plateDraft, plateTier);
+            if (!res.ok) {
+              errEl.textContent = res.error ?? 'Geçersiz plaka.';
+              buyPlateBtn.disabled = true;
+            } else if (profile.money < tMeta.price) {
+              errEl.textContent = `Yetersiz bakiye (₺${tMeta.price} gerekir).`;
+              buyPlateBtn.disabled = true;
+            } else {
+              errEl.textContent = '';
+              buyPlateBtn.disabled = false;
+            }
+          };
+          pInput.addEventListener('input', syncPlateValidity);
+          buyPlateBtn.addEventListener('click', () => {
+            const res = validateCustomPlate(pInput.value, plateTier);
+            if (!res.ok || profile.money < tMeta.price) return;
+            sound.playCash();
+            profile.money -= tMeta.price;
+            boss.customPlates[activeVeh.id] = {
+              text: res.normalized,
+              tier: plateTier,
+              accentHex: tMeta.accentHex,
+            };
+            plateDraft = res.normalized;
+            commitProfile(`🪪 ${activeVeh.name} plakası "${res.normalized}" olarak güncellendi!`);
+            render();
+          });
+          syncPlateValidity();
+          inputRow.append(pInput, buyPlateBtn);
+          studio.append(inputRow, errEl);
+          body.appendChild(studio);
+        }
 
         // Parts Grid for active category
         const slotInfo = slotMeta.find((s) => s.slot === activeSlot)!;
@@ -1071,10 +1250,40 @@ export class ModalManager {
         propHint.style.fontWeight = '700';
         propHint.style.color = '#334155';
         propHint.textContent =
-          'Kiraladığın veya satın aldığın konutlar Ankara haritasında 🏠 simgesiyle görünür; mesaiye evinden başlayıp evinde bitirebilirsin.';
+          `Ankara genelinde ${ANKARA_PROPERTIES.length} farklı konut! Kiraladığın veya satın aldığın evler haritada 🏠 simgesiyle görünür.`;
         body.appendChild(propHint);
 
-        for (const prop of ANKARA_PROPERTIES) {
+        // Property category filter chips
+        const filterRow = document.createElement('div');
+        filterRow.className = 'garage-slot-pills';
+        const filterOptions: Array<{ id: 'all' | PropertyCategory; label: string }> = [
+          { id: 'all', label: `TÜMÜ (${ANKARA_PROPERTIES.length})` },
+          { id: 'old_apartment', label: 'ESKİ APT' },
+          { id: 'apartment', label: 'APARTMAN' },
+          { id: 'luxury_apartment', label: 'LÜKS DAİRE' },
+          { id: 'complex', label: 'SİTE' },
+          { id: 'residence', label: 'REZİDANS' },
+          { id: 'detached_house', label: 'MÜSTAKİL' },
+          { id: 'villa', label: 'VİLLA' },
+        ];
+        for (const fo of filterOptions) {
+          const fb = document.createElement('button');
+          fb.type = 'button';
+          fb.className = `garage-slot-pill ${propFilter === fo.id ? 'is-active' : ''}`;
+          fb.textContent = fo.label;
+          fb.addEventListener('click', () => {
+            sound.playClick();
+            propFilter = fo.id;
+            render();
+          });
+          filterRow.appendChild(fb);
+        }
+        body.appendChild(filterRow);
+
+        const visibleProps =
+          propFilter === 'all' ? ANKARA_PROPERTIES : ANKARA_PROPERTIES.filter((p) => p.category === propFilter);
+
+        for (const prop of visibleProps) {
           const isOwned = boss.ownedPropertyIds.includes(prop.id);
           const isRented = !isOwned && boss.rentedPropertyId === prop.id;
           const isHome = boss.homePropertyId === prop.id;
@@ -1085,26 +1294,37 @@ export class ModalManager {
 
           const head = document.createElement('div');
           head.className = 'boss-card-head';
+          const leftWrap = document.createElement('div');
+          leftWrap.style.display = 'flex';
+          leftWrap.style.gap = '9px';
+          leftWrap.style.alignItems = 'center';
+
+          const propThumb = document.createElement('div');
+          propThumb.className = 'dealer-preview-mini';
+          propThumb.style.width = '76px';
+          propThumb.style.height = '54px';
+          propThumb.innerHTML = renderPropertyPreviewSvg(prop);
+
           const left = document.createElement('div');
           const title = document.createElement('div');
           title.style.fontWeight = '900';
-          title.style.fontSize = '14px';
-          title.textContent = `🏠 ${prop.name}`;
+          title.style.fontSize = '13.5px';
+          title.textContent = prop.name;
           const metaRow = document.createElement('div');
           metaRow.style.marginTop = '3px';
           metaRow.style.display = 'flex';
           metaRow.style.flexWrap = 'wrap';
-          metaRow.style.gap = '5px';
+          metaRow.style.gap = '4px';
           metaRow.style.alignItems = 'center';
 
           const catPill = document.createElement('span');
           catPill.className = 'boss-pill';
           catPill.style.background = cMeta.color;
-          catPill.textContent = cMeta.label;
+          catPill.textContent = PROPERTY_CATEGORY_LABEL[prop.category]?.toLocaleUpperCase('tr-TR') ?? cMeta.label;
           const distSpan = document.createElement('span');
           distSpan.style.fontSize = '11px';
           distSpan.style.fontWeight = '800';
-          distSpan.textContent = `${getDistrictById(prop.district).name} · Garaj +${prop.garageBonus}`;
+          distSpan.textContent = `${getDistrictById(prop.district).name} · ${prop.floors ?? 4} Kat · Garaj +${prop.garageBonus}`;
           metaRow.append(catPill, distSpan);
           if (isHome) {
             const hPill = document.createElement('span');
@@ -1126,7 +1346,8 @@ export class ModalManager {
             metaRow.appendChild(rPill);
           }
           left.append(title, metaRow);
-          head.appendChild(left);
+          leftWrap.append(propThumb, left);
+          head.appendChild(leftWrap);
 
           const desc = document.createElement('p');
           desc.style.margin = '0';
@@ -1548,9 +1769,10 @@ export class ModalManager {
             left.style.alignItems = 'center';
             left.style.gap = '9px';
 
+            const vPlateObj = getEffectiveVehiclePlate(v, boss, custForPreview);
             const previewMini = document.createElement('div');
             previewMini.className = 'dealer-preview-mini';
-            previewMini.innerHTML = renderGaragePreviewSvg(sec.career, v.color, custForPreview);
+            previewMini.innerHTML = renderGaragePreviewSvg(sec.career, v.color, custForPreview, vPlateObj);
 
             const nameCol = document.createElement('div');
             const vName = document.createElement('div');
@@ -1573,7 +1795,7 @@ export class ModalManager {
 
             const vPlate = document.createElement('span');
             vPlate.className = 'vehicle-plate';
-            vPlate.textContent = v.plate;
+            vPlate.textContent = vPlateObj.text;
             badgeRow.appendChild(vPlate);
 
             if (v.career === 'tag' && v.tagCategory) {
@@ -1709,6 +1931,68 @@ export class ModalManager {
             `;
 
             card.append(head, desc, stats);
+
+            // Owned vehicle condition & direct partial/full repair controls
+            if (owned) {
+              const dmg = getVehicleDamage(boss, v.id);
+              const condRow = document.createElement('div');
+              condRow.className = 'boss-summary-bar';
+              condRow.style.padding = '5px 8px';
+              condRow.style.fontSize = '11px';
+              const condTxt = document.createElement('span');
+              condTxt.style.color = dmg >= 70 ? '#b91c1c' : dmg >= 35 ? '#b45309' : '#15803d';
+              condTxt.textContent =
+                dmg <= 0 ? '✅ Kondisyon: %100 (Hasar Yok)' : `🔧 Araç Hasarı: %${Math.round(dmg)} (OSTİM’de -%20 indirimli)`;
+              condRow.appendChild(condTxt);
+
+              if (dmg > 0) {
+                const repBtns = document.createElement('div');
+                repBtns.className = 'boss-btn-row';
+                const qPartial = computeRepairCost(v, dmg, 'partial', 0);
+                const qFull = computeRepairCost(v, dmg, 'full', 0);
+
+                if (dmg >= 25) {
+                  const pBtn = document.createElement('button');
+                  pBtn.type = 'button';
+                  const canP = profile.money >= qPartial.cost;
+                  pBtn.className = `comic-btn ${canP ? 'comic-btn--yellow' : ''}`;
+                  pBtn.style.padding = '3px 7px';
+                  pBtn.style.fontSize = '10px';
+                  pBtn.textContent = `KISMİ TAMİR · ₺${qPartial.cost}`;
+                  pBtn.disabled = !canP;
+                  pBtn.addEventListener('click', () => {
+                    if (!canP) return;
+                    sound.playCash();
+                    profile.money -= qPartial.cost;
+                    boss.vehicleDamage[v.id] = qPartial.targetDamage;
+                    commitProfile(`🔧 ${v.name} kısmen onarıldı (Hasar: %${Math.round(qPartial.targetDamage)}).`);
+                    render();
+                  });
+                  repBtns.appendChild(pBtn);
+                }
+
+                const fBtn = document.createElement('button');
+                fBtn.type = 'button';
+                const canF = profile.money >= qFull.cost;
+                fBtn.className = `comic-btn ${canF ? 'comic-btn--success' : ''}`;
+                fBtn.style.padding = '3px 7px';
+                fBtn.style.fontSize = '10px';
+                fBtn.textContent = `TAM TAMİR · ₺${qFull.cost}`;
+                fBtn.disabled = !canF;
+                fBtn.addEventListener('click', () => {
+                  if (!canF) return;
+                  sound.playCash();
+                  profile.money -= qFull.cost;
+                  boss.vehicleDamage[v.id] = 0;
+                  commitProfile(`🔧 ${v.name} tamamen onarıldı (%0 hasar)!`);
+                  render();
+                });
+                repBtns.appendChild(fBtn);
+                condRow.appendChild(repBtns);
+              }
+              card.appendChild(condRow);
+            }
+
             body.appendChild(card);
           }
         }
@@ -1726,6 +2010,107 @@ export class ModalManager {
     };
 
     render();
+    this.show(dialog);
+  }
+
+  // ==================== 2b. OSTİM TAMİRHANE & ACİL YOL YARDIM ====================
+  openRepairShopModal(opts: {
+    vehicle: VehicleDef;
+    damagePct: number;
+    money: number;
+    isBreakdown: boolean;
+    shopName?: string;
+    discountPct?: number;
+    onRepair: (mode: 'partial' | 'full' | 'emergency') => void;
+  }): void {
+    const { dialog, body, footer } = this.repairDlg;
+    body.replaceChildren();
+    footer.replaceChildren();
+
+    const discount = opts.discountPct ?? (opts.isBreakdown ? 0 : REPAIR_SHOPS[0].discountPct);
+    const shopLabel = opts.shopName || (opts.isBreakdown ? 'Ankara Yol Yardım & OSTİM Çekici' : REPAIR_SHOPS[0].name);
+    const qPartial = computeRepairCost(opts.vehicle, opts.damagePct, 'partial', discount);
+    const qFull = computeRepairCost(opts.vehicle, opts.damagePct, 'full', discount);
+
+    const card = document.createElement('div');
+    card.className = 'boss-card';
+    card.innerHTML = `<div style="font-weight:900;font-size:15px;">🔧 ${shopLabel}</div>
+      <div style="font-size:12px;font-weight:700;color:#334155;">
+        Araç: <strong>${opts.vehicle.name}</strong> · Güncel Hasar: <strong style="color:${
+      opts.damagePct >= 70 ? '#b91c1c' : '#b45309'
+    };">%${Math.round(opts.damagePct)}</strong> · Kasa: <strong>₺${Math.round(opts.money)}</strong>
+        ${discount > 0 ? ` · <span style="color:#15803d;">OSTİM/Servis -%${discount} İndirim!</span>` : ''}
+      </div>
+      <p style="margin:4px 0 0;font-size:12px;font-weight:600;color:#475569;">
+        ${
+          opts.isBreakdown
+            ? 'Araç hasarı %100 seviyesine ulaştığı için güvenlik amacıyla durduruldu. Aşağıdaki onarım seçeneklerinden birini seçerek mesaiye güvenle devam edebilirsin.'
+            : 'Ustalarımız aracını hızla elden geçirip tekrar yola hazır hale getirebilir.'
+        }
+      </p>`;
+    body.appendChild(card);
+
+    const btnCol = document.createElement('div');
+    btnCol.style.display = 'flex';
+    btnCol.style.flexDirection = 'column';
+    btnCol.style.gap = '8px';
+
+    if (opts.damagePct > 0) {
+      const fullBtn = document.createElement('button');
+      fullBtn.type = 'button';
+      const canFull = opts.money >= qFull.cost;
+      fullBtn.className = `comic-btn ${canFull ? 'comic-btn--success' : ''}`;
+      fullBtn.textContent = `TAM ONARIM (%0 Hasar) · ₺${qFull.cost}`;
+      fullBtn.disabled = !canFull;
+      fullBtn.addEventListener('click', () => {
+        if (!canFull) return;
+        opts.onRepair('full');
+        dialog.close();
+      });
+      btnCol.appendChild(fullBtn);
+
+      if (opts.damagePct >= 25) {
+        const partBtn = document.createElement('button');
+        partBtn.type = 'button';
+        const canPart = opts.money >= qPartial.cost;
+        partBtn.className = `comic-btn ${canPart ? 'comic-btn--yellow' : ''}`;
+        partBtn.textContent = `KISMİ ONARIM (%${Math.round(qPartial.targetDamage)} Hasar) · ₺${qPartial.cost}`;
+        partBtn.disabled = !canPart;
+        partBtn.addEventListener('click', () => {
+          if (!canPart) return;
+          opts.onRepair('partial');
+          dialog.close();
+        });
+        btnCol.appendChild(partBtn);
+      }
+
+      if (opts.isBreakdown || opts.money < qPartial.cost) {
+        const emergBtn = document.createElement('button');
+        emergBtn.type = 'button';
+        emergBtn.className = 'comic-btn comic-btn--dark';
+        emergBtn.textContent = `ÜCRETSİZ ACİL YOL YARDIM (%${EMERGENCY_RECOVERY_DAMAGE_TARGET} Geçici Onarım)`;
+        emergBtn.addEventListener('click', () => {
+          sound.playClick();
+          opts.onRepair('emergency');
+          dialog.close();
+        });
+        btnCol.appendChild(emergBtn);
+      }
+    }
+    body.appendChild(btnCol);
+
+    if (!opts.isBreakdown) {
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'comic-btn continue-big-btn';
+      closeBtn.textContent = 'ŞİMDİLİK VAZGEÇ';
+      closeBtn.addEventListener('click', () => {
+        sound.playClick();
+        dialog.close();
+      });
+      footer.appendChild(closeBtn);
+    }
+
     this.show(dialog);
   }
 

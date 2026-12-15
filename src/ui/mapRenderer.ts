@@ -17,6 +17,7 @@ import {
   RivalEncounter,
   WaitingPassenger,
 } from '../types/game';
+import { REPAIR_SHOPS } from '../data/bossProgression';
 import type { OsmEdge, OsmPark, WorldBuilding } from '../data/ankaraMapData';
 
 export interface MapPropertyMarker {
@@ -951,6 +952,53 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
         ctx.strokeText(label, sx, sy - 14);
         ctx.fillStyle = badgeFill;
         ctx.fillText(label, sx, sy - 14);
+      }
+      ctx.restore();
+    }
+  }
+
+  // 7c. Ankara Repair Shops (OSTİM Oto Sanayi & Servisler — compact orange wrench badge!)
+  for (let i = 0; i < REPAIR_SHOPS.length; i++) {
+    const shop = REPAIR_SHOPS[i];
+    const sx = toScreenX(shop.x, shop.z);
+    const sy = toScreenY(shop.x, shop.z);
+    if (sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
+    const r = mode === 'minimap' ? 6.2 : 7.8;
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#ea580c';
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    // Crisp cross-wrench silhouette
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(-3.2, -3.2);
+    ctx.lineTo(3.2, 3.2);
+    ctx.moveTo(2.4, -2.4);
+    ctx.lineTo(-2.4, 2.4);
+    ctx.stroke();
+    ctx.restore();
+
+    if (mode === 'fullmap' && zoom >= 0.16) {
+      ctx.save();
+      ctx.font = 'italic 800 11px "Barlow Condensed", sans-serif';
+      const lbl = shop.discountPct > 0 ? `${shop.name} (-%${shop.discountPct})` : shop.name;
+      const tw = ctx.measureText(lbl).width + 8;
+      if (tryReserveRect(sx, sy - 13, tw, 13)) {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+        ctx.strokeText(lbl, sx, sy - 13);
+        ctx.fillStyle = '#c2410c';
+        ctx.fillText(lbl, sx, sy - 13);
       }
       ctx.restore();
     }

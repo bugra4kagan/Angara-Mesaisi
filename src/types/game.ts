@@ -228,7 +228,16 @@ export interface HighScoreEntry {
 export type TagDriverTierId = 'bronze' | 'silver' | 'gold' | 'diamond';
 export type TagVehicleCategory = 'economy' | 'comfort' | 'premium';
 export type VehicleClassTier = 'economy' | 'standard' | 'comfort' | 'premium' | 'luxury' | 'vip';
-export type PropertyCategory = 'apartment' | 'luxury_apartment' | 'residence' | 'villa';
+export type PropertyCategory =
+  | 'old_apartment'
+  | 'apartment'
+  | 'luxury_apartment'
+  | 'complex'
+  | 'residence'
+  | 'detached_house'
+  | 'villa';
+
+export type PropertyRoofStyle = 'tiled' | 'flat' | 'mansard' | 'gable';
 
 export interface PropertyDef {
   id: string;
@@ -240,6 +249,30 @@ export interface PropertyDef {
   garageBonus: number;
   x: number;
   z: number;
+  description: string;
+  facadeColor?: string;
+  roofColor?: string;
+  roofStyle?: PropertyRoofStyle;
+  floors?: number;
+  hasGarden?: boolean;
+  hasBalcony?: boolean;
+}
+
+export type CustomPlateTier = 'standard' | 'custom' | 'premium';
+
+export interface CustomPlateRecord {
+  text: string;
+  tier: CustomPlateTier;
+  accentHex: string;
+}
+
+export interface RepairShopDef {
+  id: string;
+  name: string;
+  district: DistrictId;
+  x: number;
+  z: number;
+  discountPct: number;
   description: string;
 }
 
@@ -264,6 +297,8 @@ export interface BossCareerState {
   hiredDrivers: HiredNpcDriver[];
   businessTotalNet: number;
   claimedMilestones: string[];
+  customPlates: Record<string, CustomPlateRecord>; // per-vehicle custom fictional plate!
+  vehicleDamage: Record<string, number>; // per-vehicle persistent 0..100 damage!
 }
 
 export interface TagDriverTierInfo {
@@ -854,4 +889,6 @@ export interface GameHudSnapshot {
   tagLevel: number;
   xp: number;
   nextLevelXp: number;
+  vehicleDamage?: number; // 0..100 active vehicle condition damage
+  nearRepairShop?: { id: string; name: string; district: DistrictId; discountPct: number } | null;
 }

@@ -54,9 +54,15 @@ import {
   getVehicleClassRank,
 } from '../data/vehicles';
 import {
+  EMERGENCY_RECOVERY_DAMAGE_TARGET,
+  REPAIR_SHOPS,
+  clampVehicleDamage,
   computeBusinessShiftSettlement,
+  computeRepairCost,
   getBusinessTiers,
+  getEffectiveVehiclePlate,
   getPropertyById,
+  getVehicleDamage,
   hydrateBossState,
 } from '../data/bossProgression';
 import {
@@ -173,9 +179,13 @@ export interface SimulationCallbacks {
   onProfileChanged: (profile: PlayerProfile) => void;
   onLandmarkDiscovered?: (landmark: LandmarkDef, isNew: boolean) => void;
   onMinimapTick?: (elapsedSec: number) => void;
+  onVehicleBreakdown?: (vehicle: VehicleDef, damagePct: number) => void;
 }
 
-const TRAFFIC_COLORS = ['#e6e9ef', '#c4cbd4', '#38465e', '#b53939', '#3d7052', '#4c525c', '#d48d3b', '#3a6ba6'];
+const TRAFFIC_COLORS = [
+  '#f1f5f9', '#cbd5e1', '#38465e', '#b53939', '#3d7052', '#4c525c',
+  '#d48d3b', '#3a6ba6', '#1e293b', '#7c2d12', '#155e75', '#6b7280',
+];
 
 const ROAD_EVENTS: Array<Omit<RoadEventState, 'endsAt'>> = [
   {
@@ -383,6 +393,9 @@ export class GameSimulation {
   private lastStandFeeHour = 5;
   private lastBusinessHour = 9;
   private lastMaintenanceDist = 0;
+  private ridesSinceDispute = 3;
+  private lastPoliceAssistSec = -300;
+  private breakdownPromptOpen = false;
 
   // Player vehicle physics (spawns on real Atatürk Bulvarı, Kızılay Meydanı!)
   playerX = KIZILAY_START_POS.x;
@@ -778,8 +791,8 @@ export class GameSimulation {
     this.lastPlateRentalHour = Math.floor(this.timeMinutes / 60);
     this.lastStandFeeHour = Math.floor(this.timeMinutes / 60);
 
-    // Re-sync NPC traffic, passengers/offers & shared 3D city chunks around the actual restored location!
-    const targetTraffic = effectiveDifficulty === 'easy' ? 10 : effectiveDifficulty === 'hard' ? 18 : 14;
+    // Re-sync NPC traffic (13/18/22 vehicles), passengers/offers & shared 3D city chunks around the actual restored location!
+    const targetTraffic = effectiveDifficulty === 'easy' ? 13 : effectiveDifficulty === 'hard' ? 22 : 18;
     this.trafficCars = [];
     this.syncTrafficPool(targetTraffic);
     this.waitingPassengers = [];
@@ -995,6 +1008,8 @@ export class GameSimulation {
     this.lastStandFeeHour = 5;
     this.lastBusinessHour = Math.floor(this.timeMinutes / 60);
     this.lastMaintenanceDist = 0;
+    this.ridesSinceDispute = 3;
+    this.breakdownPromptOpen = false;
     this.nitroCharge = 100;
     this.nitroActive = false;
     this.nitroTimeLeft = 0;
@@ -1046,8 +1061,8 @@ export class GameSimulation {
     this.pickupLockedUid = null;
     this.incomingRadioCall = null;
     this.nextRadioCallSec = this.elapsedSec + 24;
-    // Lively, naturally distributed Ankara NPC traffic density (10/14/18 vehicles) without congestion!
-    const targetTraffic = difficulty === 'easy' ? 10 : difficulty === 'hard' ? 18 : 14;
+    // Lively, naturally distributed Ankara NPC traffic density (13/18/22 vehicles) with SUVs, hatchbacks, minibuses, vans & police!
+    const targetTraffic = difficulty === 'easy' ? 13 : difficulty === 'hard' ? 22 : 18;
     this.trafficCars = [];
     this.syncTrafficPool(targetTraffic);
     this.recenterPedestriansAroundPlayer();
@@ -2673,6 +2688,8 @@ export class GameSimulation {
           safeZoneObj = this.tmpSafeZone;
         }
       }
+      const activeVehRender = this.getActiveVehicle();
+      const bossRender = this.getBossState();
       this.renderer.render({
         dt,
         elapsedSec: this.elapsedSec,
@@ -2686,8 +2703,10 @@ export class GameSimulation {
         nitroActive: this.nitroActive,
         headlightFlash: this.getHeadlightFlashIntensity(),
         career: this.career,
-        vehicle: this.getActiveVehicle(),
+        vehicle: activeVehRender,
         customization: this.profile.customization,
+        customPlate: getEffectiveVehiclePlate(activeVehRender, bossRender, this.profile.customization),
+        vehicleDamage: getVehicleDamage(bossRender, activeVehRender.id),
         cameraSettings: this.profile.camera,
         trafficCars: this.trafficCars,
         pedestrians: this.pedestrians,
@@ -3074,7 +3093,7 @@ export class GameSimulation {
       this.recordExpense('fuel', fuelCost, 'Yakıt', '#ffffff');
     }
 
-    // Rebalanced periodic vehicle maintenance scaled by vehicle class (lightweight & fair)
+    // Rebalanced periodic vehicle maintenance scaled by vehicle class + gentle gradual wear
     this.lastMaintenanceDist += moved;
     const maintDist = this.career === 'taxi' ? 430 : 510;
     if (this.lastMaintenanceDist >= maintDist) {
@@ -3083,6 +3102,7 @@ export class GameSimulation {
       const classFactor = Math.max(0.85, Math.min(2.1, (veh.maintenancePerKm ?? 5) / 5));
       const maintCost = Math.round(baseMaint * classFactor);
       this.recordExpense('maintenance', maintCost, 'Bakım', '#ffd070');
+      this.applyVehicleDamage(1.5, false);
       this.callbacks.onToast(`Araç periyodik bakımı yapıldı (-₺${maintCost}).`, 'dark');
     }
 
@@ -3234,10 +3254,82 @@ export class GameSimulation {
     }
   }
 
+  private applyVehicleDamage(amount: number, notifyWarning = true): void {
+    const veh = this.getActiveVehicle();
+    const boss = this.getBossState();
+    const prev = getVehicleDamage(boss, veh.id);
+    const next = clampVehicleDamage(prev + amount);
+    boss.vehicleDamage[veh.id] = next;
+    if (notifyWarning && prev < 70 && next >= 70 && next < 100) {
+      this.callbacks.onToast('⚠️ Araç hasarı %70’i geçti! OSTİM Oto Sanayi veya Servis noktasında tamir ettir.', 'red');
+    }
+    if (next >= 100 && !this.breakdownPromptOpen) {
+      this.breakdownPromptOpen = true;
+      this.playerSpeed = 0;
+      this.clearInputs();
+      this.paused = true;
+      saveProfile(this.profile);
+      this.callbacks.onProfileChanged(this.profile);
+      this.callbacks.onToast('🔧 Araç hasarı %100! Motor güvenliği için durduruldu — yol yardım çağrılıyor.', 'red');
+      this.callbacks.onVehicleBreakdown?.(veh, next);
+    }
+  }
+
+  repairActiveVehicle(
+    mode: 'partial' | 'full' | 'emergency',
+    discountPct = 0
+  ): { ok: boolean; cost: number; newDamage: number; message: string } {
+    const veh = this.getActiveVehicle();
+    const boss = this.getBossState();
+    const curDmg = getVehicleDamage(boss, veh.id);
+    if (mode === 'emergency') {
+      const target = Math.min(curDmg, EMERGENCY_RECOVERY_DAMAGE_TARGET);
+      boss.vehicleDamage[veh.id] = target;
+      this.breakdownPromptOpen = false;
+      this.paused = false;
+      saveProfile(this.profile);
+      this.callbacks.onProfileChanged(this.profile);
+      this.pushHudSnapshot();
+      const msg = `🚚 Ücretsiz Acil Yol Yardım tamamlandı! Araç geçici onarımla yola devam edebilir (Hasar: %${Math.round(target)}).`;
+      this.callbacks.onToast(msg, 'gold');
+      return { ok: true, cost: 0, newDamage: target, message: msg };
+    }
+    const quote = computeRepairCost(veh, curDmg, mode, discountPct);
+    if (quote.cost <= 0) {
+      this.breakdownPromptOpen = false;
+      this.paused = false;
+      return { ok: true, cost: 0, newDamage: curDmg, message: 'Araç zaten sapasağlam!' };
+    }
+    if (this.profile.money < quote.cost) {
+      return {
+        ok: false,
+        cost: quote.cost,
+        newDamage: curDmg,
+        message: `Yetersiz bakiye (₺${quote.cost} gerekir). Acil Ücretsiz Kurtarma seçeneğini kullanabilirsin.`,
+      };
+    }
+    sound.playCash();
+    this.recordExpense('maintenance', quote.cost, 'Tamirhane', '#ffd070');
+    boss.vehicleDamage[veh.id] = quote.targetDamage;
+    this.breakdownPromptOpen = false;
+    this.paused = false;
+    saveProfile(this.profile);
+    this.callbacks.onProfileChanged(this.profile);
+    this.pushHudSnapshot();
+    const msg =
+      mode === 'full'
+        ? `🔧 Tam onarım tamamlandı (-₺${quote.cost})! Araç sıfır gibi (%0 hasar).`
+        : `🔧 Kısmi onarım tamamlandı (-₺${quote.cost})! Yeni hasar: %${Math.round(quote.targetDamage)}.`;
+    this.callbacks.onToast(msg, 'green');
+    return { ok: true, cost: quote.cost, newDamage: quote.targetDamage, message: msg };
+  }
+
   private onMinorCrash(): void {
-    // Rebalanced maintenance repair cost (-50%)
+    // Rebalanced maintenance repair cost (-50%) + gradual arcade collision damage (4..11 points)
     const repairCost = this.career === 'taxi' ? 6 : 4;
     this.recordExpense('maintenance', repairCost, 'Hasar', '#ff8b7b');
+    const impactDmg = Math.max(4, Math.min(11, Math.round(Math.abs(this.playerSpeed) * 0.45 + 3.5)));
+    this.applyVehicleDamage(impactDmg, true);
     if (this.activeRide && this.activeRide.phase === 'carrying') {
       this.activeRide.crashCount = (this.activeRide.crashCount ?? 0) + 1;
       const askedSmooth = Boolean(this.activeRide.cabinState?.smoothDriveRequested);
@@ -3371,8 +3463,11 @@ export class GameSimulation {
   private syncTrafficPool(desiredCount: number): void {
     let policeCount = this.trafficCars.filter((c) => c.isPolice).length;
     let familiarCount = this.trafficCars.filter((c) => Boolean(c.familiarDriverId)).length;
-    const desiredPolice = 1;
-    const desiredFamiliar = Math.min(2, Math.max(1, desiredCount - 1));
+    const desiredPolice = desiredCount >= 20 ? 3 : 2;
+    const desiredFamiliar = Math.min(2, Math.max(1, desiredCount - 2));
+    const npcBodyCycle: Array<'sedan' | 'hatchback' | 'suv' | 'minibus' | 'van'> = [
+      'sedan', 'hatchback', 'suv', 'sedan', 'minibus', 'van', 'suv', 'hatchback',
+    ];
     while (this.trafficCars.length < desiredCount) {
       const isPolice = policeCount < desiredPolice;
       if (isPolice) policeCount++;
@@ -3384,7 +3479,22 @@ export class GameSimulation {
         famDef = roster[this.nextFamiliarDriverIdx % roster.length];
         this.nextFamiliarDriverIdx++;
       }
-      const isTaxi = (Boolean(famDef) && this.career === 'taxi') || (!isPolice && !famDef && Math.random() < 0.15);
+      const isTaxi = (Boolean(famDef) && this.career === 'taxi') || (!isPolice && !famDef && Math.random() < 0.14);
+      const bodyStyle: 'sedan' | 'hatchback' | 'suv' | 'minibus' | 'van' =
+        isPolice || famDef || isTaxi
+          ? 'sedan'
+          : npcBodyCycle[this.nextEntityId % npcBodyCycle.length];
+      const carColor = isPolice
+        ? '#f5f8fc'
+        : famDef
+        ? famDef.carColor
+        : isTaxi
+        ? '#f4c01e'
+        : bodyStyle === 'minibus'
+        ? '#f8fafc'
+        : bodyStyle === 'van'
+        ? '#e2e8f0'
+        : TRAFFIC_COLORS[Math.floor(Math.random() * TRAFFIC_COLORS.length)];
       const car: TrafficCarEntity = {
         id: this.nextEntityId++,
         edgeId: 0,
@@ -3395,10 +3505,11 @@ export class GameSimulation {
         z: this.playerZ,
         angle: 0,
         speed: 10,
-        maxSpeed: famDef ? 14.5 : 15,
-        color: isPolice ? '#f5f8fc' : famDef ? famDef.carColor : isTaxi ? '#f4c01e' : TRAFFIC_COLORS[Math.floor(Math.random() * TRAFFIC_COLORS.length)],
+        maxSpeed: bodyStyle === 'minibus' || bodyStyle === 'van' ? 12.6 : isPolice ? 16.0 : famDef ? 14.5 : 15,
+        color: carColor,
         isTaxi,
         isPolice,
+        bodyStyle,
         familiarDriverId: famDef?.id,
         familiarLabel: famDef ? famDef.name.toLocaleUpperCase('tr-TR') : undefined,
         lastGreetedSec: -99,
@@ -5039,6 +5150,183 @@ export class GameSimulation {
     this.callbacks.onOpenDialogue(session);
   }
 
+  private summonNearbyPolicePatrol(): void {
+    const policeCar = this.trafficCars.find((c) => c.isPolice);
+    if (!policeCar) return;
+    const nearSeg = getNearestRoadSegment(this.playerX + 12, this.playerZ + 12);
+    policeCar.x = nearSeg.projX;
+    policeCar.z = nearSeg.projZ;
+    policeCar.speed = 0;
+    policeCar.yieldTimer = 8;
+  }
+
+  /**
+   * Rare, non-violent Turkish passenger conflict (fare dispute, payment refusal, or verbal complaint).
+   * Always offers calm resolution, fair negotiation, or peaceful police-assisted resolution (with anti-abuse cooldown).
+   */
+  private openPassengerDisputeDialogue(params: {
+    arch: PassengerArchetype;
+    destName: string;
+    career: CareerMode;
+    baseFare: number;
+    rideStars: number;
+  }): void {
+    const { arch, destName, career, baseFare, rideStars } = params;
+    this.dialogueActive = true;
+    this.clearInputs();
+    this.playerSpeed = 0;
+
+    const driverAge = this.getEffectiveDriverAge();
+    const memory = this.profile.conversationMemory[arch.id];
+    const dAddr = resolveDriverAddressToPassenger(arch, driverAge, memory);
+    const pAddr = resolvePassengerAddressToDriver(arch, driverAge, memory);
+
+    const disputeKinds = [
+      {
+        title: `ÜCRET İTİRAZI · ${destName.toLocaleUpperCase('tr-TR')}`,
+        opening: `Bir dakika ${pAddr}! Bu mesafe ₺${Math.round(baseFare)} tutar mı hiç? Ben her gün gidiyorum, fazla yazmışsın — bu parayı vermem!`,
+      },
+      {
+        title: `ÖDEME ANLAŞMAZLIĞI · ${destName.toLocaleUpperCase('tr-TR')}`,
+        opening: `Kusura bakma ${pAddr} ama üstümde yarısı kadar nakit var, kartım da geçmiyor. Gerisini vermeyeceğim, uzatmayalım!`,
+      },
+      {
+        title: `SÖZLÜ TARTIŞMA · ${destName.toLocaleUpperCase('tr-TR')}`,
+        opening: `Beni resmen dolaştırdın ${pAddr}! Hem geç kaldık hem ₺${Math.round(baseFare)} istiyorsun, sinirimi bozdun!`,
+      },
+    ];
+    const picked = disputeKinds[Math.floor(Math.random() * disputeKinds.length)];
+    const canCallPolice = this.elapsedSec - this.lastPoliceAssistSec >= 180;
+    const discountAmt = Math.max(15, Math.round(baseFare * 0.15));
+    const history: Array<{ sender: 'driver' | 'passenger'; text: string }> = [
+      { sender: 'passenger', text: picked.opening },
+    ];
+    let resolved = false;
+
+    sound.playDialogPop();
+    speakTurkish(picked.opening, this.profile.voice.ttsEnabled, arch.portrait.gender, arch.portrait.age === 'senior');
+
+    const finishDispute = (deltaMoney: number, toastMsg: string, toastTone: 'green' | 'gold' | 'dark') => {
+      if (resolved) return;
+      resolved = true;
+      if (deltaMoney !== 0) {
+        this.profile.money = Math.max(0, this.profile.money + deltaMoney);
+        if (deltaMoney > 0) {
+          this.profile.totalEarned += deltaMoney;
+          this.sessionEarned += deltaMoney;
+        }
+        saveProfile(this.profile);
+        this.callbacks.onProfileChanged(this.profile);
+      }
+      this.callbacks.onToast(toastMsg, toastTone);
+    };
+
+    const choices: DialogueChoice[] = [
+      {
+        id: 'disp_calm',
+        label: `Sakin ol ${dAddr}, tarife ve güzergâh kayıtlı — tatlıya bağlayalım.`,
+        tone: 'friendly',
+        reply: `Tamam haklısın ${pAddr}, biraz gergindim, sesimi yükselttiğim için kusura bakma. Ücretin tam, hayırlı işler.`,
+        moodAfter: 'neutral',
+        satisfactionDelta: 6,
+      },
+      {
+        id: 'disp_negotiate',
+        label: `Gönlün kalmasın ${dAddr}, ₺${discountAmt} indirim yapayım anlaşalım.`,
+        tone: 'ankara',
+        reply: `Eyvallah ${pAddr}, anlayışın için sağ ol. Aradaki ₺${discountAmt} için helalleştik, kolay gelsin!`,
+        moodAfter: 'happy',
+        satisfactionDelta: 12,
+      },
+      {
+        id: 'disp_police',
+        label: canCallPolice
+          ? '155 Polis Ekibini Çağır (Resmi & Huzurlu Çözüm)'
+          : 'Polis Ekibi Meşgul — Sakin Çözüme Geç',
+        tone: 'grumpy',
+        reply: canCallPolice
+          ? `🚓 06 Polis Ekibi (Memur Bey): "İyi günler, kayıtlı tarife doğru. Lütfen kavgasız gürültüsüz ücretinizi ödeyin." — ${arch.name}: "Peki Memur Bey, kusura bakmayın, ücreti tam ödüyorum."`
+          : `Şu an yakın devriye meşgul ${pAddr}, zaten uzatmaya gerek yok, ücreti ödeyip iniyorum.`,
+        moodAfter: 'neutral',
+        satisfactionDelta: 0,
+      },
+    ];
+
+    const session: DialogueSession = {
+      kind: 'in_ride',
+      locationCaption: picked.title,
+      speakerName: arch.name,
+      speakerPortrait: arch.portrait,
+      speakerMood: 'annoyed',
+      driverMood: 'neutral',
+      text: picked.opening,
+      subInfo: `⚠️ Nadir Yolcu Anlaşmazlığı · Tarife ₺${Math.round(baseFare)} · ★ ${rideStars.toFixed(1)}/5`,
+      choices,
+      chatHistory: [...history],
+      allowFreeChat: true,
+      allowMultiTurn: false,
+      continueLabel: 'OLAYI KAPAT',
+      awaitingContinue: false,
+      passengerArchetype: arch,
+      onSelectChoice: (choice) => {
+        history.push({ sender: 'driver', text: choice.label });
+        history.push({ sender: 'passenger', text: choice.reply });
+        if (choice.id === 'disp_calm') {
+          finishDispute(0, '🤝 Sakin iletişimle anlaşmazlık barışçıl çözüldü (Tam ücret korundu).', 'green');
+        } else if (choice.id === 'disp_negotiate') {
+          finishDispute(-discountAmt, `🤝 Pazarlıkla anlaşma sağlandı (-₺${discountAmt} jest indirimi).`, 'gold');
+        } else if (choice.id === 'disp_police' && canCallPolice) {
+          this.lastPoliceAssistSec = this.elapsedSec;
+          this.summonNearbyPolicePatrol();
+          sound.playHorn(false);
+          finishDispute(35, '🚓 Polis ekibi olayı huzurla çözdü! Tam ücret + ₺35 haklılık tazminatı.', 'green');
+        } else {
+          finishDispute(0, '🤝 Anlaşmazlık kavgasız şekilde kapandı.', 'dark');
+        }
+        session.text = choice.reply;
+        session.speakerMood = choice.moodAfter;
+        session.chatHistory = [...history];
+        session.choices = [];
+        session.awaitingContinue = true;
+        this.callbacks.onOpenDialogue({ ...session });
+      },
+      onFreeMessage: (msg) => {
+        history.push({ sender: 'driver', text: msg });
+        const low = msg.toLocaleLowerCase('tr-TR');
+        let replyText = '';
+        if (low.includes('polis') || low.includes('155') || low.includes('emniyet')) {
+          if (canCallPolice) {
+            this.lastPoliceAssistSec = this.elapsedSec;
+            this.summonNearbyPolicePatrol();
+            replyText = `🚓 06 Polis Ekibi (Memur Bey): "Sakin olun lütfen, tarife kayıtlı. Yolcumuz ücreti eksiksiz ödüyor, iyi nöbetler."`;
+            finishDispute(35, '🚓 Polis desteğiyle anlaşmazlık huzurla çözüldü (+₺35 tazminat).', 'green');
+          } else {
+            replyText = `Tamam ${pAddr}, polis çağırmaya gerek yok, haklısın ücreti tam ödüyorum.`;
+            finishDispute(0, '🤝 Yolcu sakinleşti ve ücreti tam ödedi.', 'green');
+          }
+        } else if (low.includes('indirim') || low.includes('olsun') || low.includes('helal')) {
+          replyText = `Sağ olasın ${pAddr}, ₺${discountAmt} indirim yaptın gönlümü aldın. Hayırlı işler!`;
+          finishDispute(-discountAmt, `🤝 Jest indirimiyle (-₺${discountAmt}) sorun çözüldü.`, 'gold');
+        } else {
+          replyText = `Anladım ${pAddr}, biraz fevri davrandım kusura bakma. ${career === 'tag' ? 'Uygulama' : 'Taksimetre'} ne yazdıysa ödüyorum.`;
+          finishDispute(0, '🤝 Sakin açıklamayla sorun barışçıl çözüldü.', 'green');
+        }
+        history.push({ sender: 'passenger', text: replyText });
+        session.text = replyText;
+        session.speakerMood = 'neutral';
+        session.chatHistory = [...history];
+        session.choices = [];
+        session.awaitingContinue = true;
+        this.callbacks.onOpenDialogue({ ...session });
+      },
+      onContinue: () => {
+        this.closeDialogue();
+      },
+    };
+
+    this.callbacks.onOpenDialogue(session);
+  }
+
   private completeActiveRide(): void {
     if (!this.activeRide || this.activeRide.phase !== 'carrying' || this.activeRide.completed) return;
     this.activeRide.completed = true;
@@ -5299,26 +5587,47 @@ export class GameSimulation {
     else this.populateTagOffers(this.getDesiredTagOfferCount());
     this.pushHudSnapshot();
 
-    // Always open a satisfaction-based authentic Ankara Turkish farewell conversation upon arrival!
+    // Always open a satisfaction-based authentic Ankara Turkish farewell conversation upon arrival
+    // (or, very rarely with >= 6 rides cooldown, a peaceful/negotiable passenger dispute event!)
     if (this.dialogueActive) {
       this.closeDialogue();
     }
-    this.openFarewellDialogue({
-      arch: finishedRide.archetype,
-      destName,
-      career: finishedRide.career,
-      satisfaction: finishedRide.satisfaction,
-      wasDelayed,
-      baseFare,
-      tip,
-      totalPay,
-      storyRewardMoney,
-      storyToast: completedStory?.chapter.completionToast,
-      farewellLine: farewell,
-      rideStars: starEval.stars,
-      reviewLine: starEval.reviewLine,
-      lostItem: finishedRide.lostItem,
-    });
+    this.ridesSinceDispute++;
+    const disputeChance = finishedRide.satisfaction < 45 ? 0.14 : 0.055;
+    const triggerRareDispute =
+      !finishedRide.lostItem &&
+      !finishedRide.storyId &&
+      this.tripsCompleted >= 3 &&
+      this.ridesSinceDispute >= 6 &&
+      Math.random() < disputeChance;
+
+    if (triggerRareDispute) {
+      this.ridesSinceDispute = 0;
+      this.openPassengerDisputeDialogue({
+        arch: finishedRide.archetype,
+        destName,
+        career: finishedRide.career,
+        baseFare,
+        rideStars: starEval.stars,
+      });
+    } else {
+      this.openFarewellDialogue({
+        arch: finishedRide.archetype,
+        destName,
+        career: finishedRide.career,
+        satisfaction: finishedRide.satisfaction,
+        wasDelayed,
+        baseFare,
+        tip,
+        totalPay,
+        storyRewardMoney,
+        storyToast: completedStory?.chapter.completionToast,
+        farewellLine: farewell,
+        rideStars: starEval.stars,
+        reviewLine: starEval.reviewLine,
+        lostItem: finishedRide.lostItem,
+      });
+    }
   }
 
   private updateRivalEncounter(dt: number): void {
@@ -5719,8 +6028,8 @@ export class GameSimulation {
       }
     }
 
-    // Balanced NPC traffic (10/14/18 vehicles) across all hours — smooth flow with zero congestion!
-    const baseTraffic = this.difficulty === 'easy' ? 10 : this.difficulty === 'hard' ? 18 : 14;
+    // Balanced lively Ankara NPC traffic (13/18/22 vehicles) across all hours — smooth flow with zero congestion!
+    const baseTraffic = this.difficulty === 'easy' ? 13 : this.difficulty === 'hard' ? 22 : 18;
     if (curHr === 6 && this.lastRushAnnounced !== 'morning') {
       this.lastRushAnnounced = 'morning';
       this.syncTrafficPool(baseTraffic + 1);
@@ -5836,6 +6145,11 @@ export class GameSimulation {
     const lvl = computeTagLevel(this.profile.xp);
     const ratingInfo = this.getActiveCareerRating();
     const district = getDistrictAtPosition(this.playerX, this.playerZ);
+    const activeVehHud = this.getActiveVehicle();
+    const bossHud = this.getBossState();
+    const curDamage = getVehicleDamage(bossHud, activeVehHud.id);
+    const nearShop = REPAIR_SHOPS.find((s) => Math.hypot(this.playerX - s.x, this.playerZ - s.z) <= 52) ?? null;
+
     const snap: GameHudSnapshot = {
       money: Math.round(this.profile.money),
       sessionEarned: Math.round(this.sessionEarned),
@@ -5875,6 +6189,10 @@ export class GameSimulation {
       tagLevel: lvl.level,
       xp: this.profile.xp,
       nextLevelXp: lvl.nextLevelXp,
+      vehicleDamage: curDamage,
+      nearRepairShop: nearShop
+        ? { id: nearShop.id, name: nearShop.name, district: nearShop.district, discountPct: nearShop.discountPct }
+        : null,
     };
     this.callbacks.onHudUpdate(snap);
   }

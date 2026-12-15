@@ -1,12 +1,17 @@
 import {
   BossCareerState,
   CareerMode,
+  CustomPlateRecord,
+  CustomPlateTier,
   HiredNpcDriver,
   PropertyCategory,
   PropertyDef,
+  RepairShopDef,
+  VehicleCustomizationState,
   VehicleDef,
 } from '../types/game';
 import { VEHICLE_CLASS_META, getVehicleById } from './vehicles';
+import { getCustomPart } from './customization';
 
 export const BASE_GARAGE_CAPACITY = 2;
 export const MAX_EXTRA_GARAGE_SLOTS = 4;
@@ -98,37 +103,53 @@ export function getBusinessTiers(career: CareerMode): BusinessTierDef[] {
 }
 
 export const PROPERTY_CATEGORY_LABEL: Record<PropertyCategory, string> = {
-  apartment: 'Apartman Dairesi',
+  old_apartment: 'Eski Ankara Apartmanı',
+  apartment: 'Modern Apartman',
   luxury_apartment: 'Lüks Daire',
+  complex: 'Site İçi Konut',
   residence: 'Modern Rezidans',
-  villa: 'Müstakil Villa',
+  detached_house: 'Müstakil Ev',
+  villa: 'Lüks Villa',
 };
 
-// 7 Authentic Ankara Properties located on existing buildings inside the compact playable map!
+// 32 Visually Distinct Ankara Properties strictly inside the compact playable map (NO map expansion!)
 export const ANKARA_PROPERTIES: PropertyDef[] = [
+  // --- 1..7: Preserved original property IDs (upgraded with distinct architectural metadata!) ---
   {
     id: 'prop_dikmen_flat',
-    name: 'Dikmen 1+1 Daire',
+    name: 'Dikmen 1+1 Eski Apartman',
     district: 'dikmen',
-    category: 'apartment',
+    category: 'old_apartment',
     rentPerShift: 95,
     buyPrice: 1400,
     garageBonus: 1,
     x: -245,
     z: 840,
-    description: 'Sıcak mahalle fırınına komşu, ekonomik ilk evin. +1 araçlık garaj alanı sağlar.',
+    facadeColor: '#e7c6a5',
+    roofColor: '#b45334',
+    roofStyle: 'tiled',
+    floors: 4,
+    hasGarden: false,
+    hasBalcony: true,
+    description: 'Sıcak mahalle fırınına komşu, klasik balkonlu ekonomik ilk evin. +1 araçlık garaj.',
   },
   {
     id: 'prop_bahceli_apt',
     name: 'Bahçelievler 2+1 Daire',
     district: 'bahcelievler',
     category: 'apartment',
-    rentPerShift: 220,
+    rentPerShift: 210,
     buyPrice: 2800,
     garageBonus: 2,
     x: -560,
     z: 180,
-    description: '7. Cadde yakınında ferah 2+1 daire. +2 araçlık kapalı garaj kapasitesi.',
+    facadeColor: '#f3e8d2',
+    roofColor: '#9f3f2c',
+    roofStyle: 'tiled',
+    floors: 5,
+    hasGarden: true,
+    hasBalcony: true,
+    description: '7. Cadde yakınında bahçeli ferah 2+1 daire. +2 araçlık kapalı garaj kapasitesi.',
   },
   {
     id: 'prop_kizilay_apt',
@@ -140,6 +161,12 @@ export const ANKARA_PROPERTIES: PropertyDef[] = [
     garageBonus: 2,
     x: 68,
     z: -42,
+    facadeColor: '#e2e8f0',
+    roofColor: '#475569',
+    roofStyle: 'flat',
+    floors: 7,
+    hasGarden: false,
+    hasBalcony: true,
     description: 'Atatürk Bulvarı’na birkaç adım mesafede merkezi daire. Mesaiye anında başla!',
   },
   {
@@ -152,6 +179,12 @@ export const ANKARA_PROPERTIES: PropertyDef[] = [
     garageBonus: 3,
     x: 195,
     z: 540,
+    facadeColor: '#f8fafc',
+    roofColor: '#334155',
+    roofStyle: 'mansard',
+    floors: 6,
+    hasGarden: true,
+    hasBalcony: true,
     description: 'Kuğulu Park ve kafeler bölgesinde yenilenmiş lüks apartman. +3 garaj kapasitesi.',
   },
   {
@@ -164,6 +197,12 @@ export const ANKARA_PROPERTIES: PropertyDef[] = [
     garageBonus: 4,
     x: 92,
     z: 820,
+    facadeColor: '#dbeafe',
+    roofColor: '#1e3a8a',
+    roofStyle: 'flat',
+    floors: 12,
+    hasGarden: true,
+    hasBalcony: true,
     description: 'Yüksek katlı, güvenli kapalı otoparklı prestijli Çankaya rezidansı. +4 garaj.',
   },
   {
@@ -176,6 +215,12 @@ export const ANKARA_PROPERTIES: PropertyDef[] = [
     garageBonus: 5,
     x: 118,
     z: 1030,
+    facadeColor: '#e0f2fe',
+    roofColor: '#0f172a',
+    roofStyle: 'flat',
+    floors: 16,
+    hasGarden: true,
+    hasBalcony: true,
     description: 'Tüm Ankara manzarasına hakim modern kule rezidansı! +5 araçlık filo garajı.',
   },
   {
@@ -188,9 +233,631 @@ export const ANKARA_PROPERTIES: PropertyDef[] = [
     garageBonus: 6,
     x: 310,
     z: 680,
-    description: 'Başkent’in zirvesinde bahçeli müstakil villa! +6 araçlık özel garaj ve patron prestiji.',
+    facadeColor: '#fffbeb',
+    roofColor: '#92400e',
+    roofStyle: 'gable',
+    floors: 3,
+    hasGarden: true,
+    hasBalcony: true,
+    description: 'Başkent’in zirvesinde geniş bahçeli müstakil villa! +6 araçlık özel garaj.',
+  },
+
+  // --- 8..13: Nostalgic Old Ankara Apartments (Eski Apartmanlar) ---
+  {
+    id: 'prop_ulus_tas_apt',
+    name: 'Ulus Anafartalar Apartmanı',
+    district: 'ulus',
+    category: 'old_apartment',
+    rentPerShift: 105,
+    buyPrice: 1650,
+    garageBonus: 1,
+    x: 42,
+    z: -540,
+    facadeColor: '#d9c5a7',
+    roofColor: '#9a3412',
+    roofStyle: 'tiled',
+    floors: 4,
+    hasGarden: false,
+    hasBalcony: true,
+    description: 'Taş cepheli, yüksek tavanlı klasik Ulus apartman dairesi. Tarihi merkeze 1 dakika.',
+  },
+  {
+    id: 'prop_sihhiye_nostalji',
+    name: 'Sıhhiye Sağlık Sokak Dairesi',
+    district: 'sihhiye',
+    category: 'old_apartment',
+    rentPerShift: 120,
+    buyPrice: 1900,
+    garageBonus: 1,
+    x: -48,
+    z: -310,
+    facadeColor: '#e5d4b7',
+    roofColor: '#a16207',
+    roofStyle: 'tiled',
+    floors: 5,
+    hasGarden: false,
+    hasBalcony: true,
+    description: '1970’ler Ankara mozaik cepheli, Kızılay ve Ulus’un tam ortasında pratik daire.',
+  },
+  {
+    id: 'prop_kurtulus_park_apt',
+    name: 'Kurtuluş Park Yanı Apartman',
+    district: 'kurtulus',
+    category: 'old_apartment',
+    rentPerShift: 130,
+    buyPrice: 2100,
+    garageBonus: 1,
+    x: 240,
+    z: -140,
+    facadeColor: '#f1d3b3',
+    roofColor: '#b91c1c',
+    roofStyle: 'tiled',
+    floors: 4,
+    hasGarden: true,
+    hasBalcony: true,
+    description: 'Park manzaralı, çınar gölgeli sakin Kurtuluş apartmanı. +1 kapalı garaj.',
+  },
+  {
+    id: 'prop_kolej_eski_apt',
+    name: 'Kolej Köşe Apartmanı',
+    district: 'kolej',
+    category: 'old_apartment',
+    rentPerShift: 145,
+    buyPrice: 2350,
+    garageBonus: 1,
+    x: 215,
+    z: 65,
+    facadeColor: '#e6ccb2',
+    roofColor: '#7c2d12',
+    roofStyle: 'mansard',
+    floors: 5,
+    hasGarden: false,
+    hasBalcony: true,
+    description: 'Ziya Gökalp Caddesi’ne komşu, geniş balkonlu nostaljik Kolej apartmanı.',
+  },
+  {
+    id: 'prop_emek_8cad_apt',
+    name: 'Emek 8. Cadde Apartmanı',
+    district: 'emek',
+    category: 'old_apartment',
+    rentPerShift: 160,
+    buyPrice: 2600,
+    garageBonus: 2,
+    x: -690,
+    z: 120,
+    facadeColor: '#eddcd2',
+    roofColor: '#9f1239',
+    roofStyle: 'tiled',
+    floors: 4,
+    hasGarden: true,
+    hasBalcony: true,
+    description: 'Emek’in ağaçlı sokaklarında ön bahçeli, sakin eski nesil apartman. +2 garaj.',
+  },
+  {
+    id: 'prop_gar_lojman_apt',
+    name: 'Ankara Garı Lojman Dairesi',
+    district: 'gar',
+    category: 'old_apartment',
+    rentPerShift: 135,
+    buyPrice: 2250,
+    garageBonus: 1,
+    x: -360,
+    z: -430,
+    facadeColor: '#d6ccc2',
+    roofColor: '#78350f',
+    roofStyle: 'gable',
+    floors: 3,
+    hasGarden: true,
+    hasBalcony: false,
+    description: 'Cumhuriyet dönemi taş mimarisinden esinlenen Gar yakını nostaljik lojman.',
+  },
+
+  // --- 14..18: Modern Apartments & Luxury Flats ---
+  {
+    id: 'prop_besevler_mod',
+    name: 'Beşevler Modern 3+1',
+    district: 'besevler',
+    category: 'apartment',
+    rentPerShift: 230,
+    buyPrice: 3250,
+    garageBonus: 2,
+    x: -510,
+    z: -40,
+    facadeColor: '#f1f5f9',
+    roofColor: '#334155',
+    roofStyle: 'flat',
+    floors: 6,
+    hasGarden: false,
+    hasBalcony: true,
+    description: 'Üniversite çevresinde modern cam balkonlu, ferah 3+1 apartman dairesi.',
+  },
+  {
+    id: 'prop_anitkabir_terrace',
+    name: 'Anıttepe Teras Daire',
+    district: 'anitkabir',
+    category: 'apartment',
+    rentPerShift: 260,
+    buyPrice: 3800,
+    garageBonus: 2,
+    x: -355,
+    z: 105,
+    facadeColor: '#fef3c7',
+    roofColor: '#b45309',
+    roofStyle: 'mansard',
+    floors: 5,
+    hasGarden: true,
+    hasBalcony: true,
+    description: 'Anıttepe yamaçlarında gün batımı manzaralı teraslı modern daire. +2 garaj.',
+  },
+  {
+    id: 'prop_kocatepe_panoramik',
+    name: 'Kocatepe Balkonlu Daire',
+    district: 'kocatepe',
+    category: 'luxury_apartment',
+    rentPerShift: 365,
+    buyPrice: 5400,
+    garageBonus: 2,
+    x: 245,
+    z: 210,
+    facadeColor: '#f5f5f4',
+    roofColor: '#57534e',
+    roofStyle: 'mansard',
+    floors: 6,
+    hasGarden: false,
+    hasBalcony: true,
+    description: 'Kocatepe sırtlarında çift balkonlu, yüksek tavanlı şık şehir dairesi.',
+  },
+  {
+    id: 'prop_asti_loft',
+    name: 'AŞTİ Bulvar Loft',
+    district: 'asti',
+    category: 'apartment',
+    rentPerShift: 245,
+    buyPrice: 3500,
+    garageBonus: 2,
+    x: -740,
+    z: 290,
+    facadeColor: '#e2e8f0',
+    roofColor: '#1e293b',
+    roofStyle: 'flat',
+    floors: 7,
+    hasGarden: false,
+    hasBalcony: true,
+    description: 'Konya Yolu aksına doğrudan bağlanan ferah loft daire. Uzun seferler için ideal.',
+  },
+  {
+    id: 'prop_ostim_ofis_ev',
+    name: 'OSTİM Sanayi Üstü Daire',
+    district: 'ostim',
+    category: 'apartment',
+    rentPerShift: 175,
+    buyPrice: 2550,
+    garageBonus: 3,
+    x: -660,
+    z: -410,
+    facadeColor: '#cbd5e1',
+    roofColor: '#475569',
+    roofStyle: 'flat',
+    floors: 4,
+    hasGarden: false,
+    hasBalcony: false,
+    description: 'OSTİM tamirhanelerine komşu, geniş +3 araçlık garajlı pratik sanayi konutu.',
+  },
+
+  // --- 19..23: Residential Complexes (Site İçi Konutlar) ---
+  {
+    id: 'prop_dikmen_vadisi_site',
+    name: 'Dikmen Vadisi Park Sitesi',
+    district: 'dikmen',
+    category: 'complex',
+    rentPerShift: 390,
+    buyPrice: 6100,
+    garageBonus: 3,
+    x: -185,
+    z: 960,
+    facadeColor: '#dcfce7',
+    roofColor: '#15803d',
+    roofStyle: 'flat',
+    floors: 9,
+    hasGarden: true,
+    hasBalcony: true,
+    description: 'Peyzajlı ortak bahçe, yürüyüş yolu ve +3 kapalı otoparklı Dikmen sitesi.',
+  },
+  {
+    id: 'prop_bahceli_yesil_site',
+    name: 'Bahçeli Yeşil Avlu Sitesi',
+    district: 'bahcelievler',
+    category: 'complex',
+    rentPerShift: 430,
+    buyPrice: 6900,
+    garageBonus: 3,
+    x: -610,
+    z: 420,
+    facadeColor: '#fef9c3',
+    roofColor: '#b45309',
+    roofStyle: 'tiled',
+    floors: 8,
+    hasGarden: true,
+    hasBalcony: true,
+    description: 'Güvenlikli avlu içi 3 bloklu modern site; geniş +3 araçlık kapalı otopark.',
+  },
+  {
+    id: 'prop_cankaya_camlik_site',
+    name: 'Çankaya Çamlık Sitesi',
+    district: 'cankaya',
+    category: 'complex',
+    rentPerShift: 560,
+    buyPrice: 9400,
+    garageBonus: 4,
+    x: -45,
+    z: 740,
+    facadeColor: '#ede9fe',
+    roofColor: '#4c1d95',
+    roofStyle: 'mansard',
+    floors: 8,
+    hasGarden: true,
+    hasBalcony: true,
+    description: 'Çam ağaçlarıyla çevrili seçkin Çankaya sitesi. +4 filo garajı.',
+  },
+  {
+    id: 'prop_esenboga_air_site',
+    name: 'Esenboğa Havacılar Sitesi',
+    district: 'esenboga',
+    category: 'complex',
+    rentPerShift: 410,
+    buyPrice: 6400,
+    garageBonus: 3,
+    x: 240,
+    z: -885,
+    facadeColor: '#e0e7ff',
+    roofColor: '#1e40af',
+    roofStyle: 'flat',
+    floors: 6,
+    hasGarden: true,
+    hasBalcony: true,
+    description: 'Havalimanı transferlerine 30 saniye mesafede modern site dairesi. +3 garaj.',
+  },
+  {
+    id: 'prop_gop_diplomat_site',
+    name: 'GOP Elçilikler Sitesi',
+    district: 'gaziosmanpasa',
+    category: 'complex',
+    rentPerShift: 620,
+    buyPrice: 10800,
+    garageBonus: 4,
+    x: 340,
+    z: 455,
+    facadeColor: '#f3e8ff',
+    roofColor: '#581c87',
+    roofStyle: 'mansard',
+    floors: 7,
+    hasGarden: true,
+    hasBalcony: true,
+    description: 'Büyükelçilik caddelerinde yüksek güvenlikli, geniş bahçeli prestij sitesi.',
+  },
+
+  // --- 24..26: High-Rise Modern Residences ---
+  {
+    id: 'prop_kizilay_sky_res',
+    name: 'Kızılay Gökdelen Rezidans',
+    district: 'kizilay',
+    category: 'residence',
+    rentPerShift: 760,
+    buyPrice: 14200,
+    garageBonus: 4,
+    x: -78,
+    z: 95,
+    facadeColor: '#cffafe',
+    roofColor: '#0e7490',
+    roofStyle: 'flat',
+    floors: 15,
+    hasGarden: false,
+    hasBalcony: true,
+    description: 'Cam cepheli modern kule; kalbinden tüm Ankara’ya kesintisiz erişim. +4 garaj.',
+  },
+  {
+    id: 'prop_tunali_glass_res',
+    name: 'Tunalı Kuğulu Rezidans',
+    district: 'tunali',
+    category: 'residence',
+    rentPerShift: 840,
+    buyPrice: 16400,
+    garageBonus: 5,
+    x: 265,
+    z: 610,
+    facadeColor: '#e0f2fe',
+    roofColor: '#0369a1',
+    roofStyle: 'flat',
+    floors: 14,
+    hasGarden: true,
+    hasBalcony: true,
+    description: 'Kuğulu Park manzaralı modern akıllı rezidans kulesi. +5 araçlık yeraltı garajı.',
+  },
+  {
+    id: 'prop_dikmen_kule_res',
+    name: 'Dikmen Zirve Rezidans',
+    district: 'dikmen',
+    category: 'residence',
+    rentPerShift: 640,
+    buyPrice: 11400,
+    garageBonus: 4,
+    x: -360,
+    z: 1040,
+    facadeColor: '#f1f5f9',
+    roofColor: '#0f172a',
+    roofStyle: 'flat',
+    floors: 13,
+    hasGarden: true,
+    hasBalcony: true,
+    description: 'Dikmen sırtlarından Ankara’yı izleyen modern rezidans bloğu. +4 kapalı garaj.',
+  },
+
+  // --- 27..29: Detached Houses (Bahçeli Müstakil Evler) ---
+  {
+    id: 'prop_hamamonu_konak',
+    name: 'Hamamönü Tarihi Müstakil Ev',
+    district: 'ulus',
+    category: 'detached_house',
+    rentPerShift: 310,
+    buyPrice: 4600,
+    garageBonus: 2,
+    x: 295,
+    z: -480,
+    facadeColor: '#fef3c7',
+    roofColor: '#9a3412',
+    roofStyle: 'gable',
+    floors: 2,
+    hasGarden: true,
+    hasBalcony: true,
+    description: 'Cumbalı, avlulu, nostaljik ahşap detaylı Ankara konağı. +2 garaj.',
+  },
+  {
+    id: 'prop_dikmen_bahceli_ev',
+    name: 'Dikmen Meyve Bahçeli Müstakil',
+    district: 'dikmen',
+    category: 'detached_house',
+    rentPerShift: 350,
+    buyPrice: 5600,
+    garageBonus: 3,
+    x: -440,
+    z: 880,
+    facadeColor: '#ffedd5',
+    roofColor: '#c2410c',
+    roofStyle: 'gable',
+    floors: 2,
+    hasGarden: true,
+    hasBalcony: true,
+    description: 'Kayısı ve vişne ağaçlı geniş bahçeli, iki katlı müstakil aile evi. +3 garaj.',
+  },
+  {
+    id: 'prop_esenboga_bag_evi',
+    name: 'Esenboğa Huzur Müstakil Ev',
+    district: 'esenboga',
+    category: 'detached_house',
+    rentPerShift: 380,
+    buyPrice: 6300,
+    garageBonus: 4,
+    x: 335,
+    z: -950,
+    facadeColor: '#ecfccb',
+    roofColor: '#3f6212',
+    roofStyle: 'gable',
+    floors: 2,
+    hasGarden: true,
+    hasBalcony: true,
+    description: 'Geniş avlulu, açık hava otoparklı müstakil ev. Filo araçları için +4 garaj!',
+  },
+
+  // --- 30..32: Luxury Villas (Lüks Villalar) ---
+  {
+    id: 'prop_cankaya_kosk_villa',
+    name: 'Çankaya Köşk Yolu Villası',
+    district: 'cankaya',
+    category: 'villa',
+    rentPerShift: null,
+    buyPrice: 22500,
+    garageBonus: 5,
+    x: -20,
+    z: 940,
+    facadeColor: '#fefce8',
+    roofColor: '#713f12',
+    roofStyle: 'mansard',
+    floors: 3,
+    hasGarden: true,
+    hasBalcony: true,
+    description: 'Özel taş duvarlı, çam bahçeli zarif Çankaya villası. +5 araçlık kapalı garaj.',
+  },
+  {
+    id: 'prop_atakule_terrace_villa',
+    name: 'Atakule Seyir Villası',
+    district: 'atakule',
+    category: 'villa',
+    rentPerShift: null,
+    buyPrice: 26000,
+    garageBonus: 6,
+    x: 240,
+    z: 1090,
+    facadeColor: '#f8fafc',
+    roofColor: '#1e293b',
+    roofStyle: 'flat',
+    floors: 3,
+    hasGarden: true,
+    hasBalcony: true,
+    description: 'Modern mimarili, cam teraslı ve havuzlu ultra lüks Ankara villası. +6 garaj.',
+  },
+  {
+    id: 'prop_baskent_patron_malikane',
+    name: 'GOP Başkent Patron Malikanesi',
+    district: 'gaziosmanpasa',
+    category: 'villa',
+    rentPerShift: null,
+    buyPrice: 36500,
+    garageBonus: 6,
+    x: 385,
+    z: 830,
+    facadeColor: '#fff7ed',
+    roofColor: '#7c2d12',
+    roofStyle: 'gable',
+    floors: 3,
+    hasGarden: true,
+    hasBalcony: true,
+    description: 'Şoförlükten patronluğa yükselenlerin simgesi! Dev bahçeli ve +6 garajlı malikane.',
   },
 ];
+
+// ==================== CUSTOM FICTIONAL LICENSE PLATES ====================
+export const PLATE_TIER_META: Record<
+  CustomPlateTier,
+  { label: string; price: number; accentHex: string; description: string }
+> = {
+  standard: {
+    label: 'Standart Plaka',
+    price: 180,
+    accentHex: '#0047a0',
+    description: 'Klasik TR 06 mavi şeritli temiz plaka (örn. 06 T 4206 veya 06 ANK 42).',
+  },
+  custom: {
+    label: 'Özel Kişisel Plaka',
+    price: 650,
+    accentHex: '#15803d',
+    description: 'İsmini veya semtini taşıyan kurgusal özel plaka (örn. 06 ANG 06, 06 KZL 01).',
+  },
+  premium: {
+    label: 'Premium Altın Plaka',
+    price: 1850,
+    accentHex: '#d97706',
+    description: 'Altın vurgulu prestij plaka! Ön ve arka tamponda parlar (örn. 06 PATRON).',
+  },
+};
+
+const BLOCKED_PLATE_WORDS = [
+  'AMK', 'AQ', 'SIK', 'S1K', 'OROSP', 'PIC', 'P1C', 'GOT', 'G0T', 'YARR', 'MAL', 'SALAK',
+  'APTAL', 'GERIZ', 'FUCK', 'SHIT', 'BITCH', 'CUNT', 'DICK', 'NAZI', 'HITL', 'TEROR', 'PKK', 'ISIS',
+];
+
+export function normalizePlateInput(raw: string): string {
+  return raw
+    .toUpperCase()
+    .replace(/İ/g, 'I')
+    .replace(/Ş/g, 'S')
+    .replace(/Ğ/g, 'G')
+    .replace(/Ü/g, 'U')
+    .replace(/Ö/g, 'O')
+    .replace(/Ç/g, 'C')
+    .replace(/[^A-Z0-9 ]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function validateCustomPlate(
+  raw: string,
+  tier: CustomPlateTier
+): { ok: boolean; normalized: string; error?: string } {
+  const normalized = normalizePlateInput(raw);
+  const compact = normalized.replace(/\s+/g, '');
+  if (compact.length < 5 || compact.length > 10 || normalized.length > 11) {
+    return { ok: false, normalized, error: 'Plaka 5 ile 10 karakter arasında olmalıdır (örn. 06 ANG 06).' };
+  }
+  if (!/^[A-Z0-9 ]+$/.test(normalized)) {
+    return { ok: false, normalized, error: 'Sadece harf, rakam ve boşluk kullanabilirsin.' };
+  }
+  if (!/[A-Z]/.test(compact) || !/[0-9]/.test(compact)) {
+    return { ok: false, normalized, error: 'Plakada en az bir harf ve bir rakam bulunmalıdır.' };
+  }
+  if (tier === 'standard' && !/^06\s?[A-Z]{1,3}\s?[0-9]{2,4}$/.test(normalized)) {
+    return {
+      ok: false,
+      normalized,
+      error: 'Standart plaka "06 T 1234" veya "06 ABC 123" biçiminde olmalıdır.',
+    };
+  }
+  for (const bad of BLOCKED_PLATE_WORDS) {
+    if (compact.includes(bad)) {
+      return { ok: false, normalized, error: 'Bu plaka metni kurallara uygun değil, farklı bir metin seç.' };
+    }
+  }
+  return { ok: true, normalized };
+}
+
+export function getEffectiveVehiclePlate(
+  vehicle: VehicleDef,
+  boss?: BossCareerState | null,
+  customization?: VehicleCustomizationState | null
+): { text: string; accentHex: string; tier?: CustomPlateTier } {
+  const custom = boss?.customPlates?.[vehicle.id];
+  if (custom && custom.text) {
+    return { text: custom.text, accentHex: custom.accentHex || PLATE_TIER_META[custom.tier].accentHex, tier: custom.tier };
+  }
+  const part = customization ? getCustomPart(customization.equippedPlate) : null;
+  if (part && part.id !== 'plate_stock' && part.plateText) {
+    return { text: part.plateText, accentHex: part.swatch };
+  }
+  return {
+    text: vehicle.plate,
+    accentHex: vehicle.career === 'taxi' ? '#f59e0b' : '#16a34a',
+  };
+}
+
+// ==================== VEHICLE CONDITION (0..100 DAMAGE) & OSTİM REPAIR SHOPS ====================
+export const EMERGENCY_RECOVERY_DAMAGE_TARGET = 62; // Free basic tow/patch resets disabled vehicle to 62% so player NEVER locks out!
+
+export const REPAIR_SHOPS: RepairShopDef[] = [
+  {
+    id: 'shop_ostim_sanayi',
+    name: 'OSTİM Oto Sanayi Ana Tamirhane',
+    district: 'ostim',
+    x: -640,
+    z: -380,
+    discountPct: 20,
+    description: 'Ankara’nın efsane sanayi ustaları! %20 indirimli parça ve tam bakım.',
+  },
+  {
+    id: 'shop_sihhiye_servis',
+    name: 'Sıhhiye Hızlı Servis',
+    district: 'sihhiye',
+    x: -75,
+    z: -285,
+    discountPct: 0,
+    description: 'Şehir merkezinde hızlı kaporta ve mekanik onarım servisi.',
+  },
+  {
+    id: 'shop_cankaya_oto',
+    name: 'Çankaya Özel Oto Bakım',
+    district: 'cankaya',
+    x: 60,
+    z: 690,
+    discountPct: 5,
+    description: 'Lüks ve VIP araçlar için özenli periyodik servis (%5 indirim).',
+  },
+];
+
+export function clampVehicleDamage(val: number): number {
+  if (!Number.isFinite(val)) return 0;
+  return Math.max(0, Math.min(100, Math.round(val * 10) / 10));
+}
+
+export function getVehicleDamage(boss: BossCareerState | undefined | null, vehicleId: string): number {
+  const raw = boss?.vehicleDamage?.[vehicleId];
+  return typeof raw === 'number' && Number.isFinite(raw) ? clampVehicleDamage(raw) : 0;
+}
+
+export function computeRepairCost(
+  vehicle: VehicleDef,
+  damagePct: number,
+  mode: 'partial' | 'full',
+  discountPct = 0
+): { cost: number; targetDamage: number; repairedPoints: number } {
+  const dmg = clampVehicleDamage(damagePct);
+  if (dmg <= 0) return { cost: 0, targetDamage: 0, repairedPoints: 0 };
+  const repairedPoints = mode === 'partial' ? Math.min(dmg, Math.max(25, Math.round(dmg * 0.5))) : dmg;
+  const targetDamage = Math.max(0, Math.round((dmg - repairedPoints) * 10) / 10);
+  const clsMult = VEHICLE_CLASS_META[vehicle.vehicleClass ?? 'economy']?.fareMultiplier ?? 1.0;
+  // Balanced pricing: ~2.1..3.6 TL per damage point (full 100% repair on starter ~₺210, on VIP ~₺390; OSTİM -20%!)
+  const basePerPoint = 2.1 * Math.pow(clsMult, 1.35);
+  const discountMult = Math.max(0.65, 1 - discountPct / 100);
+  const cost = Math.max(20, Math.round(repairedPoints * basePerPoint * discountMult));
+  return { cost, targetDamage, repairedPoints };
+}
 
 export function getPropertyById(id: string | null | undefined): PropertyDef | null {
   if (!id) return null;
@@ -294,6 +961,8 @@ export function createDefaultBossState(career: CareerMode): BossCareerState {
     hiredDrivers: [],
     businessTotalNet: 0,
     claimedMilestones: [],
+    customPlates: {},
+    vehicleDamage: {},
   };
 }
 
@@ -327,6 +996,32 @@ export function hydrateBossState(career: CareerMode, raw?: Partial<BossCareerSta
         }))
     : [];
 
+  const prefix = career === 'taxi' ? 'taxi_' : 'tag_';
+  const customPlates: Record<string, CustomPlateRecord> = {};
+  if (raw.customPlates && typeof raw.customPlates === 'object') {
+    for (const [vid, rec] of Object.entries(raw.customPlates)) {
+      if (!vid.startsWith(prefix) || !rec || typeof rec.text !== 'string') continue;
+      const tier: CustomPlateTier =
+        rec.tier === 'premium' || rec.tier === 'custom' || rec.tier === 'standard' ? rec.tier : 'custom';
+      const cleaned = normalizePlateInput(rec.text);
+      if (cleaned.length >= 5) {
+        customPlates[vid] = {
+          text: cleaned,
+          tier,
+          accentHex: typeof rec.accentHex === 'string' ? rec.accentHex : PLATE_TIER_META[tier].accentHex,
+        };
+      }
+    }
+  }
+
+  const vehicleDamage: Record<string, number> = {};
+  if (raw.vehicleDamage && typeof raw.vehicleDamage === 'object') {
+    for (const [vid, dmg] of Object.entries(raw.vehicleDamage)) {
+      if (!vid.startsWith(prefix) || typeof dmg !== 'number' || !Number.isFinite(dmg)) continue;
+      vehicleDamage[vid] = clampVehicleDamage(dmg);
+    }
+  }
+
   return {
     ownedPropertyIds,
     rentedPropertyId,
@@ -347,6 +1042,8 @@ export function hydrateBossState(career: CareerMode, raw?: Partial<BossCareerSta
     claimedMilestones: Array.isArray(raw.claimedMilestones)
       ? Array.from(new Set(raw.claimedMilestones.filter((m) => typeof m === 'string')))
       : [],
+    customPlates,
+    vehicleDamage,
   };
 }
 

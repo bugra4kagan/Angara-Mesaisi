@@ -9,7 +9,7 @@ import { CareerMode, Difficulty, GameHudSnapshot, SessionMode, TagRideOffer } fr
 import { loadProfile, saveProfile, switchCareerProfile } from './systems/storage';
 import { cloudAccount } from './systems/cloudAccount';
 import { getVehicleById } from './data/vehicles';
-import { getPropertyById, hydrateBossState } from './data/bossProgression';
+import { getPropertyById, getVehicleDamage, hydrateBossState } from './data/bossProgression';
 import type { MapPropertyMarker } from './ui/mapRenderer';
 import { sound } from './systems/audio';
 import { exitNativeApp, initNativeBridge, isNativeApp } from './systems/nativeBridge';
@@ -256,6 +256,24 @@ function bootstrap(): void {
       if (!inGame || dialogueModal.isOpen()) return;
       sim.triggerNitro();
     },
+    onOpenRepairShop: () => {
+      if (!inGame) return;
+      const veh = sim.getActiveVehicle();
+      const boss = hydrateBossState(lastSessionConfig.career, profile.boss ?? profile.careers?.[lastSessionConfig.career]?.boss);
+      const dmg = getVehicleDamage(boss, veh.id);
+      const shop = latestHudSnap?.nearRepairShop ?? null;
+      modals.openRepairShopModal({
+        vehicle: veh,
+        damagePct: dmg,
+        money: profile.money,
+        isBreakdown: dmg >= 100,
+        shopName: shop?.name,
+        discountPct: shop?.discountPct ?? 0,
+        onRepair: (mode) => {
+          sim.repairActiveVehicle(mode, shop?.discountPct ?? 0);
+        },
+      });
+    },
   });
 
   const mainMenu = new MainMenu(
@@ -404,6 +422,21 @@ function bootstrap(): void {
     },
     onLandmarkDiscovered: (landmark, isNew) => {
       hud.showLandmarkDiscovery(landmark, isNew);
+    },
+    onVehicleBreakdown: (vehicle, damagePct) => {
+      resetAllTouchAndInputs();
+      const shop = latestHudSnap?.nearRepairShop ?? null;
+      modals.openRepairShopModal({
+        vehicle,
+        damagePct,
+        money: profile.money,
+        isBreakdown: true,
+        shopName: shop?.name,
+        discountPct: shop?.discountPct ?? 0,
+        onRepair: (mode) => {
+          sim.repairActiveVehicle(mode, shop?.discountPct ?? 0);
+        },
+      });
     },
   });
 
