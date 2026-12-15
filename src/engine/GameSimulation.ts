@@ -457,6 +457,11 @@ export class GameSimulation {
   private autoOpenCooldown = 0;
   private currentDialogueTurn = 0;
 
+  // Pre-allocated zero-GC per-frame render scratch structs (eliminates ~240 allocations/sec on mobile!)
+  private readonly tmpDest = { x: 0, z: 0, color: '#22d970' };
+  private readonly tmpRivalCar = { x: 0, z: 0, angle: 0, isTagRival: false };
+  private readonly tmpSafeZone = { x: 0, z: 0, radius: 14 };
+
   constructor(canvasHost: HTMLElement, profile: PlayerProfile, callbacks: SimulationCallbacks) {
     this.profile = profile;
     this.callbacks = callbacks;
@@ -2631,6 +2636,21 @@ export class GameSimulation {
     if (shouldRender3D) {
       if (simFrozen) this.lastPausedRenderMs = nowMs;
       const dest = this.getCurrentDestinationVisual();
+      let rivalCarObj: typeof this.tmpRivalCar | null = null;
+      let safeZoneObj: typeof this.tmpSafeZone | null = null;
+      if (this.rival) {
+        this.tmpRivalCar.x = this.rival.carX;
+        this.tmpRivalCar.z = this.rival.carZ;
+        this.tmpRivalCar.angle = this.rival.carAngle;
+        this.tmpRivalCar.isTagRival = Boolean(this.rival.isTagRival);
+        rivalCarObj = this.tmpRivalCar;
+        if (this.rival.kind !== 'taxi_catch_tag') {
+          this.tmpSafeZone.x = this.rival.safeZoneX;
+          this.tmpSafeZone.z = this.rival.safeZoneZ;
+          this.tmpSafeZone.radius = 14;
+          safeZoneObj = this.tmpSafeZone;
+        }
+      }
       this.renderer.render({
         dt,
         elapsedSec: this.elapsedSec,
@@ -2653,13 +2673,8 @@ export class GameSimulation {
         destination: dest,
         activeRoute: this.getActiveRoute(),
         routeColor: this.getCurrentRouteColor(),
-        rivalCar: this.rival
-          ? { x: this.rival.carX, z: this.rival.carZ, angle: this.rival.carAngle, isTagRival: this.rival.isTagRival }
-          : null,
-        safeZone:
-          this.rival && this.rival.kind !== 'taxi_catch_tag'
-            ? { x: this.rival.safeZoneX, z: this.rival.safeZoneZ, radius: 14 }
-            : null,
+        rivalCar: rivalCarObj,
+        safeZone: safeZoneObj,
         paused: simFrozen,
       });
     }
@@ -2672,7 +2687,7 @@ export class GameSimulation {
       this.callbacks.onMinimapTick?.(this.elapsedSec);
     }
 
-    if (nowMs - this.lastHudPush > 110) {
+    if (nowMs - this.lastHudPush > 135) {
       this.lastHudPush = nowMs;
       this.pushHudSnapshot();
     }
@@ -5685,13 +5700,22 @@ export class GameSimulation {
     if (this.activeRide) {
       if (this.activeRide.phase === 'going_to_pickup') {
         // TAG Pickup Location: GREEN marker!
-        return { x: this.activeRide.pickupX, z: this.activeRide.pickupZ, color: '#22d970' };
+        this.tmpDest.x = this.activeRide.pickupX;
+        this.tmpDest.z = this.activeRide.pickupZ;
+        this.tmpDest.color = '#22d970';
+        return this.tmpDest;
       }
       // Final Passenger Destination (both Taxi & TAG): RED marker!
-      return { x: this.activeRide.dropoffX, z: this.activeRide.dropoffZ, color: '#ff3b30' };
+      this.tmpDest.x = this.activeRide.dropoffX;
+      this.tmpDest.z = this.activeRide.dropoffZ;
+      this.tmpDest.color = '#ff3b30';
+      return this.tmpDest;
     }
     if (this.customNavTarget) {
-      return { x: this.customNavTarget.x, z: this.customNavTarget.z, color: '#2a8cff' };
+      this.tmpDest.x = this.customNavTarget.x;
+      this.tmpDest.z = this.customNavTarget.z;
+      this.tmpDest.color = '#2a8cff';
+      return this.tmpDest;
     }
     return null;
   }

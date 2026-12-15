@@ -133,6 +133,19 @@ const ROAD_CURB_BEVEL_MAT = new THREE.MeshLambertMaterial({
 });
 const POLE_MAT = new THREE.MeshLambertMaterial({ color: '#384152' });
 const TREE_TRUNK_MAT = new THREE.MeshLambertMaterial({ color: '#734d2c' });
+const PASSENGER_RING_GEO = new THREE.RingGeometry(1.75, 2.55, 24).rotateX(-Math.PI / 2);
+const PASSENGER_RING_GOLD_MAT = new THREE.MeshBasicMaterial({
+  color: '#f7c825',
+  side: THREE.DoubleSide,
+  transparent: true,
+  opacity: 0.92,
+});
+const PASSENGER_RING_PINK_MAT = new THREE.MeshBasicMaterial({
+  color: '#d633a8',
+  side: THREE.DoubleSide,
+  transparent: true,
+  opacity: 0.92,
+});
 const TREE_CROWN_BASE_HEX = ['#42a349', '#56b54e', '#348c40'];
 const TREE_CROWN_MATS = TREE_CROWN_BASE_HEX.map((c) => new THREE.MeshLambertMaterial({ color: c }));
 const CYPRESS_BASE_COLOR = new THREE.Color('#2b6e3f');
@@ -1391,8 +1404,12 @@ export class CityRenderer {
   private weatherParticlesGroup!: THREE.Group;
   private snowPoints!: THREE.Points;
   private snowPositions!: Float32Array;
-  private snowPhases!: Float32Array;
+  private snowDriftSin!: Float32Array;
+  private snowDriftCos!: Float32Array;
   private snowMat!: THREE.PointsMaterial;
+  private taxiBubbleMat!: THREE.SpriteMaterial;
+  private touristBadgeMat!: THREE.SpriteMaterial;
+  private vipBadgeMat!: THREE.SpriteMaterial;
   private rainPoints!: THREE.Points;
   private rainPositions!: Float32Array;
   private rainMat!: THREE.PointsMaterial;
@@ -1710,15 +1727,23 @@ export class CityRenderer {
     this.safeZoneBeacon.visible = false;
     this.scene.add(this.safeZoneBeacon);
 
+    // Shared waiting-passenger indicator sprite materials (eliminates per-passenger GPU material churn!)
+    this.taxiBubbleMat = new THREE.SpriteMaterial({ map: this.textures.taxiBubble, transparent: true });
+    this.touristBadgeMat = new THREE.SpriteMaterial({ map: this.textures.touristBadge, transparent: true });
+    this.vipBadgeMat = new THREE.SpriteMaterial({ map: this.textures.vipBadge, transparent: true });
+
     // Lightweight GPU 3D Weather Particle System (1 draw call for snow, 1 for rain — scaled by graphics quality!)
     this.weatherParticlesGroup = new THREE.Group();
     this.snowPositions = new Float32Array(this.maxSnowParticles * 3);
-    this.snowPhases = new Float32Array(this.maxSnowParticles);
+    this.snowDriftSin = new Float32Array(this.maxSnowParticles);
+    this.snowDriftCos = new Float32Array(this.maxSnowParticles);
     for (let i = 0; i < this.maxSnowParticles; i++) {
       this.snowPositions[i * 3] = (Math.random() - 0.5) * 140;
       this.snowPositions[i * 3 + 1] = Math.random() * 68;
       this.snowPositions[i * 3 + 2] = (Math.random() - 0.5) * 140;
-      this.snowPhases[i] = Math.random() * Math.PI * 2;
+      const phase = Math.random() * Math.PI * 2;
+      this.snowDriftSin[i] = Math.sin(phase);
+      this.snowDriftCos[i] = Math.cos(phase);
     }
     const snowGeo = new THREE.BufferGeometry();
     snowGeo.setAttribute('position', new THREE.BufferAttribute(this.snowPositions, 3));
@@ -2054,12 +2079,17 @@ export class CityRenderer {
     inst.instanceMatrix.needsUpdate = true;
     inst.computeBoundingSphere();
     inst.frustumCulled = true;
+    // Static chunk instances never move — disable per-frame matrix recomputation to save mobile CPU!
+    inst.matrixAutoUpdate = false;
+    inst.updateMatrix();
     group.add(inst);
     disposableInstanced.push(inst);
   }
 
   private buildChunkMesh(cx: number, cz: number, lod: 'high' | 'low', data: ChunkData | null): LoadedChunk {
     const group = new THREE.Group();
+    group.matrixAutoUpdate = false;
+    group.updateMatrix();
     const disposableGeos: THREE.BufferGeometry[] = [];
     const disposableMats: THREE.Material[] = [];
     const disposableInstanced: THREE.InstancedMesh[] = [];
@@ -3231,6 +3261,11 @@ export class CityRenderer {
         this.loadedLandmarks.set(lm.id, handle);
       } else if (existing && dist > UNLOAD_DIST) {
         this.scene.remove(existing.group);
+        existing.group.traverse((obj) => {
+          if (obj instanceof THREE.Mesh && obj.geometry && obj.geometry !== UNIT_BOX) {
+            obj.geometry.dispose();
+          }
+        });
         this.loadedLandmarks.delete(lm.id);
       }
     }
@@ -3538,10 +3573,9 @@ export class CityRenderer {
         const isTourist = Boolean(wp.archetype.isTourist);
         const isVip = Boolean(wp.archetype.isVip);
 
-        const ringColor = isTourist || isVip ? '#f7c825' : '#d633a8';
         const ring = new THREE.Mesh(
-          new THREE.RingGeometry(1.75, 2.55, 28).rotateX(-Math.PI / 2),
-          new THREE.MeshBasicMaterial({ color: ringColor, side: THREE.DoubleSide, transparent: true, opacity: 0.92 })
+          PASSENGER_RING_GEO,
+          isTourist || isVip ? PASSENGER_RING_GOLD_MAT : PASSENGER_RING_PINK_MAT
         );
         ring.position.y = 0.36;
         group.add(ring);
@@ -3562,19 +3596,14 @@ export class CityRenderer {
         sprite.position.y = 2.65;
         group.add(sprite);
 
-        const bubble = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.textures.taxiBubble, transparent: true }));
+        const bubble = new THREE.Sprite(this.taxiBubbleMat);
         bubble.scale.set(3.8, 1.6, 1);
         bubble.position.set(0.4, 5.45, 0);
         group.add(bubble);
 
         let badge: THREE.Sprite | undefined;
         if (isTourist || isVip) {
-          badge = new THREE.Sprite(
-            new THREE.SpriteMaterial({
-              map: isTourist ? this.textures.touristBadge : this.textures.vipBadge,
-              transparent: true,
-            })
-          );
+          badge = new THREE.Sprite(isTourist ? this.touristBadgeMat : this.vipBadgeMat);
           badge.scale.set(4.5, 1.6, 1);
           badge.position.set(0, 6.85, 0);
           group.add(badge);
@@ -3602,11 +3631,8 @@ export class CityRenderer {
     for (const [uid, vis] of this.passengerVisuals) {
       if (!active.has(uid)) {
         this.scene.remove(vis.group);
+        // Only dispose per-passenger sprite material; ring geometry & bubble/badge materials are shared!
         vis.sprite.material.dispose();
-        vis.bubble.material.dispose();
-        vis.badge?.material.dispose();
-        vis.ring.geometry.dispose();
-        if (vis.ring.material instanceof THREE.Material) vis.ring.material.dispose();
         this.passengerVisuals.delete(uid);
       }
     }
@@ -3750,16 +3776,24 @@ export class CityRenderer {
       this.snowMat.opacity = weather === 'snow_heavy' ? 0.95 : weather === 'snow_light' ? 0.82 : 0.52;
 
       if (!paused) {
+        // Compute only 2 trig calls per frame (instead of 1,040!) using sin(A+B) / cos(A+B) identities!
         const fallSpeed = weather === 'snow_heavy' ? 14.5 : 8.8;
         const windX = weather === 'snow_heavy' ? 5.2 : 2.2;
+        const sinT = Math.sin(elapsedSec * 1.6);
+        const cosT = Math.cos(elapsedSec * 1.6);
         const pos = this.snowPositions;
+        const dSin = this.snowDriftSin;
+        const dCos = this.snowDriftCos;
         for (let i = 0; i < activeCount; i++) {
           const i3 = i * 3;
-          const phase = this.snowPhases[i];
-          pos[i3] += (windX + Math.sin(elapsedSec * 1.8 + phase) * 2.4) * dt;
-          pos[i3 + 1] -= (fallSpeed + (i % 4) * 1.1) * dt;
-          pos[i3 + 2] += Math.cos(elapsedSec * 1.4 + phase) * 1.8 * dt;
-          if (pos[i3 + 1] < -2) pos[i3 + 1] = 64 + (i % 7);
+          const ps = dSin[i];
+          const pc = dCos[i];
+          const swayX = sinT * pc + cosT * ps;
+          const swayZ = cosT * pc - sinT * ps;
+          pos[i3] += (windX + swayX * 2.4) * dt;
+          pos[i3 + 1] -= (fallSpeed + (i & 3) * 1.1) * dt;
+          pos[i3 + 2] += swayZ * 1.8 * dt;
+          if (pos[i3 + 1] < -2) pos[i3 + 1] = 64 + (i & 7);
           if (pos[i3] > 70) pos[i3] -= 140;
           else if (pos[i3] < -70) pos[i3] += 140;
           if (pos[i3 + 2] > 70) pos[i3 + 2] -= 140;
@@ -3778,14 +3812,15 @@ export class CityRenderer {
       this.rainPoints.geometry.setDrawRange(0, activeRain);
       if (!paused) {
         const pos = this.rainPositions;
+        const dxRain = 6.2 * dt;
+        const dyRain = 46.0 * dt;
         for (let i = 0; i < activeRain; i++) {
           const i3 = i * 3;
-          pos[i3] += 6.2 * dt;
-          pos[i3 + 1] -= 46.0 * dt;
+          pos[i3] += dxRain;
+          pos[i3 + 1] -= dyRain;
           if (pos[i3 + 1] < -2) {
-            pos[i3 + 1] = 60 + (i % 6);
-            pos[i3] = (Math.random() - 0.5) * 125;
-            pos[i3 + 2] = (Math.random() - 0.5) * 125;
+            pos[i3 + 1] = 60 + (i & 7);
+            if (pos[i3] > 62.5) pos[i3] -= 125;
           }
         }
         (this.rainPoints.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;

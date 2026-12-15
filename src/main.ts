@@ -54,14 +54,18 @@ function bootstrap(): void {
   let inGame = false;
   let pendingUpdateReload = false;
 
-  // Unlock iOS Safari / Mobile Chrome Web Audio on first user interaction
-  const unlockAudioOnce = () => {
-    sound.unlock();
-    window.removeEventListener('pointerdown', unlockAudioOnce);
-    window.removeEventListener('touchstart', unlockAudioOnce);
+  // Unlock & recover iOS WKWebView / Safari / Android Web Audio reliably across gesture & interruption boundaries
+  let audioUnlockedOnce = false;
+  const ensureAudioReady = () => {
+    if (!audioUnlockedOnce) {
+      audioUnlockedOnce = true;
+      sound.unlock();
+    } else {
+      sound.resume();
+    }
   };
-  window.addEventListener('pointerdown', unlockAudioOnce, { passive: true });
-  window.addEventListener('touchstart', unlockAudioOnce, { passive: true });
+  window.addEventListener('pointerdown', ensureAudioReady, { passive: true });
+  window.addEventListener('touchstart', ensureAudioReady, { passive: true });
 
   // Register offline cache & auto-update Service Worker ONLY on web/PWA builds (disabled in native Android/iOS!)
   if (import.meta.env.PROD && !isNativeApp() && 'serviceWorker' in navigator) {
@@ -462,6 +466,17 @@ function bootstrap(): void {
   canvasHost.addEventListener('pointerup', endTouchDrag);
   canvasHost.addEventListener('pointercancel', endTouchDrag);
   canvasHost.addEventListener('lostpointercapture', endTouchDrag);
+  // Global pointer release guards prevent stuck touch sticks if finger leaves viewport or triggers iOS/Android edge gesture
+  window.addEventListener('pointerup', endTouchDrag, { passive: true });
+  window.addEventListener('pointercancel', endTouchDrag, { passive: true });
+  // Prevent iOS WKWebView elastic overscroll bounce during joystick touch steering
+  canvasHost.addEventListener(
+    'touchmove',
+    (e) => {
+      if (dragPointerId !== null) e.preventDefault();
+    },
+    { passive: false }
+  );
 
   // Screen interruption, app-switch, phone-call & mobile orientation stability
   window.addEventListener('blur', () => {
