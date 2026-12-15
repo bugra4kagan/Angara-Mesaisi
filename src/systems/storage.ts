@@ -1,4 +1,5 @@
 import {
+  BossCareerState,
   CareerMode,
   CareerSlotData,
   ExpenseLedger,
@@ -9,6 +10,7 @@ import {
   VehicleCustomizationState,
 } from '../types/game';
 import { computeTagLevel } from '../data/vehicles';
+import { createDefaultBossState, hydrateBossState } from '../data/bossProgression';
 import { getNativePlatform } from './nativeBridge';
 
 const STORAGE_KEY = 'angara_mesaisi_save_v3';
@@ -66,6 +68,7 @@ export function createDefaultCareerSlot(career: CareerMode): CareerSlotData {
     conversationMemory: {},
     storyProgress: {},
     customization: createDefaultCustomization(),
+    boss: createDefaultBossState(career),
     savedShift: null,
     highScores:
       career === 'taxi'
@@ -146,6 +149,7 @@ function hydrateCareerSlot(career: CareerMode, raw: Partial<CareerSlotData> | un
           )
         : createDefaultCustomization().ownedIds,
     },
+    boss: hydrateBossState(career, raw.boss),
     savedShift:
       raw.savedShift && raw.savedShift.career === career
         ? {
@@ -203,6 +207,7 @@ function applySlotToProfileView(profile: PlayerProfile, career: CareerMode): voi
     ...slot.customization,
     ownedIds: [...slot.customization.ownedIds],
   };
+  profile.boss = hydrateBossState(career, slot.boss);
   profile.savedShift = slot.savedShift ? { ...slot.savedShift } : null;
   profile.highScores = slot.highScores.map((h) => ({ ...h }));
 }
@@ -252,6 +257,7 @@ export function syncProfileToActiveCareer(profile: PlayerProfile): void {
     customization: profile.customization
       ? { ...profile.customization, ownedIds: [...profile.customization.ownedIds] }
       : createDefaultCustomization(),
+    boss: hydrateBossState(active, profile.boss ?? prevSlot.boss),
     savedShift:
       profile.savedShift && profile.savedShift.career === active
         ? { ...profile.savedShift }
@@ -303,6 +309,7 @@ export function createDefaultProfile(): PlayerProfile {
     conversationMemory: {},
     storyProgress: {},
     customization: createDefaultCustomization(),
+    boss: createDefaultBossState('taxi'),
     savedShift: null,
     careers: { taxi: taxiSlot, tag: tagSlot },
     highScores: taxiSlot.highScores.map((h) => ({ ...h })),
@@ -636,6 +643,15 @@ export function computeCareerProgressScore(slot: CareerSlotData | undefined): nu
   if (!slot) return 0;
   const storyChapters = Object.values(slot.storyProgress ?? {}).reduce((a, b) => a + b, 0);
   const memoryRides = Object.values(slot.conversationMemory ?? {}).reduce((a, m) => a + (m?.ridesCount ?? 0), 0);
+  const boss = slot.boss;
+  const bossScore = boss
+    ? (boss.ownedPropertyIds?.length ?? 0) * 520 +
+      (boss.ownsTaxiLicense ? 700 : 0) +
+      (boss.businessLevel ?? 0) * 480 +
+      (boss.hiredDrivers?.length ?? 0) * 240 +
+      (boss.extraGarageSlots ?? 0) * 160 +
+      (boss.claimedMilestones?.length ?? 0) * 140
+    : 0;
   return (
     slot.trips * 120 +
     slot.xp * 0.8 +
@@ -645,7 +661,8 @@ export function computeCareerProgressScore(slot: CareerSlotData | undefined): nu
     storyChapters * 300 +
     memoryRides * 35 +
     (slot.discoveredLandmarks?.length ?? 0) * 40 +
-    (slot.discoveredDistricts?.length ?? 0) * 25
+    (slot.discoveredDistricts?.length ?? 0) * 25 +
+    bossScore
   );
 }
 
@@ -684,7 +701,51 @@ function mergeConversationMemories(
   return out;
 }
 
-export function mergeCareerSlot(localSlot: CareerSlotData, cloudSlot: CareerSlotData): CareerSlotData {
+function mergeBossStates(
+  career: CareerMode,
+  primary: BossCareerState | undefined,
+  secondary: BossCareerState | undefined
+): BossCareerState {
+  const a = hydrateBossState(career, primary);
+  const b = hydrateBossState(career, secondary);
+  const ownedPropertyIds = Array.from(new Set([...a.ownedPropertyIds, ...b.ownedPropertyIds]));
+  const rentedCandidate = a.rentedPropertyId ?? b.rentedPropertyId;
+  const rentedPropertyId = rentedCandidate && !ownedPropertyIds.includes(rentedCandidate) ? rentedCandidate : null;
+  const homeCandidate = a.homePropertyId ?? b.homePropertyId;
+  const homePropertyId =
+    homeCandidate && (ownedPropertyIds.includes(homeCandidate) || rentedPropertyId === homeCandidate)
+      ? homeCandidate
+      : ownedPropertyIds[ownedPropertyIds.length - 1] ?? rentedPropertyId ?? null;
+
+  const driverMap = new Map(b.hiredDrivers.map((d) => [d.id, { ...d }]));
+  for (const d of a.hiredDrivers) {
+    const prev = driverMap.get(d.id);
+    driverMap.set(d.id, {
+      ...d,
+      totalEarned: Math.max(d.totalEarned, prev?.totalEarned ?? 0),
+    });
+  }
+  const mergedDrivers = Array.from(driverMap.values()).slice(0, 6);
+
+  return hydrateBossState(career, {
+    ownedPropertyIds,
+    rentedPropertyId,
+    homePropertyId,
+    extraGarageSlots: Math.max(a.extraGarageSlots, b.extraGarageSlots),
+    ownsTaxiLicense: career === 'taxi' && (a.ownsTaxiLicense || b.ownsTaxiLicense),
+    businessLevel: Math.max(a.businessLevel, b.businessLevel),
+    businessName: a.businessName || b.businessName,
+    hiredDrivers: mergedDrivers,
+    businessTotalNet: Math.max(a.businessTotalNet, b.businessTotalNet),
+    claimedMilestones: Array.from(new Set([...a.claimedMilestones, ...b.claimedMilestones])),
+  });
+}
+
+export function mergeCareerSlot(
+  localSlot: CareerSlotData,
+  cloudSlot: CareerSlotData,
+  career: CareerMode = localSlot.activeVehicle.startsWith('tag_') ? 'tag' : 'taxi'
+): CareerSlotData {
   const localScore = computeCareerProgressScore(localSlot);
   const cloudScore = computeCareerProgressScore(cloudSlot);
   const primary = localScore >= cloudScore ? localSlot : cloudSlot;
@@ -729,6 +790,7 @@ export function mergeCareerSlot(localSlot: CareerSlotData, cloudSlot: CareerSlot
       ...primary.customization,
       ownedIds: mergedOwnedCust,
     },
+    boss: mergeBossStates(career, primary.boss, secondary.boss),
     highScores: mergedHighScores,
   };
 }
@@ -740,8 +802,8 @@ export function mergeCareerSlot(localSlot: CareerSlotData, cloudSlot: CareerSlot
 export function mergeProfilesSmart(local: PlayerProfile, cloud: PlayerProfile): PlayerProfile {
   const localHyd = hydrateExternalProfile(local);
   const cloudHyd = hydrateExternalProfile(cloud);
-  const mergedTaxi = mergeCareerSlot(localHyd.careers!.taxi, cloudHyd.careers!.taxi);
-  const mergedTag = mergeCareerSlot(localHyd.careers!.tag, cloudHyd.careers!.tag);
+  const mergedTaxi = mergeCareerSlot(localHyd.careers!.taxi, cloudHyd.careers!.taxi, 'taxi');
+  const mergedTag = mergeCareerSlot(localHyd.careers!.tag, cloudHyd.careers!.tag, 'tag');
   const merged: PlayerProfile = {
     ...localHyd,
     careers: { taxi: mergedTaxi, tag: mergedTag },

@@ -3367,7 +3367,128 @@ dialog.comic-dialog::backdrop {
 .garage-top-tabs {
   width: 100%;
   display: grid;
-  grid-template-columns: 1fr 1.25fr;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.garage-top-tabs .seg-btn {
+  padding: 7px 4px;
+  font-size: 11px;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+}
+
+.boss-banner {
+  border: 2.5px solid var(--ink);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #fef9c3;
+  font-size: 12px;
+  font-weight: 800;
+  color: #1c1917;
+  box-shadow: 2px 2px 0 var(--ink);
+}
+
+.boss-summary-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  border: 2px solid var(--ink);
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: #f8fafc;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.dealer-preview-mini {
+  width: 96px;
+  height: 54px;
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  background: linear-gradient(180deg, #e2e8f0 0%, #cbd5e1 100%);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.dealer-preview-mini svg {
+  width: 92px;
+  height: 50px;
+  display: block;
+}
+
+.dealer-actions-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.boss-card {
+  border: 2.5px solid var(--ink);
+  border-radius: 8px;
+  padding: 10px 11px;
+  background: #ffffff;
+  box-shadow: 3px 3px 0 var(--ink);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.boss-card.is-owned-taxi {
+  background: #fffbeb;
+  border-left: 6px solid #f59e0b;
+}
+
+.boss-card.is-owned-tag {
+  background: #f0fdf4;
+  border-left: 6px solid #16a34a;
+}
+
+.boss-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.boss-pill {
+  display: inline-block;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1.5px solid var(--ink);
+  font-size: 10px;
+  font-weight: 900;
+  color: #ffffff;
+  vertical-align: middle;
+}
+
+.boss-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.boss-select {
+  border: 2px solid var(--ink);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 11px;
+  font-weight: 800;
+  background: #ffffff;
+  color: var(--ink);
+  max-width: 170px;
+}
+
+.stat-bars-4 {
+  grid-template-columns: repeat(4, 1fr);
 }
 
 .garage-preview-card {

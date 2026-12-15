@@ -46,13 +46,22 @@ import { RIVAL_PROFILES, RivalProfile } from '../data/rivals';
 import {
   TAG_CATEGORY_META,
   TAG_DAILY_MILESTONES,
+  VEHICLE_CLASS_META,
   canVehicleServeTagCategory,
   computeTagDriverTier,
   computeTagLevel,
   getVehicleById,
+  getVehicleClassRank,
 } from '../data/vehicles';
 import {
+  computeBusinessShiftSettlement,
+  getBusinessTiers,
+  getPropertyById,
+  hydrateBossState,
+} from '../data/bossProgression';
+import {
   ActiveRide,
+  BossCareerState,
   CareerMode,
   CustomNavTarget,
   DialogueChoice,
@@ -372,6 +381,7 @@ export class GameSimulation {
   // Operating expense timers (Taxi has Plate Rental + Stand Fee; TAG does NOT!)
   private lastPlateRentalHour = 5;
   private lastStandFeeHour = 5;
+  private lastBusinessHour = 9;
   private lastMaintenanceDist = 0;
 
   // Player vehicle physics (spawns on real Atatürk Bulvarı, Kızılay Meydanı!)
@@ -716,6 +726,7 @@ export class GameSimulation {
     const effectiveDifficulty = overrideDifficulty ?? saved.difficulty ?? 'medium';
     this.startSession(saved.career, saved.sessionMode, effectiveDifficulty, true);
     this.timeMinutes = Number.isFinite(saved.timeMinutes) ? saved.timeMinutes : 300;
+    this.lastBusinessHour = Math.floor(this.timeMinutes / 60);
     this.sessionEarned = saved.sessionEarned;
     this.sessionTips = saved.sessionTips ?? 0;
     this.sessionExpenses = { ...createEmptyLedger(), ...saved.sessionExpenses };
@@ -982,6 +993,7 @@ export class GameSimulation {
     this.refreshTagDemandZones(true);
     this.lastPlateRentalHour = 5;
     this.lastStandFeeHour = 5;
+    this.lastBusinessHour = Math.floor(this.timeMinutes / 60);
     this.lastMaintenanceDist = 0;
     this.nitroCharge = 100;
     this.nitroActive = false;
@@ -997,11 +1009,21 @@ export class GameSimulation {
     this.dialogueActive = false;
     this.paused = false;
 
-    // Start on real Atatürk Bulvarı in central Kızılay Meydanı (guaranteed clear of buildings & monuments!)
-    this.playerX = KIZILAY_START_POS.x;
-    this.playerZ = KIZILAY_START_POS.z;
+    // Start at player's owned/rented Ankara home if set; otherwise central Atatürk Bulvarı in Kızılay!
+    const boss = this.getBossState();
+    const homeProp = boss.homePropertyId ? getPropertyById(boss.homePropertyId) : undefined;
+    if (homeProp && !skipInitialSave && isInsideCompactFootprint(homeProp.x, homeProp.z)) {
+      const roadSnap = getNearestRoadSegment(homeProp.x, homeProp.z);
+      this.playerX = roadSnap.projX;
+      this.playerZ = roadSnap.projZ;
+      this.playerAngle = Math.atan2(roadSnap.edge.bx - roadSnap.edge.ax, roadSnap.edge.bz - roadSnap.edge.az);
+      this.callbacks.onToast(`🏠 ${homeProp.name} önünden mesaiye çıktın!`, 'gold');
+    } else {
+      this.playerX = KIZILAY_START_POS.x;
+      this.playerZ = KIZILAY_START_POS.z;
+      this.playerAngle = Math.PI; // Facing North along Atatürk Bulvarı toward Sıhhiye & Ulus!
+    }
     this.resolveBuildingCollisions();
-    this.playerAngle = Math.PI; // Facing North along Atatürk Bulvarı toward Sıhhiye & Ulus!
     this.playerSpeed = 0;
     this.playerSteer = 0;
     this.smoothThrottle = 0;
@@ -3052,12 +3074,14 @@ export class GameSimulation {
       this.recordExpense('fuel', fuelCost, 'Yakıt', '#ffffff');
     }
 
-    // Rebalanced periodic vehicle maintenance (-50% cost, zero duplicate deductions)
+    // Rebalanced periodic vehicle maintenance scaled by vehicle class (lightweight & fair)
     this.lastMaintenanceDist += moved;
     const maintDist = this.career === 'taxi' ? 430 : 510;
     if (this.lastMaintenanceDist >= maintDist) {
       this.lastMaintenanceDist = 0;
-      const maintCost = this.career === 'taxi' ? 11 : 7;
+      const baseMaint = this.career === 'taxi' ? 10 : 7;
+      const classFactor = Math.max(0.85, Math.min(2.1, (veh.maintenancePerKm ?? 5) / 5));
+      const maintCost = Math.round(baseMaint * classFactor);
       this.recordExpense('maintenance', maintCost, 'Bakım', '#ffd070');
       this.callbacks.onToast(`Araç periyodik bakımı yapıldı (-₺${maintCost}).`, 'dark');
     }
@@ -3672,15 +3696,19 @@ export class GameSimulation {
       }
     }
 
+    const activeVeh = this.getActiveVehicle();
+    const vehRank = getVehicleClassRank(activeVeh);
     const activeEventMission = this.missionKindFromActiveEvent();
+    const airportChance = 0.14 + (vehRank >= 3 ? 0.08 : vehRank >= 2 ? 0.04 : 0);
+    const hotelChance = 0.22 + (vehRank >= 3 ? 0.08 : vehRank >= 2 ? 0.04 : 0);
     const missionKind: MissionKind =
       storyPick?.chapter.missionKind ??
       forcedMission ??
       (activeEventMission && Math.random() < 0.45
         ? activeEventMission
-        : Math.random() < 0.14
+        : Math.random() < airportChance
         ? 'airport'
-        : Math.random() < 0.22
+        : Math.random() < hotelChance
         ? 'hotel'
         : 'standard');
 
@@ -3842,9 +3870,21 @@ export class GameSimulation {
         : missionKind === 'wedding' || missionKind === 'concert' || missionKind === 'holiday' || missionKind === 'hotel'
         ? 1.25
         : 1;
+    // Vehicle class & business tier gently boost fares for upgraded Luxury/VIP cars & established companies
+    const activeVehForFare = this.getActiveVehicle();
+    const vehClsMeta = VEHICLE_CLASS_META[activeVehForFare.vehicleClass ?? 'economy'];
+    const bossForFare = this.getBossState();
+    const bizTierForFare = getBusinessTiers(this.career)[Math.min(3, bossForFare.businessLevel)] ?? getBusinessTiers(this.career)[0];
+    const progressionMult = Math.min(1.42, vehClsMeta.fareMultiplier * (1 + bizTierForFare.fareBonusPct / 100));
     // Rebalanced +25% passenger fares so Taxi & TAG careers are genuinely rewarding and profitable!
     const estimatedFare = Math.round(
-      (52 + distanceKm * 43 * distDef.fareMultiplier) * eventMult * rushMult * weatherMult * touristMult * missionMult
+      (52 + distanceKm * 43 * distDef.fareMultiplier) *
+        eventMult *
+        rushMult *
+        weatherMult *
+        touristMult *
+        missionMult *
+        progressionMult
     );
 
     const autoMissionLabel =
@@ -5612,26 +5652,70 @@ export class GameSimulation {
     return 'akıcı';
   }
 
+  private getBossState(): BossCareerState {
+    if (!this.profile.boss) {
+      this.profile.boss = hydrateBossState(this.career, this.profile.careers?.[this.career]?.boss);
+    }
+    return this.profile.boss;
+  }
+
   private checkTimeAndExpenseEvents(prevMin: number, curMin: number): void {
     const prevHr = Math.floor(prevMin / 60);
     const curHr = Math.floor(curMin / 60);
     if (prevHr === curHr) return;
 
-    // Rebalanced Taxi recurring fees (-50% plate rental & stand fee, fair non-duplicate cadence; TAG pays ₺0!)
+    const boss = this.getBossState();
+
+    // Rebalanced Taxi recurring fees (-50% plate rental & stand fee; eliminated by owning 06 T License or Private Station!)
     if (this.career === 'taxi') {
       const hrDiffPlate = curHr >= this.lastPlateRentalHour ? curHr - this.lastPlateRentalHour : curHr + 24 - this.lastPlateRentalHour;
       if (hrDiffPlate >= 3) {
         this.lastPlateRentalHour = curHr;
-        const plateFee = this.difficulty === 'easy' ? 25 : this.difficulty === 'hard' ? 40 : 32;
-        this.recordExpense('plateRental', plateFee, 'Plaka Kirası', '#ff926b');
-        this.callbacks.onToast(`Taksi Vardiya Plaka Kirası ödendi (-₺${plateFee}).`, 'gold');
+        if (!boss.ownsTaxiLicense) {
+          const plateFee = this.difficulty === 'easy' ? 25 : this.difficulty === 'hard' ? 40 : 32;
+          this.recordExpense('plateRental', plateFee, 'Plaka Kirası', '#ff926b');
+          this.callbacks.onToast(`Taksi Vardiya Plaka Kirası ödendi (-₺${plateFee}).`, 'gold');
+        }
       }
       const hrDiffStand = curHr >= this.lastStandFeeHour ? curHr - this.lastStandFeeHour : curHr + 24 - this.lastStandFeeHour;
       if (hrDiffStand >= 4) {
         this.lastStandFeeHour = curHr;
-        const standFee = 15;
-        this.recordExpense('standFee', standFee, 'Durak Aidatı', '#ffad6b');
-        this.callbacks.onToast(`Niyazi Abi Durak Aidatı tahsil edildi (-₺${standFee}).`, 'dark');
+        if (boss.businessLevel < 1) {
+          const standFee = 15;
+          this.recordExpense('standFee', standFee, 'Durak Aidatı', '#ffad6b');
+          this.callbacks.onToast(`Niyazi Abi Durak Aidatı tahsil edildi (-₺${standFee}).`, 'dark');
+        }
+      }
+    }
+
+    // Active-shift-only NPC fleet settlement every 2 in-game shift hours (anti-inflation bounded payout!)
+    const hrDiffBiz = curHr >= this.lastBusinessHour ? curHr - this.lastBusinessHour : curHr + 24 - this.lastBusinessHour;
+    if (hrDiffBiz >= 2) {
+      this.lastBusinessHour = curHr;
+      const settlement = computeBusinessShiftSettlement(
+        this.career,
+        boss,
+        this.profile.unlockedVehicles,
+        this.getActiveVehicle().id
+      );
+      if (settlement.activeDrivers > 0 && settlement.net > 0) {
+        this.profile.money += settlement.net;
+        this.profile.totalEarned += settlement.net;
+        this.sessionEarned += settlement.net;
+        boss.businessTotalNet += settlement.net;
+        const perDriverShare = Math.round(settlement.net / settlement.activeDrivers);
+        for (const drv of boss.hiredDrivers) {
+          if (drv.assignedVehicleId !== this.getActiveVehicle().id) {
+            drv.totalEarned += perDriverShare;
+          }
+        }
+        saveProfile(this.profile);
+        this.callbacks.onProfileChanged(this.profile);
+        const bizLabel = this.career === 'taxi' ? 'Durak Filosu' : 'Şirket Filosu';
+        this.callbacks.onToast(
+          `🏢 ${bizLabel}: +₺${settlement.net} net (${settlement.activeDrivers} şoför · brüt ₺${settlement.gross})`,
+          'gold'
+        );
       }
     }
 
@@ -5676,6 +5760,22 @@ export class GameSimulation {
 
   private finishQuickDay(): void {
     this.paused = true;
+    const boss = this.getBossState();
+    const homeProp = boss.homePropertyId ? getPropertyById(boss.homePropertyId) : undefined;
+    if (homeProp && Math.hypot(this.playerX - homeProp.x, this.playerZ - homeProp.z) <= 90) {
+      this.profile.money += 40;
+      this.profile.totalEarned += 40;
+      this.sessionEarned += 40;
+      this.callbacks.onToast(`🏠 ${homeProp.name} önünde mesaiyi bitirdin (+₺40 dinlenme bonusu)!`, 'gold');
+    }
+    if (boss.rentedPropertyId && !boss.ownedPropertyIds.includes(boss.rentedPropertyId)) {
+      const rentProp = getPropertyById(boss.rentedPropertyId);
+      if (rentProp && rentProp.rentPerShift !== null && this.profile.money >= rentProp.rentPerShift) {
+        this.profile.money -= rentProp.rentPerShift;
+        this.callbacks.onToast(`🏠 Vardiya ev kirası ödendi (-₺${rentProp.rentPerShift}).`, 'dark');
+      }
+    }
+
     const summary = this.getShiftSummaryReport();
     const score = Math.max(0, summary.netProfit);
 

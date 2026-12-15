@@ -19,6 +19,15 @@ import {
 } from '../types/game';
 import type { OsmEdge, OsmPark, WorldBuilding } from '../data/ankaraMapData';
 
+export interface MapPropertyMarker {
+  id: string;
+  name: string;
+  x: number;
+  z: number;
+  isHome: boolean;
+  isRented: boolean;
+}
+
 export interface VectorMapRenderOptions {
   ctx: CanvasRenderingContext2D;
   width: number;
@@ -38,6 +47,7 @@ export interface VectorMapRenderOptions {
   customNavTarget?: CustomNavTarget | null;
   previewTarget?: CustomNavTarget | null;
   discoveredLandmarks: string[];
+  ownedProperties?: MapPropertyMarker[];
   rival?: RivalEncounter | null;
   elapsedSec?: number;
   headingUp?: boolean;
@@ -639,6 +649,7 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
     customNavTarget,
     previewTarget,
     discoveredLandmarks,
+    ownedProperties = [],
     rival,
     elapsedSec = 0,
     headingUp = mode === 'minimap',
@@ -890,6 +901,59 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
     ctx.beginPath();
     ctx.arc(sx, sy, rInner, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  // 7b. Player Owned / Rented Ankara Properties (crisp vector house marker!)
+  for (let i = 0; i < ownedProperties.length; i++) {
+    const prop = ownedProperties[i];
+    const sx = toScreenX(prop.x, prop.z);
+    const sy = toScreenY(prop.x, prop.z);
+    if (sx < -22 || sx > W + 22 || sy < -22 || sy > H + 22) continue;
+    const badgeFill = prop.isHome ? '#0f766e' : prop.isRented ? '#d97706' : '#1d4ed8';
+    const r = mode === 'minimap' ? 7.2 : 8.5;
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 1.6, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = badgeFill;
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Vector house silhouette inside badge (consistent on Android & iOS)
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(0, -4.4);
+    ctx.lineTo(4.6, -0.4);
+    ctx.lineTo(3.2, -0.4);
+    ctx.lineTo(3.2, 3.8);
+    ctx.lineTo(-3.2, 3.8);
+    ctx.lineTo(-3.2, -0.4);
+    ctx.lineTo(-4.6, -0.4);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    if (mode === 'fullmap') {
+      ctx.save();
+      ctx.font = 'italic 800 11.5px "Barlow Condensed", sans-serif';
+      const label = prop.isHome ? `EVİM: ${prop.name}` : prop.name;
+      const tw = ctx.measureText(label).width + 8;
+      if (tryReserveRect(sx, sy - 14, tw, 13)) {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+        ctx.strokeText(label, sx, sy - 14);
+        ctx.fillStyle = badgeFill;
+        ctx.fillText(label, sx, sy - 14);
+      }
+      ctx.restore();
+    }
   }
 
   // 8. Upright Active Passenger Pickup (GREEN) & Destination (RED) Teardrop Pins + Custom GPS Pin

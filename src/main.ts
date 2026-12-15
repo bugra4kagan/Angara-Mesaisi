@@ -9,6 +9,8 @@ import { CareerMode, Difficulty, GameHudSnapshot, SessionMode, TagRideOffer } fr
 import { loadProfile, saveProfile, switchCareerProfile } from './systems/storage';
 import { cloudAccount } from './systems/cloudAccount';
 import { getVehicleById } from './data/vehicles';
+import { getPropertyById, hydrateBossState } from './data/bossProgression';
+import type { MapPropertyMarker } from './ui/mapRenderer';
 import { sound } from './systems/audio';
 import { exitNativeApp, initNativeBridge, isNativeApp } from './systems/nativeBridge';
 import { GameSimulation } from './engine/GameSimulation';
@@ -122,6 +124,21 @@ function bootstrap(): void {
     },
   });
 
+  const getOwnedPropertiesForMap = (): MapPropertyMarker[] => {
+    const career = lastSessionConfig.career;
+    const boss = hydrateBossState(career, profile.boss ?? profile.careers?.[career]?.boss);
+    const out: MapPropertyMarker[] = [];
+    for (const id of boss.ownedPropertyIds) {
+      const p = getPropertyById(id);
+      if (p) out.push({ id: p.id, name: p.name, x: p.x, z: p.z, isHome: boss.homePropertyId === p.id, isRented: false });
+    }
+    if (boss.rentedPropertyId && !boss.ownedPropertyIds.includes(boss.rentedPropertyId)) {
+      const rp = getPropertyById(boss.rentedPropertyId);
+      if (rp) out.push({ id: rp.id, name: rp.name, x: rp.x, z: rp.z, isHome: boss.homePropertyId === rp.id, isRented: true });
+    }
+    return out;
+  };
+
   const openFullMap = () => {
     if (!inGame || dialogueModal.isOpen()) return;
     sim.setPaused(true);
@@ -136,6 +153,7 @@ function bootstrap(): void {
       routeColor: sim.getCurrentRouteColor(),
       customNavTarget: sim.customNavTarget,
       discoveredLandmarks: profile.discoveredLandmarks,
+      ownedProperties: getOwnedPropertiesForMap(),
       rival: sim.rival,
     });
   };
@@ -327,6 +345,7 @@ function bootstrap(): void {
       activeRoute: sim.getActiveRoute(),
       customNavTarget: sim.customNavTarget,
       discoveredLandmarks: profile.discoveredLandmarks,
+      ownedProperties: getOwnedPropertiesForMap(),
       rival: sim.rival,
       elapsedSec,
     });

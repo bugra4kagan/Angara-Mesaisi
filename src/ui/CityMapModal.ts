@@ -19,7 +19,7 @@ import {
   RivalEncounter,
   WaitingPassenger,
 } from '../types/game';
-import { renderAnkaraVectorMap } from './mapRenderer';
+import { MapPropertyMarker, renderAnkaraVectorMap } from './mapRenderer';
 import { sound } from '../systems/audio';
 import { formatTurkishEta } from '../systems/gpsNavigation';
 
@@ -34,6 +34,7 @@ export interface CityMapState {
   routeColor: string;
   customNavTarget: CustomNavTarget | null;
   discoveredLandmarks: string[];
+  ownedProperties?: MapPropertyMarker[];
   rival?: RivalEncounter | null;
 }
 
@@ -178,7 +179,8 @@ export class CityMapModal {
       '<span><i style="background:#1a73e8"></i>Rota</span>' +
       '<span><i style="background:#16a34a"></i>Alım</span>' +
       '<span><i style="background:#ea4335"></i>Hedef</span>' +
-      '<span><i style="background:#d97706"></i>Simge</span>';
+      '<span><i style="background:#d97706"></i>Simge</span>' +
+      '<span><i style="background:#0f766e"></i>Evim</span>';
     canvasWrap.appendChild(legend);
 
     // Quick-jump tabs (Core Landmarks | Core Districts)
@@ -557,6 +559,7 @@ export class CityMapModal {
       customNavTarget: this.state.customNavTarget,
       previewTarget: this.previewTarget,
       discoveredLandmarks: this.state.discoveredLandmarks,
+      ownedProperties: this.state.ownedProperties ?? [],
       rival: this.state.rival ?? null,
       elapsedSec: performance.now() * 0.001,
     });

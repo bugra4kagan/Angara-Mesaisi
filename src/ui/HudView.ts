@@ -15,7 +15,7 @@ import {
   WeatherMood,
 } from '../types/game';
 import { renderPixelIconHtml } from '../art/pixelIcons';
-import { renderAnkaraVectorMap } from './mapRenderer';
+import { MapPropertyMarker, renderAnkaraVectorMap } from './mapRenderer';
 import { sumLedger } from '../systems/storage';
 import { sound } from '../systems/audio';
 
@@ -95,6 +95,7 @@ export class HudView {
     activeRoute: NavRoutePoint[];
     customNavTarget: CustomNavTarget | null;
     discoveredLandmarks: string[];
+    ownedProperties: MapPropertyMarker[];
     rival: RivalEncounter | null;
     elapsedSec: number;
   } | null = null;
@@ -863,12 +864,14 @@ export class HudView {
     activeRoute: NavRoutePoint[];
     customNavTarget?: CustomNavTarget | null;
     discoveredLandmarks: string[];
+    ownedProperties?: MapPropertyMarker[];
     rival: RivalEncounter | null;
     elapsedSec?: number;
   }): void {
     const normalized = {
       ...params,
       customNavTarget: params.customNavTarget ?? null,
+      ownedProperties: params.ownedProperties ?? [],
       elapsedSec: params.elapsedSec ?? 0,
     };
     this.lastMinimapParams = normalized;
@@ -935,6 +938,7 @@ export class HudView {
       activeRoute: params.activeRoute,
       customNavTarget: normalized.customNavTarget,
       discoveredLandmarks: params.discoveredLandmarks,
+      ownedProperties: normalized.ownedProperties,
       rival: params.rival,
       elapsedSec: normalized.elapsedSec,
     });

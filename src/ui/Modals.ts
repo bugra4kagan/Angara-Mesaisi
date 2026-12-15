@@ -4,11 +4,27 @@ import { PASSENGER_STORYLINES } from '../data/storylines';
 import { RivalProfile } from '../data/rivals';
 import {
   TAG_CATEGORY_META,
+  VEHICLE_CLASS_META,
   VEHICLES,
   computeTagDriverTier,
   computeTagLevel,
   getVehicleById,
+  getVehicleResaleValue,
 } from '../data/vehicles';
+import {
+  ANKARA_PROPERTIES,
+  BOSS_MILESTONES,
+  NPC_DRIVER_ROSTER,
+  TAXI_LICENSE_PRICE,
+  claimEligibleBossMilestones,
+  computeBusinessShiftSettlement,
+  computeGarageCapacity,
+  getAvailableFleetVehicles,
+  getBusinessTiers,
+  getNextGarageUpgradeCost,
+  getPropertyById,
+  hydrateBossState,
+} from '../data/bossProgression';
 import { DaySummaryReport } from '../engine/GameSimulation';
 import {
   AuthProviderId,
@@ -763,15 +779,19 @@ export class ModalManager {
     this.show(dialog);
   }
 
-  // ==================== 2. MAĞAZA & GARAJ ÖZELLEŞTİRME (Sarı Taksi & TAG Araçları) ====================
+  // ==================== 2. MAĞAZA: GALERİ · ÖZELLEŞTİR · EMLAK · İŞLETME ====================
   openStore(profile: PlayerProfile, onUpdateProfile: (p: PlayerProfile) => void): void {
     const { dialog, body, footer } = this.storeDlg;
     if (!profile.customization) profile.customization = createDefaultCustomization();
+    const initialCareer = profile.preferredCareer ?? 'taxi';
+    profile.boss = hydrateBossState(initialCareer, profile.boss ?? profile.careers?.[initialCareer]?.boss);
 
-    let activeTab: 'vehicles' | 'garage' = 'vehicles';
+    let activeTab: 'vehicles' | 'garage' | 'property' | 'business' = 'vehicles';
     let activeSlot: CustomSlot = 'rim';
-    let previewCareer: CareerMode = profile.preferredCareer ?? 'taxi';
+    let previewCareer: CareerMode = initialCareer;
     let previewOverride: Partial<VehicleCustomizationState> = {};
+    let noticeBanner = '';
+    const selectedHireVehicle: Record<string, string> = {};
 
     const slotMeta: Array<{ slot: CustomSlot; label: string; field: keyof Omit<VehicleCustomizationState, 'ownedIds'> }> = [
       { slot: 'rim', label: 'JANT', field: 'equippedRim' },
@@ -781,54 +801,102 @@ export class ModalManager {
       { slot: 'accessory', label: 'AKSESUAR', field: 'equippedAccessory' },
     ];
 
+    const categoryLabels: Record<string, { label: string; color: string }> = {
+      apartment: { label: 'DAİRE', color: '#475569' },
+      luxury_apartment: { label: 'LÜKS DAİRE', color: '#2563eb' },
+      residence: { label: 'REZİDANS', color: '#7c3aed' },
+      villa: { label: 'VİLLA', color: '#b45309' },
+    };
+
+    const commitProfile = (bannerMsg?: string) => {
+      const career = profile.preferredCareer ?? 'taxi';
+      const boss = hydrateBossState(career, profile.boss);
+      profile.boss = boss;
+      const ms = claimEligibleBossMilestones(career, boss, profile.unlockedVehicles);
+      if (ms.totalReward > 0) {
+        profile.money += ms.totalReward;
+        profile.totalEarned += ms.totalReward;
+        const names = ms.newlyClaimed.map((m) => m.title).join(', ');
+        noticeBanner = `🏆 Kariyer Hedefi: ${names} (+₺${ms.totalReward})!`;
+        sound.playCash();
+      } else if (bannerMsg) {
+        noticeBanner = bannerMsg;
+      }
+      onUpdateProfile({
+        ...profile,
+        boss: {
+          ...boss,
+          ownedPropertyIds: [...boss.ownedPropertyIds],
+          hiredDrivers: boss.hiredDrivers.map((d) => ({ ...d })),
+          claimedMilestones: [...boss.claimedMilestones],
+        },
+      });
+    };
+
     const render = () => {
       body.replaceChildren();
       footer.replaceChildren();
 
       const activeCareer = profile.preferredCareer ?? 'taxi';
+      const boss = hydrateBossState(activeCareer, profile.boss);
+      profile.boss = boss;
+      const prefix = activeCareer === 'taxi' ? 'taxi_' : 'tag_';
+      const careerOwnedVehIds = Array.from(new Set(profile.unlockedVehicles.filter((id) => id.startsWith(prefix))));
+      const garageCap = computeGarageCapacity(boss);
+      const nextGarageCost = getNextGarageUpgradeCost(boss);
+      const isTag = activeCareer === 'tag';
+      const ownedCardCls = isTag ? 'is-owned-tag' : 'is-owned-taxi';
+
       const wallet = document.createElement('div');
       wallet.className = 'settings-box';
       wallet.style.flexDirection = 'row';
       wallet.style.justifyContent = 'space-between';
       wallet.style.alignItems = 'center';
+      wallet.style.borderLeft = `6px solid ${isTag ? '#16a34a' : '#f59e0b'}`;
       const wLeft = document.createElement('span');
-      wLeft.style.fontWeight = '800';
-      wLeft.textContent = `${activeCareer === 'taxi' ? '06 TAKSİ' : 'TAG'} Kasa: ₺${Math.round(profile.money)}`;
+      wLeft.style.fontWeight = '900';
+      wLeft.textContent = `${isTag ? 'TAG' : '06 TAKSİ'} Kasa: ₺${Math.round(profile.money).toLocaleString('tr-TR')}`;
       const wRight = document.createElement('span');
       wRight.style.fontWeight = '800';
-      if (activeCareer === 'tag') {
+      if (isTag) {
         const tier = computeTagDriverTier(profile.tagTrips ?? 0, profile.tagReputation ?? 4.7, profile.xp ?? 0);
         wRight.textContent = `${tier.label} · Sv.${computeTagLevel(profile.xp).level}`;
         wRight.style.color = tier.badgeColor;
       } else {
-        wRight.textContent = `Seviye ${computeTagLevel(profile.xp).level}`;
+        wRight.textContent = `Sv.${computeTagLevel(profile.xp).level} · Garaj ${careerOwnedVehIds.length}/${garageCap}`;
       }
       wallet.append(wLeft, wRight);
       body.appendChild(wallet);
 
-      // Top Mode Tabs: ARAÇLAR | GARAJ ÖZELLEŞTİRME
+      if (noticeBanner) {
+        const bn = document.createElement('div');
+        bn.className = 'boss-banner';
+        bn.textContent = noticeBanner;
+        body.appendChild(bn);
+      }
+
+      // Top Mode Tabs: GALERİ | ÖZELLEŞTİR | EMLAK | İŞLETME
       const mainTabs = document.createElement('div');
       mainTabs.className = 'segmented-group garage-top-tabs';
-      const vehTabBtn = document.createElement('button');
-      vehTabBtn.type = 'button';
-      vehTabBtn.className = `seg-btn ${activeTab === 'vehicles' ? 'is-active' : ''}`;
-      vehTabBtn.textContent = 'ARAÇLAR';
-      vehTabBtn.addEventListener('click', () => {
-        sound.playClick();
-        activeTab = 'vehicles';
-        render();
-      });
-      const garTabBtn = document.createElement('button');
-      garTabBtn.type = 'button';
-      garTabBtn.className = `seg-btn ${activeTab === 'garage' ? 'is-active' : ''}`;
-      garTabBtn.textContent = 'GARAJ ÖZELLEŞTİRME';
-      garTabBtn.addEventListener('click', () => {
-        sound.playClick();
-        activeTab = 'garage';
-        previewOverride = {};
-        render();
-      });
-      mainTabs.append(vehTabBtn, garTabBtn);
+      const tabsDef: Array<{ id: typeof activeTab; label: string }> = [
+        { id: 'vehicles', label: 'GALERİ' },
+        { id: 'garage', label: 'ÖZELLEŞTİR' },
+        { id: 'property', label: 'EMLAK' },
+        { id: 'business', label: 'İŞLETME' },
+      ];
+      for (const td of tabsDef) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `seg-btn ${activeTab === td.id ? 'is-active' : ''}`;
+        btn.textContent = td.label;
+        btn.addEventListener('click', () => {
+          sound.playClick();
+          activeTab = td.id;
+          previewOverride = {};
+          render();
+        });
+        mainTabs.appendChild(btn);
+      }
       body.appendChild(mainTabs);
 
       if (activeTab === 'garage') {
@@ -965,11 +1033,495 @@ export class ModalManager {
           partsGrid.appendChild(card);
         }
         body.appendChild(partsGrid);
+      } else if (activeTab === 'property') {
+        // ==================== EMLAK & KONUTLAR ====================
+        const homeProp = boss.homePropertyId ? getPropertyById(boss.homePropertyId) : null;
+        const propBar = document.createElement('div');
+        propBar.className = 'boss-summary-bar';
+        const pInfo = document.createElement('span');
+        pInfo.textContent = homeProp
+          ? `🏠 Aktif Ev: ${homeProp.name} (${getDistrictById(homeProp.district).name}) · Garaj ${careerOwnedVehIds.length}/${garageCap}`
+          : `🏠 Aktif Ev: Yok (Kızılay başlangıç) · Garaj ${careerOwnedVehIds.length}/${garageCap}`;
+        propBar.appendChild(pInfo);
+
+        if (nextGarageCost !== null) {
+          const gBtn = document.createElement('button');
+          gBtn.type = 'button';
+          const canG = profile.money >= nextGarageCost;
+          gBtn.className = `comic-btn ${canG ? 'comic-btn--success' : ''}`;
+          gBtn.style.padding = '5px 10px';
+          gBtn.style.fontSize = '11px';
+          gBtn.textContent = `+1 Garaj Slotu · ₺${nextGarageCost}`;
+          gBtn.disabled = !canG;
+          gBtn.addEventListener('click', () => {
+            if (!canG) return;
+            sound.playCash();
+            profile.money -= nextGarageCost;
+            boss.extraGarageSlots += 1;
+            commitProfile(`🚗 Garaj kapasitesi +1 arttırıldı (Yeni kapasite: ${computeGarageCapacity(boss)} araç)!`);
+            render();
+          });
+          propBar.appendChild(gBtn);
+        }
+        body.appendChild(propBar);
+
+        const propHint = document.createElement('p');
+        propHint.style.margin = '0';
+        propHint.style.fontSize = '11.5px';
+        propHint.style.fontWeight = '700';
+        propHint.style.color = '#334155';
+        propHint.textContent =
+          'Kiraladığın veya satın aldığın konutlar Ankara haritasında 🏠 simgesiyle görünür; mesaiye evinden başlayıp evinde bitirebilirsin.';
+        body.appendChild(propHint);
+
+        for (const prop of ANKARA_PROPERTIES) {
+          const isOwned = boss.ownedPropertyIds.includes(prop.id);
+          const isRented = !isOwned && boss.rentedPropertyId === prop.id;
+          const isHome = boss.homePropertyId === prop.id;
+          const cMeta = categoryLabels[prop.category] ?? categoryLabels.apartment;
+
+          const card = document.createElement('div');
+          card.className = `boss-card ${isOwned || isRented ? ownedCardCls : ''}`;
+
+          const head = document.createElement('div');
+          head.className = 'boss-card-head';
+          const left = document.createElement('div');
+          const title = document.createElement('div');
+          title.style.fontWeight = '900';
+          title.style.fontSize = '14px';
+          title.textContent = `🏠 ${prop.name}`;
+          const metaRow = document.createElement('div');
+          metaRow.style.marginTop = '3px';
+          metaRow.style.display = 'flex';
+          metaRow.style.flexWrap = 'wrap';
+          metaRow.style.gap = '5px';
+          metaRow.style.alignItems = 'center';
+
+          const catPill = document.createElement('span');
+          catPill.className = 'boss-pill';
+          catPill.style.background = cMeta.color;
+          catPill.textContent = cMeta.label;
+          const distSpan = document.createElement('span');
+          distSpan.style.fontSize = '11px';
+          distSpan.style.fontWeight = '800';
+          distSpan.textContent = `${getDistrictById(prop.district).name} · Garaj +${prop.garageBonus}`;
+          metaRow.append(catPill, distSpan);
+          if (isHome) {
+            const hPill = document.createElement('span');
+            hPill.className = 'boss-pill';
+            hPill.style.background = '#16a34a';
+            hPill.textContent = 'AKTİF EVİN';
+            metaRow.appendChild(hPill);
+          } else if (isOwned) {
+            const oPill = document.createElement('span');
+            oPill.className = 'boss-pill';
+            oPill.style.background = '#0f172a';
+            oPill.textContent = 'TAPULU';
+            metaRow.appendChild(oPill);
+          } else if (isRented) {
+            const rPill = document.createElement('span');
+            rPill.className = 'boss-pill';
+            rPill.style.background = '#d97706';
+            rPill.textContent = 'KİRALIK';
+            metaRow.appendChild(rPill);
+          }
+          left.append(title, metaRow);
+          head.appendChild(left);
+
+          const desc = document.createElement('p');
+          desc.style.margin = '0';
+          desc.style.fontSize = '12px';
+          desc.style.fontWeight = '600';
+          desc.textContent = prop.description;
+
+          const btnRow = document.createElement('div');
+          btnRow.className = 'boss-btn-row';
+
+          if (!isOwned) {
+            const canBuy = profile.money >= prop.buyPrice;
+            const buyBtn = document.createElement('button');
+            buyBtn.type = 'button';
+            buyBtn.className = `comic-btn ${canBuy ? 'comic-btn--success' : ''}`;
+            buyBtn.style.padding = '6px 11px';
+            buyBtn.style.fontSize = '11.5px';
+            buyBtn.textContent = `SATIN AL · ₺${prop.buyPrice.toLocaleString('tr-TR')}`;
+            buyBtn.disabled = !canBuy;
+            buyBtn.addEventListener('click', () => {
+              if (!canBuy) return;
+              sound.playCash();
+              profile.money -= prop.buyPrice;
+              boss.ownedPropertyIds.push(prop.id);
+              if (boss.rentedPropertyId === prop.id) boss.rentedPropertyId = null;
+              boss.homePropertyId = prop.id;
+              commitProfile(`🏠 ${prop.name} satın alındı ve aktif evin yapıldı!`);
+              render();
+            });
+            btnRow.appendChild(buyBtn);
+
+            if (!isRented && prop.rentPerShift !== null) {
+              const rentFee = prop.rentPerShift;
+              const canRent = profile.money >= rentFee;
+              const rentBtn = document.createElement('button');
+              rentBtn.type = 'button';
+              rentBtn.className = `comic-btn ${canRent ? 'comic-btn--yellow' : ''}`;
+              rentBtn.style.padding = '6px 11px';
+              rentBtn.style.fontSize = '11.5px';
+              rentBtn.textContent = `KİRALA · ₺${rentFee}/vardiya`;
+              rentBtn.disabled = !canRent;
+              rentBtn.addEventListener('click', () => {
+                if (!canRent) return;
+                sound.playCash();
+                profile.money -= rentFee;
+                boss.rentedPropertyId = prop.id;
+                boss.homePropertyId = prop.id;
+                commitProfile(`🔑 ${prop.name} kiralandı (₺${rentFee}/vardiya)!`);
+                render();
+              });
+              btnRow.appendChild(rentBtn);
+            } else if (isRented) {
+              const cancelBtn = document.createElement('button');
+              cancelBtn.type = 'button';
+              cancelBtn.className = 'comic-btn';
+              cancelBtn.style.padding = '6px 10px';
+              cancelBtn.style.fontSize = '11px';
+              cancelBtn.textContent = 'KİRAYI BİTİR';
+              cancelBtn.addEventListener('click', () => {
+                sound.playClick();
+                boss.rentedPropertyId = null;
+                if (boss.homePropertyId === prop.id) {
+                  boss.homePropertyId = boss.ownedPropertyIds[boss.ownedPropertyIds.length - 1] ?? null;
+                }
+                commitProfile(`Kiralık sözleşmesi sonlandırıldı.`);
+                render();
+              });
+              btnRow.appendChild(cancelBtn);
+            }
+          }
+
+          if ((isOwned || isRented) && !isHome) {
+            const setHomeBtn = document.createElement('button');
+            setHomeBtn.type = 'button';
+            setHomeBtn.className = 'comic-btn comic-btn--yellow';
+            setHomeBtn.style.padding = '6px 11px';
+            setHomeBtn.style.fontSize = '11.5px';
+            setHomeBtn.textContent = 'EVİM YAP';
+            setHomeBtn.addEventListener('click', () => {
+              sound.playClick();
+              boss.homePropertyId = prop.id;
+              commitProfile(`🏠 Aktif evin ${prop.name} olarak güncellendi.`);
+              render();
+            });
+            btnRow.appendChild(setHomeBtn);
+          }
+
+          card.append(head, desc, btnRow);
+          body.appendChild(card);
+        }
+      } else if (activeTab === 'business') {
+        // ==================== İŞLETME & FİLO YÖNETİMİ (TAKSİ DURAĞI vs TAG ŞİRKETİ) ====================
+        const tiers = getBusinessTiers(activeCareer);
+        const curTier = tiers[Math.min(3, boss.businessLevel)] ?? tiers[0];
+        const nextTier = boss.businessLevel < 3 ? tiers[boss.businessLevel + 1] : null;
+        const activeVehId = isTag ? profile.activeTagVehicle : profile.activeTaxiVehicle;
+        const settlementPreview = computeBusinessShiftSettlement(
+          activeCareer,
+          boss,
+          profile.unlockedVehicles,
+          activeVehId
+        );
+
+        // 1. Taxi-exclusive: 06 T Taksi Plakası satın alma
+        if (!isTag) {
+          const licCard = document.createElement('div');
+          licCard.className = `boss-card ${boss.ownsTaxiLicense ? 'is-owned-taxi' : ''}`;
+          const lh = document.createElement('div');
+          lh.className = 'boss-card-head';
+          const lInfo = document.createElement('div');
+          lInfo.innerHTML = `<div style="font-weight:900;font-size:14px;">🪪 06 T Ticari Taksi Plakası</div>
+            <div style="font-size:11.5px;font-weight:700;color:#334155;margin-top:2px;">
+              ${
+                boss.ownsTaxiLicense
+                  ? 'Plakan kendi adına kayıtlı! Vardiya Plaka Kirası kalıcı olarak ₺0.'
+                  : 'Kendi kurgusal 06 T plakanı al; her 3 saatte kesilen Plaka Kirasından tamamen kurtul!'
+              }
+            </div>`;
+          const lBtn = document.createElement('button');
+          lBtn.type = 'button';
+          if (boss.ownsTaxiLicense) {
+            lBtn.className = 'comic-btn comic-btn--dark';
+            lBtn.style.padding = '6px 11px';
+            lBtn.textContent = 'SAHİBİSİN';
+            lBtn.disabled = true;
+          } else {
+            const canLic = profile.money >= TAXI_LICENSE_PRICE;
+            lBtn.className = `comic-btn ${canLic ? 'comic-btn--success' : ''}`;
+            lBtn.style.padding = '6px 11px';
+            lBtn.textContent = `₺${TAXI_LICENSE_PRICE.toLocaleString('tr-TR')}`;
+            lBtn.disabled = !canLic;
+            lBtn.addEventListener('click', () => {
+              if (!canLic) return;
+              sound.playCash();
+              profile.money -= TAXI_LICENSE_PRICE;
+              boss.ownsTaxiLicense = true;
+              commitProfile('🪪 06 T Ticari Taksi Plakası senin oldu! Artık Plaka Kirası ödemiyorsun.');
+              render();
+            });
+          }
+          lh.append(lInfo, lBtn);
+          licCard.appendChild(lh);
+          body.appendChild(licCard);
+        }
+
+        // 2. Private Taxi Station (Taxi) OR Private Mobility Company (TAG)
+        const bizCard = document.createElement('div');
+        bizCard.className = `boss-card ${boss.businessLevel > 0 ? ownedCardCls : ''}`;
+        const bh = document.createElement('div');
+        bh.className = 'boss-card-head';
+        const bLeft = document.createElement('div');
+        bLeft.innerHTML = `<div style="font-weight:900;font-size:14px;">${isTag ? '🏢 TAG Özel Ulaşım Şirketi' : '🚕 Özel Taksi Durağı'} · Sv.${boss.businessLevel}/3</div>
+          <div style="font-size:12px;font-weight:800;color:#0f172a;margin-top:2px;">${curTier.title}</div>
+          <div style="font-size:11.5px;font-weight:600;color:#334155;margin-top:2px;">${curTier.description}</div>`;
+        bh.appendChild(bLeft);
+
+        if (nextTier) {
+          const canUp = profile.money >= nextTier.price;
+          const upBtn = document.createElement('button');
+          upBtn.type = 'button';
+          upBtn.className = `comic-btn ${canUp ? 'comic-btn--success' : ''}`;
+          upBtn.style.padding = '6px 11px';
+          upBtn.style.fontSize = '11.5px';
+          upBtn.textContent = `YÜKSELT · ₺${nextTier.price.toLocaleString('tr-TR')}`;
+          upBtn.disabled = !canUp;
+          upBtn.addEventListener('click', () => {
+            if (!canUp) return;
+            sound.playCash();
+            profile.money -= nextTier.price;
+            boss.businessLevel = nextTier.level;
+            boss.businessName = nextTier.title;
+            commitProfile(`🏢 ${nextTier.title} kuruldu (Şoför kapasitesi: ${nextTier.driverCapacity})!`);
+            render();
+          });
+          bh.appendChild(upBtn);
+        } else {
+          const maxB = document.createElement('span');
+          maxB.className = 'boss-pill';
+          maxB.style.background = isTag ? '#16a34a' : '#d97706';
+          maxB.textContent = 'ZİRVE SEVİYE';
+          bh.appendChild(maxB);
+        }
+        bizCard.appendChild(bh);
+
+        if (nextTier) {
+          const nextHint = document.createElement('div');
+          nextHint.style.fontSize = '11px';
+          nextHint.style.fontWeight = '700';
+          nextHint.style.color = '#475569';
+          nextHint.textContent = `Sonraki Seviye (${nextTier.title}): ${nextTier.description}`;
+          bizCard.appendChild(nextHint);
+        }
+
+        const revBox = document.createElement('div');
+        revBox.className = 'boss-summary-bar';
+        revBox.innerHTML = `<span>📊 Aktif 2 Saatlik Filo Neti: <strong style="color:#15803d;">+₺${settlementPreview.net}</strong> (Brüt ₺${settlementPreview.gross} · Maaş -₺${settlementPreview.salaries} · Bakım -₺${settlementPreview.maintenance})</span>
+          <span>Toplam Filo Geliri: ₺${Math.round(boss.businessTotalNet).toLocaleString('tr-TR')}</span>`;
+        bizCard.appendChild(revBox);
+
+        const note = document.createElement('div');
+        note.style.fontSize = '10.5px';
+        note.style.fontWeight = '700';
+        note.style.color = '#64748b';
+        note.textContent =
+          'Not: NPC şoförler yalnızca sen aktif mesaideyken, senin kullanmadığın yedek araçlarla çalışır ve 2 oyun saatinde bir net gelir aktarır.';
+        bizCard.appendChild(note);
+        body.appendChild(bizCard);
+
+        // 3. Hired Drivers + Candidate Roster
+        const drvHeading = document.createElement('h2');
+        drvHeading.className = 'settings-box-title';
+        drvHeading.textContent = `FİLO ŞOFÖRLERİ (${boss.hiredDrivers.length} / ${curTier.driverCapacity})`;
+        body.appendChild(drvHeading);
+
+        if (boss.hiredDrivers.length > 0) {
+          for (const hd of boss.hiredDrivers) {
+            const assignedVeh = getVehicleById(hd.assignedVehicleId);
+            const inUseByPlayer = hd.assignedVehicleId === activeVehId;
+            const dCard = document.createElement('div');
+            dCard.className = `boss-card ${ownedCardCls}`;
+            const row = document.createElement('div');
+            row.className = 'boss-card-head';
+            const info = document.createElement('div');
+            info.innerHTML = `<div style="font-weight:900;font-size:13.5px;">👤 ${hd.name}</div>
+              <div style="font-size:11.5px;font-weight:700;color:#334155;">Araç: ${assignedVeh.name} ${
+              inUseByPlayer ? '⚠️ (Şu an sende! Başka araç seç)' : '✅ Mesaiye hazır'
+            }</div>
+              <div style="font-size:11px;font-weight:600;color:#475569;">Beceri x${hd.skill.toFixed(
+                2
+              )} · Vardiya Maaşı ₺${hd.shiftSalary} · Toplam Kazandırdığı: ₺${Math.round(hd.totalEarned)}</div>`;
+            const fireBtn = document.createElement('button');
+            fireBtn.type = 'button';
+            fireBtn.className = 'comic-btn';
+            fireBtn.style.padding = '5px 9px';
+            fireBtn.style.fontSize = '11px';
+            fireBtn.textContent = 'AYIR';
+            fireBtn.addEventListener('click', () => {
+              sound.playClick();
+              boss.hiredDrivers = boss.hiredDrivers.filter((x) => x.id !== hd.id);
+              commitProfile(`${hd.name} filodan ayrıldı.`);
+              render();
+            });
+            row.append(info, fireBtn);
+            dCard.appendChild(row);
+            body.appendChild(dCard);
+          }
+        }
+
+        const freeVehicles = getAvailableFleetVehicles(
+          activeCareer,
+          profile.unlockedVehicles,
+          activeVehId,
+          boss.hiredDrivers
+        );
+        const candidates = NPC_DRIVER_ROSTER.filter(
+          (c) => c.career === activeCareer && !boss.hiredDrivers.some((h) => h.id === c.id)
+        );
+
+        if (boss.businessLevel === 0) {
+          const lockBox = document.createElement('div');
+          lockBox.className = 'boss-summary-bar';
+          lockBox.textContent = isTag
+            ? '🔒 NPC TAG şoförü işe almak için önce TAG Özel Ulaşım Şirketini Sv.1 kur.'
+            : '🔒 NPC Taksi şoförü işe almak için önce Özel Taksi Durağını Sv.1 kur.';
+          body.appendChild(lockBox);
+        } else if (boss.hiredDrivers.length < curTier.driverCapacity) {
+          if (freeVehicles.length === 0) {
+            const noCarBox = document.createElement('div');
+            noCarBox.className = 'boss-summary-bar';
+            noCarBox.textContent =
+              '🚗 Yeni şoföre verecek boşta yedek araç yok. GALERİ sekmesinden ikinci bir araç satın al!';
+            body.appendChild(noCarBox);
+          }
+          for (const cand of candidates) {
+            const cCard = document.createElement('div');
+            cCard.className = 'boss-card';
+            const cHead = document.createElement('div');
+            cHead.className = 'boss-card-head';
+            const cInfo = document.createElement('div');
+            cInfo.innerHTML = `<div style="font-weight:900;font-size:13.5px;">🧑‍✈️ ${cand.name}</div>
+              <div style="font-size:11.5px;font-weight:600;color:#334155;">${cand.bio}</div>
+              <div style="font-size:11px;font-weight:800;color:#475569;margin-top:2px;">Beceri x${cand.skill.toFixed(
+                2
+              )} · Maaş ₺${cand.shiftSalary}/vardiya · İmza ₺${cand.hireCost}</div>`;
+            cHead.appendChild(cInfo);
+            cCard.appendChild(cHead);
+
+            const actRow = document.createElement('div');
+            actRow.className = 'boss-btn-row';
+            if (freeVehicles.length > 0) {
+              const sel = document.createElement('select');
+              sel.className = 'boss-select';
+              for (const fv of freeVehicles) {
+                const opt = document.createElement('option');
+                opt.value = fv.id;
+                opt.textContent = fv.name;
+                sel.appendChild(opt);
+              }
+              if (selectedHireVehicle[cand.id] && freeVehicles.some((fv) => fv.id === selectedHireVehicle[cand.id])) {
+                sel.value = selectedHireVehicle[cand.id];
+              } else {
+                selectedHireVehicle[cand.id] = freeVehicles[0].id;
+              }
+              sel.addEventListener('change', () => {
+                selectedHireVehicle[cand.id] = sel.value;
+              });
+              actRow.appendChild(sel);
+            }
+
+            const canHire = freeVehicles.length > 0 && profile.money >= cand.hireCost;
+            const hireBtn = document.createElement('button');
+            hireBtn.type = 'button';
+            hireBtn.className = `comic-btn ${canHire ? 'comic-btn--success' : ''}`;
+            hireBtn.style.padding = '5px 11px';
+            hireBtn.style.fontSize = '11.5px';
+            hireBtn.textContent = freeVehicles.length === 0 ? 'YEDEK ARAÇ GEREKİR' : `İŞE AL · ₺${cand.hireCost}`;
+            hireBtn.disabled = !canHire;
+            hireBtn.addEventListener('click', () => {
+              if (!canHire) return;
+              const chosenId = selectedHireVehicle[cand.id] || freeVehicles[0]?.id;
+              if (!chosenId) return;
+              sound.playCash();
+              profile.money -= cand.hireCost;
+              boss.hiredDrivers.push({
+                id: cand.id,
+                name: cand.name,
+                career: activeCareer,
+                assignedVehicleId: chosenId,
+                skill: cand.skill,
+                shiftSalary: cand.shiftSalary,
+                totalEarned: 0,
+              });
+              commitProfile(`🧑‍✈️ ${cand.name} filona katıldı (${getVehicleById(chosenId).name})!`);
+              render();
+            });
+            actRow.appendChild(hireBtn);
+            cCard.appendChild(actRow);
+            body.appendChild(cCard);
+          }
+        }
+
+        // 4. Career Boss Milestones
+        const msHeading = document.createElement('h2');
+        msHeading.className = 'settings-box-title';
+        msHeading.textContent = 'PATRONLUK HEDEFLERİ & ÖDÜLLERİ';
+        body.appendChild(msHeading);
+
+        for (const ms of BOSS_MILESTONES) {
+          const done = boss.claimedMilestones.includes(ms.id);
+          const mCard = document.createElement('div');
+          mCard.className = `boss-card ${done ? ownedCardCls : ''}`;
+          mCard.style.padding = '8px 10px';
+          mCard.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+            <strong style="font-size:12.5px;">${done ? '✅' : '🎯'} ${ms.title}</strong>
+            <span class="boss-pill" style="background:${done ? '#16a34a' : '#334155'};">${
+            done ? 'ALINDI' : `+₺${ms.reward}`
+          }</span>
+          </div>
+          <div style="font-size:11px;font-weight:600;color:#475569;">${ms.description}</div>`;
+          body.appendChild(mCard);
+        }
       } else {
+        // ==================== GALERİ (14 ARAÇ: 7 TAKSİ + 7 TAG · 6 SINIF) ====================
+        const capBar = document.createElement('div');
+        capBar.className = 'boss-summary-bar';
+        const capTxt = document.createElement('span');
+        capTxt.textContent = `🚗 Garaj Kapasitesi: ${careerOwnedVehIds.length} / ${garageCap} araç`;
+        capBar.appendChild(capTxt);
+        if (nextGarageCost !== null) {
+          const addSlotBtn = document.createElement('button');
+          addSlotBtn.type = 'button';
+          const canAdd = profile.money >= nextGarageCost;
+          addSlotBtn.className = `comic-btn ${canAdd ? 'comic-btn--yellow' : ''}`;
+          addSlotBtn.style.padding = '4px 9px';
+          addSlotBtn.style.fontSize = '11px';
+          addSlotBtn.textContent = `+1 Garaj Slotu · ₺${nextGarageCost}`;
+          addSlotBtn.disabled = !canAdd;
+          addSlotBtn.addEventListener('click', () => {
+            if (!canAdd) return;
+            sound.playCash();
+            profile.money -= nextGarageCost;
+            boss.extraGarageSlots += 1;
+            commitProfile(`🚗 Garaj +1 genişletildi (${computeGarageCapacity(boss)} araçlık yer)!`);
+            render();
+          });
+          capBar.appendChild(addSlotBtn);
+        }
+        body.appendChild(capBar);
+
         const sections: Array<{ title: string; career: CareerMode }> =
           activeCareer === 'taxi'
-            ? [{ title: 'SARI ANKARA TAKSİLERİ (AKTİF KARİYER)', career: 'taxi' }]
-            : [{ title: 'BEYAZ MODERN TAG SEDANLARI (AKTİF KARİYER)', career: 'tag' }];
+            ? [{ title: '06 ANKARA TAKSİ GALERİSİ (EKONOMİ → VIP)', career: 'taxi' }]
+            : [{ title: 'TAG SİVİL FİLO GALERİSİ (EKONOMİ → VIP)', career: 'tag' }];
+
+        const custForPreview = profile.customization ?? createDefaultCustomization();
 
         for (const sec of sections) {
           const heading = document.createElement('h2');
@@ -983,6 +1535,8 @@ export class ModalManager {
             const equipped =
               (sec.career === 'taxi' && profile.activeTaxiVehicle === v.id) ||
               (sec.career === 'tag' && profile.activeTagVehicle === v.id);
+            const assignedDriver = boss.hiredDrivers.find((d) => d.assignedVehicleId === v.id);
+            const clsMeta = VEHICLE_CLASS_META[v.vehicleClass ?? 'economy'];
 
             const card = document.createElement('div');
             card.className = `vehicle-card ${equipped ? 'is-equipped' : ''}`;
@@ -994,59 +1548,92 @@ export class ModalManager {
             left.style.alignItems = 'center';
             left.style.gap = '9px';
 
-            const swatch = document.createElement('div');
-            swatch.className = 'vehicle-swatch';
-            swatch.style.background = v.color;
+            const previewMini = document.createElement('div');
+            previewMini.className = 'dealer-preview-mini';
+            previewMini.innerHTML = renderGaragePreviewSvg(sec.career, v.color, custForPreview);
 
             const nameCol = document.createElement('div');
             const vName = document.createElement('div');
             vName.style.fontWeight = '900';
-            vName.style.fontSize = '15px';
+            vName.style.fontSize = '14.5px';
             vName.textContent = v.name;
+
+            const badgeRow = document.createElement('div');
+            badgeRow.style.display = 'flex';
+            badgeRow.style.flexWrap = 'wrap';
+            badgeRow.style.gap = '4px';
+            badgeRow.style.marginTop = '3px';
+            badgeRow.style.alignItems = 'center';
+
+            const clsBadge = document.createElement('span');
+            clsBadge.className = 'boss-pill';
+            clsBadge.style.background = clsMeta.badgeColor;
+            clsBadge.textContent = clsMeta.label.toLocaleUpperCase('tr-TR');
+            badgeRow.appendChild(clsBadge);
+
             const vPlate = document.createElement('span');
             vPlate.className = 'vehicle-plate';
             vPlate.textContent = v.plate;
-            nameCol.append(vName, vPlate);
+            badgeRow.appendChild(vPlate);
+
             if (v.career === 'tag' && v.tagCategory) {
               const catMeta = TAG_CATEGORY_META[v.tagCategory];
               const catBadge = document.createElement('span');
-              catBadge.style.display = 'inline-block';
-              catBadge.style.marginLeft = '6px';
-              catBadge.style.padding = '1px 6px';
-              catBadge.style.borderRadius = '4px';
-              catBadge.style.fontSize = '10px';
-              catBadge.style.fontWeight = '900';
-              catBadge.style.color = '#ffffff';
+              catBadge.className = 'boss-pill';
               catBadge.style.background = catMeta.color;
               catBadge.textContent = catMeta.shortLabel;
-              nameCol.appendChild(catBadge);
+              badgeRow.appendChild(catBadge);
             }
-            left.append(swatch, nameCol);
+            if (assignedDriver) {
+              const drvPill = document.createElement('span');
+              drvPill.className = 'boss-pill';
+              drvPill.style.background = '#0f766e';
+              drvPill.textContent = `Şoför: ${assignedDriver.name.split(' ')[0]}`;
+              badgeRow.appendChild(drvPill);
+            }
+
+            nameCol.append(vName, badgeRow);
+            left.append(previewMini, nameCol);
+
+            const actionsCol = document.createElement('div');
+            actionsCol.className = 'dealer-actions-col';
 
             const actBtn = document.createElement('button');
             actBtn.type = 'button';
             if (equipped) {
               actBtn.className = 'comic-btn comic-btn--dark';
-              actBtn.style.padding = '6px 12px';
+              actBtn.style.padding = '5px 11px';
+              actBtn.style.fontSize = '11.5px';
               actBtn.textContent = 'SEÇİLİ';
               actBtn.disabled = true;
             } else if (owned) {
               actBtn.className = 'comic-btn comic-btn--yellow';
-              actBtn.style.padding = '6px 12px';
+              actBtn.style.padding = '5px 11px';
+              actBtn.style.fontSize = '11.5px';
               actBtn.textContent = 'KULLAN';
               actBtn.addEventListener('click', () => {
                 sound.playClick();
                 if (sec.career === 'taxi') profile.activeTaxiVehicle = v.id;
                 else profile.activeTagVehicle = v.id;
-                onUpdateProfile({ ...profile });
+                commitProfile(
+                  assignedDriver
+                    ? `${v.name} aktif aracın yapıldı (Not: ${assignedDriver.name} şoförüne boş araç bırak!).`
+                    : `${v.name} aktif aracın seçildi.`
+                );
                 render();
               });
             } else {
               const lvlOk = computeTagLevel(profile.xp).level >= v.minTagLevel;
-              const canBuy = lvlOk && profile.money >= v.price;
+              const hasSpace = careerOwnedVehIds.length < garageCap;
+              const canBuy = lvlOk && hasSpace && profile.money >= v.price;
               actBtn.className = `comic-btn ${canBuy ? 'comic-btn--success' : ''}`;
-              actBtn.style.padding = '6px 12px';
-              actBtn.textContent = lvlOk ? `₺${v.price}` : `Sv.${v.minTagLevel}`;
+              actBtn.style.padding = '5px 11px';
+              actBtn.style.fontSize = '11.5px';
+              actBtn.textContent = !lvlOk
+                ? `Sv.${v.minTagLevel}`
+                : !hasSpace
+                ? 'GARAJ DOLU'
+                : `₺${v.price.toLocaleString('tr-TR')}`;
               actBtn.disabled = !canBuy;
               actBtn.addEventListener('click', () => {
                 if (!canBuy) return;
@@ -1055,27 +1642,69 @@ export class ModalManager {
                 profile.unlockedVehicles.push(v.id);
                 if (sec.career === 'taxi') profile.activeTaxiVehicle = v.id;
                 else profile.activeTagVehicle = v.id;
-                onUpdateProfile({ ...profile });
+                commitProfile(`🚗 ${v.name} garajına eklendi!`);
                 render();
               });
             }
+            actionsCol.appendChild(actBtn);
 
-            head.append(left, actBtn);
+            // Vehicle resale button (70% refund for non-starter owned vehicles!)
+            const resaleVal = getVehicleResaleValue(v);
+            if (owned && resaleVal > 0 && careerOwnedVehIds.length > 1) {
+              const sellBtn = document.createElement('button');
+              sellBtn.type = 'button';
+              sellBtn.className = 'comic-btn';
+              sellBtn.style.padding = '3px 8px';
+              sellBtn.style.fontSize = '10px';
+              sellBtn.textContent = `SAT (+₺${resaleVal.toLocaleString('tr-TR')})`;
+              sellBtn.addEventListener('click', () => {
+                sound.playCash();
+                profile.money += resaleVal;
+                profile.unlockedVehicles = profile.unlockedVehicles.filter((id) => id !== v.id);
+                boss.hiredDrivers = boss.hiredDrivers.filter((d) => d.assignedVehicleId !== v.id);
+                const starter = sec.career === 'taxi' ? 'taxi_emektar' : 'tag_hatchback';
+                if (sec.career === 'taxi' && profile.activeTaxiVehicle === v.id) {
+                  profile.activeTaxiVehicle =
+                    profile.unlockedVehicles.find((id) => id.startsWith('taxi_')) ?? starter;
+                }
+                if (sec.career === 'tag' && profile.activeTagVehicle === v.id) {
+                  profile.activeTagVehicle =
+                    profile.unlockedVehicles.find((id) => id.startsWith('tag_')) ?? starter;
+                }
+                commitProfile(`💸 ${v.name} satıldı (+₺${resaleVal.toLocaleString('tr-TR')}).`);
+                render();
+              });
+              actionsCol.appendChild(sellBtn);
+            }
 
+            head.append(left, actionsCol);
+
+            const missionUnlockHint =
+              clsMeta.rank >= 4
+                ? 'VIP & Esenboğa elit transferleri açık'
+                : clsMeta.rank >= 3
+                ? 'Premium & otel transferleri açık'
+                : clsMeta.rank >= 2
+                ? 'Konfor sınıfı yolcular açık'
+                : 'Şehir içi standart seferler';
             const desc = document.createElement('p');
             desc.style.margin = '0';
-            desc.style.fontSize = '12px';
+            desc.style.fontSize = '11.5px';
             desc.style.fontWeight = '600';
-            desc.textContent = v.description;
+            desc.textContent = `${v.description} · İç Mekan: ${v.interiorLabel ?? 'Standart'} · Bakım: ₺${
+              v.maintenancePerKm ?? 5
+            }/km · ${missionUnlockHint}`;
 
             const stats = document.createElement('div');
-            stats.className = 'stat-bars';
-            const speedPct = Math.round((v.topSpeed / 40) * 100);
-            const nitroPct = Math.round(((v.nitroPower - 1.3) / 0.5) * 100);
-            const tipPct = Math.round(((v.tipBonus + 0.1) / 0.45) * 100);
+            stats.className = 'stat-bars stat-bars-4';
+            const speedPct = Math.min(100, Math.round((v.topSpeed / 42) * 100));
+            const comfortPct = Math.min(100, Math.round(v.comfortScore ?? 60));
+            const handlePct = Math.min(100, Math.round((v.handling / 3.4) * 100));
+            const tipPct = Math.min(100, Math.round(((v.tipBonus + 0.08) / 0.44) * 100));
             stats.innerHTML = `
               <div>Hız<div class="stat-mini-bar"><span style="width:${speedPct}%"></span></div></div>
-              <div>Nitro<div class="stat-mini-bar"><span style="width:${nitroPct}%"></span></div></div>
+              <div>Konfor<div class="stat-mini-bar"><span style="width:${comfortPct}%"></span></div></div>
+              <div>Tutuş<div class="stat-mini-bar"><span style="width:${handlePct}%"></span></div></div>
               <div>Bahşiş<div class="stat-mini-bar"><span style="width:${tipPct}%"></span></div></div>
             `;
 

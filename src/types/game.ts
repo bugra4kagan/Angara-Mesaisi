@@ -227,6 +227,44 @@ export interface HighScoreEntry {
 
 export type TagDriverTierId = 'bronze' | 'silver' | 'gold' | 'diamond';
 export type TagVehicleCategory = 'economy' | 'comfort' | 'premium';
+export type VehicleClassTier = 'economy' | 'standard' | 'comfort' | 'premium' | 'luxury' | 'vip';
+export type PropertyCategory = 'apartment' | 'luxury_apartment' | 'residence' | 'villa';
+
+export interface PropertyDef {
+  id: string;
+  name: string;
+  district: DistrictId;
+  category: PropertyCategory;
+  rentPerShift: number | null; // null if purchase-only (e.g., villa)
+  buyPrice: number;
+  garageBonus: number;
+  x: number;
+  z: number;
+  description: string;
+}
+
+export interface HiredNpcDriver {
+  id: string;
+  name: string;
+  career: CareerMode;
+  assignedVehicleId: string;
+  skill: number; // 0.85..1.35
+  shiftSalary: number;
+  totalEarned: number;
+}
+
+export interface BossCareerState {
+  ownedPropertyIds: string[];
+  rentedPropertyId: string | null;
+  homePropertyId: string | null;
+  extraGarageSlots: number; // standalone garage capacity upgrades (0..4)
+  ownsTaxiLicense: boolean; // Taxi only: fictional 06 T license (eliminates plate rental!)
+  businessLevel: number; // 0..3 (Taxi: Private Taxi Station; TAG: Private Mobility Company)
+  businessName: string;
+  hiredDrivers: HiredNpcDriver[];
+  businessTotalNet: number;
+  claimedMilestones: string[];
+}
 
 export interface TagDriverTierInfo {
   id: TagDriverTierId;
@@ -316,6 +354,7 @@ export interface CareerSlotData {
   conversationMemory: Record<string, PassengerMemoryEntry>;
   storyProgress: Record<string, number>;
   customization: VehicleCustomizationState;
+  boss?: BossCareerState;
   savedShift: SavedShiftSnapshot | null;
   highScores: HighScoreEntry[];
 }
@@ -348,6 +387,7 @@ export interface PlayerProfile {
   conversationMemory: Record<string, PassengerMemoryEntry>;
   storyProgress?: Record<string, number>;
   customization?: VehicleCustomizationState;
+  boss?: BossCareerState;
   savedShift?: SavedShiftSnapshot | null;
   careers?: Record<CareerMode, CareerSlotData>;
   highScores: HighScoreEntry[];
@@ -368,7 +408,11 @@ export interface VehicleDef {
   color: string;
   accentColor: string;
   style: 'sedan' | 'hatchback' | 'sport' | 'suv' | 'vip';
+  vehicleClass?: VehicleClassTier;
   tagCategory?: TagVehicleCategory;
+  interiorLabel?: string;
+  comfortScore?: number; // 45..100
+  maintenancePerKm?: number; // TL per km maintenance profile
   topSpeed: number;
   accel: number;
   handling: number;
