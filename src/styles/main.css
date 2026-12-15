@@ -434,14 +434,40 @@ li {
   inset: 0;
   pointer-events: none;
   z-index: 0;
+  background: linear-gradient(180deg, #10192b 0%, #101522 100%);
+  overflow: hidden;
 }
 
 .menu-splash-img {
   display: block;
   width: 100%;
-  height: 100%;
+  height: auto;
+  min-height: 76%;
   object-fit: cover;
-  object-position: center 44%;
+  object-position: 50% 0%;
+  transform: translateY(-2%);
+  transition: transform 0.2s ease;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, #000 84%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, #000 84%, transparent 100%);
+}
+
+.main-menu.has-saved-shift .menu-splash-img {
+  transform: translateY(-3.5%);
+}
+
+@media (min-aspect-ratio: 62/100) {
+  .menu-splash-img {
+    height: 100%;
+    object-fit: cover;
+    object-position: 50% 44%;
+    transform: none;
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .main-menu.has-saved-shift .menu-splash-img {
+    object-position: 50% 48%;
+    transform: none;
+  }
 }
 
 .menu-bottom-scrim {
@@ -591,10 +617,27 @@ li {
   position: relative;
   z-index: 2;
   margin-top: auto;
-  padding: 10px 14px max(16px, var(--safe-bottom));
+  padding: 6px 14px max(14px, var(--safe-bottom));
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
+}
+
+.main-menu.has-saved-shift .menu-action-dock {
+  gap: 7px;
+  padding-top: 2px;
+}
+
+.main-menu.has-saved-shift .career-card {
+  min-block-size: 84px;
+  padding: 8px 8px;
+  gap: 4px;
+}
+
+.main-menu.has-saved-shift .menu-continue-pill {
+  min-block-size: 36px;
+  padding: 5px 12px;
+  font-size: 16.5px;
 }
 
 .menu-continue-pill {
@@ -973,6 +1016,94 @@ li {
 
 .menu-logo span:last-child {
   color: #ffbf00;
+}
+
+/* Responsive height compaction so both 06 T 0606 and 06 TAG 06 plates stay clear above Resume button on all phones */
+@media (max-height: 750px) {
+  .menu-splash-img {
+    transform: translateY(-3%);
+  }
+  .main-menu.has-saved-shift .menu-splash-img {
+    transform: translateY(-4.5%);
+  }
+  .menu-action-dock {
+    gap: 6px;
+    padding: 2px 12px max(10px, var(--safe-bottom));
+  }
+  .career-card {
+    min-block-size: 76px;
+    padding: 6px 8px;
+    gap: 3px;
+  }
+  .career-card-icon {
+    width: 84px;
+    height: 44px;
+  }
+  .menu-car-svg {
+    width: 78px;
+    height: 40px;
+  }
+  .career-card-title {
+    font-size: 22px;
+  }
+  .diff-btn,
+  .menu-util-btn {
+    min-block-size: 38px;
+  }
+}
+
+@media (max-height: 690px) {
+  .menu-top-bar {
+    padding: max(8px, var(--safe-top)) 12px 2px;
+  }
+  .menu-title-block {
+    padding: 2px 12px 0;
+  }
+  .menu-logo {
+    font-size: clamp(2.05rem, 10.2cqi, 2.55rem);
+  }
+  .menu-splash-img {
+    transform: translateY(-4.5%);
+  }
+  .main-menu.has-saved-shift .menu-splash-img {
+    transform: translateY(-8%);
+  }
+  .menu-action-dock {
+    gap: 5px;
+    padding: 2px 12px max(8px, var(--safe-bottom));
+  }
+  .main-menu.has-saved-shift .menu-action-dock {
+    gap: 5px;
+  }
+  .main-menu.has-saved-shift .menu-continue-pill,
+  .menu-continue-pill {
+    min-block-size: 34px;
+    padding: 4px 10px;
+    font-size: 15.5px;
+  }
+  .main-menu.has-saved-shift .career-card,
+  .career-card {
+    min-block-size: 68px;
+    padding: 5px 8px;
+    gap: 2px;
+  }
+  .career-card-icon {
+    width: 74px;
+    height: 38px;
+  }
+  .menu-car-svg {
+    width: 70px;
+    height: 35px;
+  }
+  .career-card-title {
+    font-size: 20px;
+  }
+  .diff-btn,
+  .menu-util-btn {
+    min-block-size: 35px;
+    padding: 4px 6px;
+    font-size: 15px;
+  }
 }
 
 /* Redesigned Original Dark-Navy Ankara Command Dock at Bottom */

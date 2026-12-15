@@ -226,6 +226,7 @@ export class MainMenu {
     );
 
     const sh = profile.savedShift;
+    this.root.classList.toggle('has-saved-shift', Boolean(sh));
     this.storeBtn.classList.toggle('is-taxi-store', activeCareer !== 'tag');
     this.storeBtn.classList.toggle('is-tag-store', activeCareer === 'tag');
     if (sh) {
