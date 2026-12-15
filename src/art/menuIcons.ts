@@ -6,6 +6,47 @@
  * Pure crisp anti-aliased vector graphics — zero pixel art, zero external image weight.
  */
 
+export function renderMenuStoreIconSvg(size = 24): string {
+  return `<svg class="menu-svg-icon menu-svg-icon--store" width="${size}" height="${size}" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <linearGradient id="msWall" x1="18" y1="14" x2="18" y2="31" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#fff8e1"/>
+        <stop offset="100%" stop-color="#ebd5a7"/>
+      </linearGradient>
+      <linearGradient id="msGlass" x1="10" y1="18" x2="20" y2="27" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#7dd3fc"/>
+        <stop offset="55%" stop-color="#38bdf8"/>
+        <stop offset="100%" stop-color="#0284c7"/>
+      </linearGradient>
+      <linearGradient id="msDoor" x1="25" y1="18" x2="25" y2="30" gradientUnits="userSpaceOnUse">
+        <stop offset="0%" stop-color="#334155"/>
+        <stop offset="100%" stop-color="#1e293b"/>
+      </linearGradient>
+    </defs>
+    <!-- Storefront Base Shadow & Plinth -->
+    <rect x="4" y="29.4" width="28" height="3.2" rx="1.5" fill="#141923"/>
+    <!-- Main Shop Facade -->
+    <rect x="6.2" y="13.8" width="23.6" height="16.4" rx="1.6" fill="url(#msWall)" stroke="#141923" stroke-width="2.1" stroke-linejoin="round"/>
+    <!-- Shop Display Window -->
+    <rect x="9.2" y="18.2" width="10.4" height="8.6" rx="1.4" fill="url(#msGlass)" stroke="#141923" stroke-width="1.8"/>
+    <path d="M10.9 24.4L14.8 19.8" stroke="#e0f2fe" stroke-width="1.6" stroke-linecap="round" opacity="0.85"/>
+    <path d="M14.5 25.1L17.4 21.6" stroke="#e0f2fe" stroke-width="1.2" stroke-linecap="round" opacity="0.72"/>
+    <!-- Entrance Door & Brass Handle -->
+    <path d="M21.8 18.6C21.8 18 22.3 17.5 22.9 17.5H26.4C27 17.5 27.5 18 27.5 18.6V30.1H21.8V18.6Z" fill="url(#msDoor)" stroke="#141923" stroke-width="1.8" stroke-linejoin="round"/>
+    <circle cx="25.8" cy="24.4" r="1.05" fill="#fbbf24"/>
+    <!-- Striped Cartoon Awning Roof -->
+    <path d="M6.4 6.4H29.6L32.4 12.8C32.7 13.7 32.1 14.8 31.1 14.8H4.9C3.9 14.8 3.3 13.7 3.6 12.8L6.4 6.4Z" fill="#ef4444" stroke="#141923" stroke-width="2.1" stroke-linejoin="round"/>
+    <!-- White Awning Stripes -->
+    <path d="M11.6 6.8L10.3 14.2H15.2L15.8 6.8H11.6Z" fill="#fffaf0"/>
+    <path d="M20.2 6.8L20.8 14.2H25.7L24.4 6.8H20.2Z" fill="#fffaf0"/>
+    <!-- Scalloped Awning Trim -->
+    <path d="M4.2 13.4C4.2 15.1 5.6 16.3 7.2 16.3C8.8 16.3 10.1 15.1 10.1 13.5C10.1 15.1 11.4 16.3 13 16.3C14.6 16.3 15.9 15.1 15.9 13.5C15.9 15.1 17.2 16.3 18.8 16.3C20.4 16.3 21.7 15.1 21.7 13.5C21.7 15.1 23 16.3 24.6 16.3C26.2 16.3 27.5 15.1 27.5 13.5C27.5 15.1 28.8 16.3 30.4 16.3C31.5 16.3 32.2 15.3 32.1 13.4" fill="#dc2626" stroke="#141923" stroke-width="1.85" stroke-linejoin="round"/>
+    <!-- Re-stroke Awning Top Edge for Crisp Silhouette -->
+    <path d="M6.4 6.4H29.6L32.4 12.8" stroke="#141923" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M6.4 6.4L3.6 12.8" stroke="#141923" stroke-width="2" stroke-linecap="round"/>
+  </svg>`;
+}
+
 export function renderMenuProfileIconSvg(size = 26): string {
   return `<svg class="menu-svg-icon menu-svg-icon--profile" width="${size}" height="${size}" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <defs>

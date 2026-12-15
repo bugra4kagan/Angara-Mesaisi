@@ -507,7 +507,8 @@ li {
   box-shadow: 0 4px 0 var(--ink);
   cursor: pointer;
   overflow: hidden;
-  max-width: calc(100% - 96px);
+  max-width: calc(100% - 140px);
+  min-width: 0;
   transition: transform 0.08s ease, box-shadow 0.08s ease;
 }
 
@@ -605,6 +606,26 @@ li {
 .menu-mini-key--cream {
   background: linear-gradient(180deg, var(--cream) 0%, var(--cream-deep) 100%);
   color: var(--ink);
+}
+
+.menu-mini-key--store {
+  width: 42px;
+  height: 42px;
+  padding: 0;
+  background: linear-gradient(180deg, #ffe066 0%, #ffbf00 100%);
+  color: var(--ink);
+  box-shadow: 0 4px 0 var(--ink), 0 0 0 1.5px rgba(255, 224, 102, 0.45);
+}
+
+.menu-mini-key--store.is-tag-store {
+  background: linear-gradient(180deg, #34d399 0%, #16a34a 100%);
+  box-shadow: 0 4px 0 var(--ink), 0 0 0 1.5px rgba(52, 211, 153, 0.45);
+}
+
+.menu-svg-icon--store {
+  display: block;
+  flex-shrink: 0;
+  filter: drop-shadow(0 1.5px 1px rgba(17, 22, 34, 0.25));
 }
 
 .menu-mini-key:active {

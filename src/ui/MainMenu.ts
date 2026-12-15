@@ -3,7 +3,12 @@ import { computeTagDriverTier, computeTagLevel } from '../data/vehicles';
 import angaraMenuBg from '../assets/angara-menu-bg.jpg';
 import { getDriverPortrait, renderComicPortraitHtml } from '../art/portraits';
 import { renderPixelIconHtml } from '../art/pixelIcons';
-import { renderMenuProfileIconSvg, renderMenuTagCardSvg, renderMenuTaxiCardSvg } from '../art/menuIcons';
+import {
+  renderMenuProfileIconSvg,
+  renderMenuStoreIconSvg,
+  renderMenuTagCardSvg,
+  renderMenuTaxiCardSvg,
+} from '../art/menuIcons';
 import { sound } from '../systems/audio';
 
 export interface MainMenuCallbacks {
@@ -23,6 +28,7 @@ export class MainMenu {
   private subEl: HTMLElement;
   private avatarEl: HTMLElement;
   private continueBtn: HTMLButtonElement;
+  private topStoreBtn: HTMLButtonElement;
   private storeBtn: HTMLButtonElement;
   private difficulty: Difficulty = 'medium';
   private diffButtons: Array<{ id: Difficulty; el: HTMLButtonElement }> = [];
@@ -81,6 +87,17 @@ export class MainMenu {
     const utilIcons = document.createElement('div');
     utilIcons.className = 'menu-util-icons';
 
+    this.topStoreBtn = document.createElement('button');
+    this.topStoreBtn.type = 'button';
+    this.topStoreBtn.className = 'menu-mini-key menu-mini-key--store is-taxi-store';
+    this.topStoreBtn.setAttribute('aria-label', 'Mağazayı aç');
+    this.topStoreBtn.title = 'Mağaza';
+    this.topStoreBtn.innerHTML = renderMenuStoreIconSvg(24);
+    this.topStoreBtn.addEventListener('click', () => {
+      sound.playClick();
+      callbacks.onOpenStore();
+    });
+
     const settingsIconBtn = document.createElement('button');
     settingsIconBtn.type = 'button';
     settingsIconBtn.className = 'menu-mini-key menu-mini-key--cream';
@@ -101,7 +118,7 @@ export class MainMenu {
       callbacks.onOpenHelp();
     });
 
-    utilIcons.append(settingsIconBtn, helpBtn);
+    utilIcons.append(this.topStoreBtn, settingsIconBtn, helpBtn);
     topBar.append(profilePill, utilIcons);
     this.root.appendChild(topBar);
 
@@ -227,6 +244,8 @@ export class MainMenu {
 
     const sh = profile.savedShift;
     this.root.classList.toggle('has-saved-shift', Boolean(sh));
+    this.topStoreBtn.classList.toggle('is-taxi-store', activeCareer !== 'tag');
+    this.topStoreBtn.classList.toggle('is-tag-store', activeCareer === 'tag');
     this.storeBtn.classList.toggle('is-taxi-store', activeCareer !== 'tag');
     this.storeBtn.classList.toggle('is-tag-store', activeCareer === 'tag');
     if (sh) {
