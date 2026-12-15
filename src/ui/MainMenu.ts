@@ -3,6 +3,7 @@ import { computeTagDriverTier, computeTagLevel } from '../data/vehicles';
 import angaraMenuBg from '../assets/angara-menu-bg.jpg';
 import { getDriverPortrait, renderComicPortraitHtml } from '../art/portraits';
 import { renderPixelIconHtml } from '../art/pixelIcons';
+import { renderMenuProfileIconSvg, renderMenuTagCardSvg, renderMenuTaxiCardSvg } from '../art/menuIcons';
 import { sound } from '../systems/audio';
 
 export interface MainMenuCallbacks {
@@ -135,7 +136,7 @@ export class MainMenu {
     taxiCard.type = 'button';
     taxiCard.className = 'career-card career-card--taxi';
     taxiCard.innerHTML = `
-      <span class="career-card-icon">${renderPixelIconHtml('taxi_car', 34)}</span>
+      <span class="career-card-icon">${renderMenuTaxiCardSvg()}</span>
       <span class="career-card-title">TAKSİCİ OL</span>
     `;
     taxiCard.addEventListener('click', () => {
@@ -147,7 +148,7 @@ export class MainMenu {
     tagCard.type = 'button';
     tagCard.className = 'career-card career-card--tag';
     tagCard.innerHTML = `
-      <span class="career-card-icon">${renderPixelIconHtml('tag_car', 34)}</span>
+      <span class="career-card-icon">${renderMenuTagCardSvg()}</span>
       <span class="career-card-title">TAG'CI OL</span>
     `;
     tagCard.addEventListener('click', () => {
@@ -187,7 +188,8 @@ export class MainMenu {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'cream-btn menu-util-btn';
-      btn.innerHTML = `${renderPixelIconHtml(icon, 24)}<span>${label}</span>`;
+      const iconHtml = icon === 'profile' ? renderMenuProfileIconSvg(26) : renderPixelIconHtml(icon, 24);
+      btn.innerHTML = `${iconHtml}<span>${label}</span>`;
       btn.addEventListener('click', () => {
         sound.playClick();
         onClick();
