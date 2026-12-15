@@ -28,10 +28,16 @@ pnpm-debug.log*
 *.key
 *.crt
 *.p12
+*.cer
+*.mobileprovision
 *.keystore
 *.jks
 android/keystore.properties
 android/local.properties
+android/app/google-services.json
+ios/App/App/GoogleService-Info.plist
+ios/App/Pods/
+ios/App/App/public/
 secrets/
 
 # Editor & OS files

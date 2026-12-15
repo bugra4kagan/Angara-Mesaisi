@@ -7,6 +7,7 @@ import '@fontsource/barlow-condensed/900-italic.css';
 import './styles/main.css';
 import { CareerMode, Difficulty, GameHudSnapshot, SessionMode, TagRideOffer } from './types/game';
 import { loadProfile, saveProfile, switchCareerProfile } from './systems/storage';
+import { cloudAccount } from './systems/cloudAccount';
 import { getVehicleById } from './data/vehicles';
 import { sound } from './systems/audio';
 import { exitNativeApp, initNativeBridge, isNativeApp } from './systems/nativeBridge';
@@ -23,6 +24,8 @@ function bootstrap(): void {
   if (!appRoot) return;
 
   let profile = loadProfile();
+  // Lazy non-blocking offline-first cloud account initialization (no-op if offline or unconfigured)
+  void cloudAccount.init();
   sound.configure(
     profile.voice.sfxEnabled,
     profile.voice.sfxVolume,
@@ -243,6 +246,13 @@ function bootstrap(): void {
         profile = switchCareerProfile(profile, career);
         sim.updateProfile(profile);
         mainMenu.updateProfile(profile);
+
+  cloudAccount.onProfileRestored((restored, note) => {
+    profile = restored;
+    sim.updateProfile(restored);
+    mainMenu.updateProfile(restored);
+    hud.showToast(note, 'green');
+  });
         inGame = true;
         mainMenu.setVisible(false);
         hud.setVisible(true);
@@ -295,6 +305,13 @@ function bootstrap(): void {
   );
 
   mainMenu.updateProfile(profile);
+
+  cloudAccount.onProfileRestored((restored, note) => {
+    profile = restored;
+    sim.updateProfile(restored);
+    mainMenu.updateProfile(restored);
+    hud.showToast(note, 'green');
+  });
 
   shell.append(hud.weatherOverlay, hud.touchStick, hud.floatingLayer, hud.root, dialogueModal.root, mainMenu.root);
 
@@ -363,6 +380,7 @@ function bootstrap(): void {
     onProfileChanged: (updated) => {
       profile = updated;
       saveProfile(updated);
+      cloudAccount.scheduleAutoSync();
       mainMenu.updateProfile(updated);
     },
     onLandmarkDiscovered: (landmark, isNew) => {
@@ -379,6 +397,13 @@ function bootstrap(): void {
     sound.setMusicMode('menu');
     hud.setVisible(false);
     mainMenu.updateProfile(profile);
+
+  cloudAccount.onProfileRestored((restored, note) => {
+    profile = restored;
+    sim.updateProfile(restored);
+    mainMenu.updateProfile(restored);
+    hud.showToast(note, 'green');
+  });
     mainMenu.setVisible(true);
     if (pendingUpdateReload) {
       pendingUpdateReload = false;

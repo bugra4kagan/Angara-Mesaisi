@@ -1,0 +1,45 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Helper: strictly authenticate and verify caller owns {userId}
+    function isOwner(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+
+    // Validate versioned Angara Mesaisi SaveEnvelope schema & reasonable document size
+    function isValidSaveEnvelope() {
+      let data = request.resource.data;
+      return data.keys().hasAll(['schemaVersion', 'revision', 'updatedAt', 'deviceId', 'platform', 'appVersion', 'profile'])
+        && data.schemaVersion is int && data.schemaVersion >= 1 && data.schemaVersion <= 10
+        && data.revision is int && data.revision >= 1
+        && data.updatedAt is int && data.updatedAt > 0
+        && data.deviceId is string && data.deviceId.size() <= 80
+        && data.platform in ['android', 'ios', 'web']
+        && data.appVersion is string && data.appVersion.size() <= 24
+        && data.profile is map
+        && data.profile.keys().hasAll(['username', 'preferredCareer', 'careers']);
+    }
+
+    // Per-user primary save document (contains independent Taxi & TAG career slots + settings)
+    match /users/{userId}/saves/profile {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId) && isValidSaveEnvelope();
+      allow delete: if isOwner(userId);
+    }
+
+    // Per-user rolling recoverable backups (snap_0, snap_1, snap_2)
+    match /users/{userId}/backups/{backupId} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId)
+        && backupId in ['snap_0', 'snap_1', 'snap_2']
+        && isValidSaveEnvelope();
+      allow delete: if isOwner(userId);
+    }
+
+    // Default deny all other paths
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

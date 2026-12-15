@@ -3,6 +3,46 @@ export type SessionMode = 'quick' | 'career';
 export type Difficulty = 'easy' | 'medium' | 'hard';
 export type CameraViewMode = '2.5d' | '2d';
 export type WeatherMood = 'clear' | 'cloudy' | 'fog' | 'rain' | 'snow_light' | 'snow_heavy' | 'ayaz';
+export type AuthProviderId = 'google' | 'apple' | 'play_games';
+export type CloudSyncStatus = 'offline' | 'unconfigured' | 'idle' | 'syncing' | 'synced' | 'conflict' | 'error';
+export type ConflictResolutionStrategy = 'use_local' | 'use_cloud' | 'merge_best';
+
+export interface SaveEnvelope {
+  schemaVersion: number;
+  revision: number;
+  updatedAt: number;
+  deviceId: string;
+  platform: 'android' | 'ios' | 'web';
+  appVersion: string;
+  profile: PlayerProfile;
+}
+
+export interface SaveConflictSummary {
+  localRevision: number;
+  cloudRevision: number;
+  localUpdatedAt: number;
+  cloudUpdatedAt: number;
+  localSummary: string;
+  cloudSummary: string;
+  recommended: ConflictResolutionStrategy;
+  localEnvelope: SaveEnvelope;
+  cloudEnvelope: SaveEnvelope;
+}
+
+export interface CloudAccountState {
+  mode: 'guest' | 'authenticated';
+  uid: string | null;
+  displayName: string | null;
+  email: string | null;
+  linkedProviders: AuthProviderId[];
+  configured: boolean;
+  online: boolean;
+  status: CloudSyncStatus;
+  lastSyncedAt: number | null;
+  lastError: string | null;
+  pendingSync: boolean;
+  hasLocalSafetyBackup: boolean;
+}
 
 export type DistrictId =
   | 'kizilay'

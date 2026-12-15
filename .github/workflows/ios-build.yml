@@ -1,0 +1,66 @@
+name: Build Angara Mesaisi iOS Simulator
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-ios-simulator:
+    name: Build iOS Simulator (Capacitor 7 / Xcode)
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install npm dependencies
+        run: npm ci
+
+      - name: Build offline iOS web bundle (relative base ./)
+        run: npm run build:ios
+
+      - name: Verify no Service Worker in native iOS bundle
+        run: |
+          if [ -f dist/sw.js ]; then
+            echo "ERROR: sw.js should not be bundled in native iOS app!"
+            exit 1
+          fi
+
+      - name: Sync Capacitor iOS project & CocoaPods
+        run: npx cap sync ios
+
+      - name: Install CocoaPods dependencies
+        working-directory: ios/App
+        run: pod install --repo-update
+
+      - name: Build iOS Simulator App (unsigned verification)
+        working-directory: ios/App
+        run: |
+          xcodebuild \
+            -workspace App.xcworkspace \
+            -scheme App \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            build
+
+      # Future TestFlight distribution note:
+      # When ready for TestFlight, add a workflow_dispatch archive job using encrypted
+      # Apple Distribution certificate (.p12), provisioning profile, and App Store Connect API Key secrets.
+      # Never commit signing certificates, GoogleService-Info.plist, or credentials to this repository.

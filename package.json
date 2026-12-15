@@ -11,6 +11,8 @@
     "build:android": "tsc && vite build --mode native",
     "build:ios": "tsc && vite build --mode native",
     "cap:sync": "npx cap sync android",
+    "cap:sync:ios": "npx cap sync ios",
+    "cap:sync:all": "npx cap sync",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit"
   },
@@ -18,10 +20,12 @@
     "@capacitor/android": "^7.6.11",
     "@capacitor/app": "^7.1.2",
     "@capacitor/core": "^7.6.11",
+    "@capacitor/ios": "^7.6.11",
     "@capacitor/status-bar": "^7.0.6",
     "@fontsource/baloo-2": "^5.3.1",
     "@fontsource/barlow-condensed": "^5.3.1",
     "@fontsource/dynapuff": "^5.3.1",
+    "firebase": "^11.10.0",
     "three": "^0.174.0"
   },
   "devDependencies": {

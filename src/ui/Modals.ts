@@ -11,10 +11,12 @@ import {
 } from '../data/vehicles';
 import { DaySummaryReport } from '../engine/GameSimulation';
 import {
+  AuthProviderId,
   CareerMode,
   Difficulty,
   PassengerReviewEntry,
   PlayerProfile,
+  SaveConflictSummary,
   SessionMode,
   ShiftSummarySnapshot,
   TagDailyBonusState,
@@ -27,6 +29,8 @@ import {
 import { DRIVER_PORTRAIT_PRESETS, renderComicPortraitHtml } from '../art/portraits';
 import { renderPixelIconHtml } from '../art/pixelIcons';
 import { createDefaultCustomization, sumLedger } from '../systems/storage';
+import { cloudAccount } from '../systems/cloudAccount';
+import { getNativePlatform } from '../systems/nativeBridge';
 import { sound } from '../systems/audio';
 
 function attachLightDismissFallback(dialog: HTMLDialogElement): void {
@@ -191,6 +195,7 @@ export class ModalManager {
   private pauseDlg = createDialogShell('MENÜ');
   private helpDlg = createDialogShell('NASIL OYNANIR?');
   private outcomeDlg = createDialogShell('SONUÇ');
+  private accountDlg = createDialogShell('HESAP & BULUT YEDEK');
 
   private onDialogStateChange?: (openCount: number) => void;
 
@@ -207,6 +212,7 @@ export class ModalManager {
       this.pauseDlg.dialog,
       this.helpDlg.dialog,
       this.outcomeDlg.dialog,
+      this.accountDlg.dialog,
     ];
     for (const d of all) {
       d.addEventListener('close', () => {
@@ -436,7 +442,24 @@ export class ModalManager {
       </div>
     `;
 
-    body.append(nameBox, portBox, statsBox);
+    const accountLinkBtn = document.createElement('button');
+    accountLinkBtn.type = 'button';
+    accountLinkBtn.className = 'comic-btn comic-btn--green';
+    accountLinkBtn.style.padding = '10px 12px';
+    accountLinkBtn.style.fontSize = '15px';
+    accountLinkBtn.style.width = '100%';
+    const acctSnap = cloudAccount.getState();
+    accountLinkBtn.textContent =
+      acctSnap.mode === 'authenticated'
+        ? `☁️ HESAP & BULUT YEDEK (${acctSnap.linkedProviders.length} BAĞLI)`
+        : '☁️ HESAP BAĞLA & BULUT YEDEK (İSTEĞE BAĞLI)';
+    accountLinkBtn.addEventListener('click', () => {
+      sound.playClick();
+      dialog.close();
+      this.openAccountModal(onSave);
+    });
+
+    body.append(nameBox, portBox, statsBox, accountLinkBtn);
 
     const saveBtn = document.createElement('button');
     saveBtn.type = 'button';
@@ -478,9 +501,23 @@ export class ModalManager {
     offlineNotice.style.background = '#fff9df';
     offlineNotice.innerHTML = `
       <div style="font-size:12px;font-weight:800;">
-        Angara Mesaisi · %100 Çevrimdışı Tek Oyunculu · Gerçek Ankara Haritası: © OpenStreetMap contributors (ODbL). Tüm ilerleme cihazına otomatik kaydedilir.
+        Angara Mesaisi · %100 Çevrimdışı Tek Oyunculu · Gerçek Ankara Haritası: © OpenStreetMap contributors (ODbL). Tüm ilerleme önce cihazına kaydedilir; dilersen isteğe bağlı Bulut Yedek bağlayabilirsin.
       </div>
     `;
+    const openAcctFromSettings = document.createElement('button');
+    openAcctFromSettings.type = 'button';
+    openAcctFromSettings.className = 'comic-btn comic-btn--green';
+    openAcctFromSettings.style.marginTop = '8px';
+    openAcctFromSettings.style.padding = '8px 12px';
+    openAcctFromSettings.style.fontSize = '14px';
+    openAcctFromSettings.style.width = '100%';
+    openAcctFromSettings.textContent = '☁️ HESAP & BULUT YEDEKLEME AYARLARI';
+    openAcctFromSettings.addEventListener('click', () => {
+      sound.playClick();
+      dialog.close();
+      this.openAccountModal(onSave);
+    });
+    offlineNotice.appendChild(openAcctFromSettings);
 
     const nameWrap = document.createElement('div');
     const nameLbl = document.createElement('label');
@@ -1853,6 +1890,357 @@ export class ModalManager {
     row.append(menuBtn, againBtn);
     footer.appendChild(row);
 
+    this.show(dialog);
+  }
+
+  // ==================== 10. HESAP BAĞLAMA & BULUT YEDEKLEME (OFFLINE-FIRST) ====================
+  openAccountModal(onProfileApplied: (updated: PlayerProfile) => void): void {
+    const { dialog, body, footer } = this.accountDlg;
+    let activeConflict: SaveConflictSummary | null = null;
+    let feedbackText = '';
+    let feedbackTone: 'ok' | 'warn' | 'err' = 'ok';
+    let confirmAction: 'signout' | 'delete' | null = null;
+    let busy = false;
+
+    const formatTimeTr = (ms: number | null): string => {
+      if (!ms) return 'Henüz buluta yedeklenmedi';
+      try {
+        return new Date(ms).toLocaleString('tr-TR', {
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+      } catch {
+        return 'Yedeklendi';
+      }
+    };
+
+    const providerLabelTr = (id: AuthProviderId): string =>
+      id === 'google' ? 'Google' : id === 'apple' ? 'Apple' : 'Google Play Oyunlar';
+
+    const renderView = () => {
+      body.replaceChildren();
+      footer.replaceChildren();
+      const st = cloudAccount.getState();
+      const platform = getNativePlatform();
+
+      // 1. Account & Sync Status Card
+      const statusBox = document.createElement('div');
+      statusBox.className = 'settings-box';
+      statusBox.style.background = st.mode === 'authenticated' ? '#ecfdf3' : '#fff9df';
+      const statusBadge = !st.configured
+        ? 'Çevrimdışı · Firebase Ayarı Bekleniyor'
+        : !st.online
+        ? 'Çevrimdışı · Yerel Kayıt Aktif'
+        : st.status === 'syncing'
+        ? 'Eşitleniyor...'
+        : st.status === 'synced'
+        ? 'Bulut Güncel'
+        : st.status === 'conflict'
+        ? 'Kayıt Çakışması Var'
+        : st.mode === 'authenticated'
+        ? 'Bağlı'
+        : 'Misafir Modu (Kayıt Zorunlu Değil)';
+
+      const linkedList =
+        st.linkedProviders.length > 0
+          ? st.linkedProviders.map(providerLabelTr).join(' · ')
+          : 'Bağlı sağlayıcı yok (Misafir)';
+
+      statusBox.innerHTML = `
+        <div class="settings-box-title">HESAP DURUMU · ${statusBadge.toLocaleUpperCase('tr-TR')}</div>
+        <div style="font-size:12.5px;font-weight:700;line-height:1.5;color:#1e293b;">
+          <div><strong>Mod:</strong> ${st.mode === 'authenticated' ? 'Bağlı Oyuncu Hesabı' : 'Misafir (Çevrimdışı Yerel)'}</div>
+          ${st.uid ? `<div><strong>Hesap Kimliği:</strong> ${st.uid.slice(0, 14)}…</div>` : ''}
+          <div><strong>Bağlı Girişler:</strong> ${linkedList}</div>
+          <div><strong>Son Bulut Yedeği:</strong> ${formatTimeTr(st.lastSyncedAt)}</div>
+          ${st.pendingSync ? `<div style="color:#b45309;"><strong>Not:</strong> İnternet geldiğinde otomatik yedeklenecek yeni yerel ilerleme var.</div>` : ''}
+        </div>
+      `;
+      body.appendChild(statusBox);
+
+      if (feedbackText || st.lastError) {
+        const msgBox = document.createElement('div');
+        msgBox.className = 'settings-box';
+        const isErr = feedbackTone === 'err' || Boolean(st.lastError && !feedbackText);
+        msgBox.style.background = isErr ? '#fef2f2' : feedbackTone === 'warn' ? '#fffbeb' : '#eff6ff';
+        msgBox.innerHTML = `<div style="font-size:12px;font-weight:800;color:${isErr ? '#b91c1c' : '#1e3a8a'};">${feedbackText || st.lastError}</div>`;
+        body.appendChild(msgBox);
+      }
+
+      // 2. Conflict Resolution Panel (when local & cloud diverged offline!)
+      if (activeConflict) {
+        const cBox = document.createElement('div');
+        cBox.className = 'settings-box';
+        cBox.style.background = '#fff7ed';
+        cBox.innerHTML = `
+          <div class="settings-box-title" style="color:#9a3412;">KAYIT ÇAKIŞMASI ÇÖZÜMÜ</div>
+          <div style="font-size:12px;font-weight:700;line-height:1.45;margin-bottom:8px;">
+            <div><strong>Bu Cihaz:</strong> ${activeConflict.localSummary}</div>
+            <div><strong>Bulut Yedeği:</strong> ${activeConflict.cloudSummary}</div>
+            <div style="margin-top:4px;color:#0f766e;">Akıllı Birleştirme her iki kariyerin (Taksi &amp; TAG) en ileri aşamalarını kaybetmeden birleştirir.</div>
+          </div>
+        `;
+        const cActions = document.createElement('div');
+        cActions.style.display = 'grid';
+        cActions.style.gap = '6px';
+
+        const makeConflictBtn = (label: string, cls: string, strat: 'merge_best' | 'use_local' | 'use_cloud') => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = `comic-btn ${cls}`;
+          b.style.padding = '8px 10px';
+          b.style.fontSize = '13.5px';
+          b.disabled = busy;
+          b.textContent = label;
+          b.addEventListener('click', async () => {
+            if (!activeConflict || busy) return;
+            busy = true;
+            renderView();
+            const res = await cloudAccount.resolveConflict(activeConflict, strat);
+            busy = false;
+            if (res.ok && res.updatedProfile) {
+              activeConflict = null;
+              onProfileApplied(res.updatedProfile);
+            }
+            feedbackText = res.message;
+            feedbackTone = res.ok ? 'ok' : 'err';
+            renderView();
+          });
+          return b;
+        };
+
+        cActions.append(
+          makeConflictBtn('AKILLI BİRLEŞTİR (ÖNERİLEN)', 'comic-btn--green', 'merge_best'),
+          makeConflictBtn('BU CİHAZIN KAYDINI KULLAN', 'comic-btn--yellow', 'use_local'),
+          makeConflictBtn('BULUT YEDEĞİNİ KULLAN', '', 'use_cloud')
+        );
+        cBox.appendChild(cActions);
+        body.appendChild(cBox);
+      }
+
+      // 3. Authentication & Multi-Provider Account Linking
+      const authBox = document.createElement('div');
+      authBox.className = 'settings-box';
+      authBox.innerHTML = `<div class="settings-box-title">${st.mode === 'authenticated' ? 'EK GİRİŞ YÖNTEMİ BAĞLA' : 'HESAP BAĞLA (İSTEĞE BAĞLI)'}</div>`;
+      const authList = document.createElement('div');
+      authList.style.display = 'grid';
+      authList.style.gap = '7px';
+
+      const providers: Array<{ id: AuthProviderId; label: string; note: string; show: boolean }> = [
+        { id: 'google', label: 'Google ile Bağla / Giriş Yap', note: 'Android, iOS & Web', show: true },
+        { id: 'apple', label: 'Apple ile Bağla / Giriş Yap', note: 'iOS & Çapraz Platform', show: true },
+        { id: 'play_games', label: 'Google Play Oyunlar ile Bağla', note: 'Android', show: platform !== 'ios' },
+      ];
+
+      for (const p of providers) {
+        if (!p.show) continue;
+        const alreadyLinked = st.linkedProviders.includes(p.id);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `comic-btn ${alreadyLinked ? 'comic-btn--green' : 'comic-btn--yellow'}`;
+        btn.style.padding = '9px 12px';
+        btn.style.fontSize = '14px';
+        btn.disabled = busy || alreadyLinked;
+        btn.textContent = alreadyLinked ? `✓ ${providerLabelTr(p.id)} Bağlı` : `${p.label} (${p.note})`;
+        btn.addEventListener('click', async () => {
+          if (busy) return;
+          sound.playClick();
+          busy = true;
+          confirmAction = null;
+          renderView();
+          const res = await cloudAccount.signInOrLinkProvider(p.id);
+          busy = false;
+          if (res.conflict) activeConflict = res.conflict;
+          if (res.updatedProfile) onProfileApplied(res.updatedProfile);
+          feedbackText = res.message;
+          feedbackTone = res.ok ? 'ok' : res.conflict ? 'warn' : 'err';
+          renderView();
+        });
+        authList.appendChild(btn);
+      }
+      authBox.appendChild(authList);
+      body.appendChild(authBox);
+
+      // 4. Manual Cloud Backup & Restore Controls
+      const syncBox = document.createElement('div');
+      syncBox.className = 'settings-box';
+      syncBox.innerHTML = `<div class="settings-box-title">MANUEL YEDEKLEME &amp; GERİ YÜKLEME</div>`;
+      const syncGrid = document.createElement('div');
+      syncGrid.style.display = 'grid';
+      syncGrid.style.gridTemplateColumns = '1fr 1fr';
+      syncGrid.style.gap = '7px';
+
+      const backupBtn = document.createElement('button');
+      backupBtn.type = 'button';
+      backupBtn.className = 'comic-btn comic-btn--green';
+      backupBtn.style.padding = '9px';
+      backupBtn.style.fontSize = '13.5px';
+      backupBtn.disabled = busy || st.mode !== 'authenticated';
+      backupBtn.textContent = 'BULUTA YEDEKLE';
+      backupBtn.addEventListener('click', async () => {
+        if (busy) return;
+        sound.playClick();
+        busy = true;
+        renderView();
+        const res = await cloudAccount.backupNow(false);
+        busy = false;
+        if (res.conflict) activeConflict = res.conflict;
+        feedbackText = res.message;
+        feedbackTone = res.ok ? 'ok' : res.conflict ? 'warn' : 'err';
+        renderView();
+      });
+
+      const restoreBtn = document.createElement('button');
+      restoreBtn.type = 'button';
+      restoreBtn.className = 'comic-btn';
+      restoreBtn.style.padding = '9px';
+      restoreBtn.style.fontSize = '13.5px';
+      restoreBtn.disabled = busy || st.mode !== 'authenticated';
+      restoreBtn.textContent = 'BULUTTAN YÜKLE';
+      restoreBtn.addEventListener('click', async () => {
+        if (busy) return;
+        sound.playClick();
+        busy = true;
+        renderView();
+        const res = await cloudAccount.restoreFromCloud();
+        busy = false;
+        if (res.conflict) activeConflict = res.conflict;
+        if (res.updatedProfile) onProfileApplied(res.updatedProfile);
+        feedbackText = res.message;
+        feedbackTone = res.ok ? 'ok' : res.conflict ? 'warn' : 'err';
+        renderView();
+      });
+
+      syncGrid.append(backupBtn, restoreBtn);
+      syncBox.appendChild(syncGrid);
+
+      if (st.hasLocalSafetyBackup) {
+        const rollbackBtn = document.createElement('button');
+        rollbackBtn.type = 'button';
+        rollbackBtn.className = 'comic-btn';
+        rollbackBtn.style.marginTop = '7px';
+        rollbackBtn.style.width = '100%';
+        rollbackBtn.style.padding = '8px';
+        rollbackBtn.style.fontSize = '13px';
+        rollbackBtn.disabled = busy;
+        rollbackBtn.textContent = 'ÖNCEKİ YEREL GÜVENLİK YEDEĞİNE DÖN';
+        rollbackBtn.addEventListener('click', () => {
+          sound.playClick();
+          const res = cloudAccount.restoreSafetyBackup();
+          if (res.updatedProfile) onProfileApplied(res.updatedProfile);
+          feedbackText = res.message;
+          feedbackTone = res.ok ? 'ok' : 'err';
+          renderView();
+        });
+        syncBox.appendChild(rollbackBtn);
+      }
+      body.appendChild(syncBox);
+
+      // 5. Destructive Operations with Explicit Two-Step Confirmation (Sign Out & Permanent Account Deletion)
+      if (st.mode === 'authenticated') {
+        const dangerBox = document.createElement('div');
+        dangerBox.className = 'settings-box';
+        dangerBox.style.background = '#fef2f2';
+        dangerBox.innerHTML = `<div class="settings-box-title" style="color:#991b1b;">OTURUM VE HESAP YÖNETİMİ</div>`;
+
+        if (confirmAction) {
+          const isDel = confirmAction === 'delete';
+          const warnP = document.createElement('div');
+          warnP.style.fontSize = '12px';
+          warnP.style.fontWeight = '800';
+          warnP.style.marginBottom = '8px';
+          warnP.style.color = '#7f1d1d';
+          warnP.textContent = isDel
+            ? 'EMİN MİSİN? Bulut hesabın, tüm Firestore yedeklerin ve bağlı Apple/Google oturumun kalıcı olarak silinecek (geri alınamaz)!'
+            : 'Hesaptan çıkış yapmak istediğine emin misin? Yerel Taksi ve TAG kayıtların bu cihazda korunur.';
+
+          const cRow = document.createElement('div');
+          cRow.style.display = 'grid';
+          cRow.style.gridTemplateColumns = '1fr 1fr';
+          cRow.style.gap = '7px';
+
+          const cancelBtn = document.createElement('button');
+          cancelBtn.type = 'button';
+          cancelBtn.className = 'comic-btn';
+          cancelBtn.style.padding = '8px';
+          cancelBtn.style.fontSize = '13px';
+          cancelBtn.textContent = 'VAZGEÇ';
+          cancelBtn.addEventListener('click', () => {
+            confirmAction = null;
+            renderView();
+          });
+
+          const okBtn = document.createElement('button');
+          okBtn.type = 'button';
+          okBtn.className = 'comic-btn comic-btn--red';
+          okBtn.style.padding = '8px';
+          okBtn.style.fontSize = '13px';
+          okBtn.disabled = busy;
+          okBtn.textContent = isDel ? 'EVET, KALICI SİL' : 'EVET, ÇIKIŞ YAP';
+          okBtn.addEventListener('click', async () => {
+            if (busy) return;
+            busy = true;
+            renderView();
+            const res = isDel ? await cloudAccount.deleteCloudAccount() : await cloudAccount.signOutAccount();
+            busy = false;
+            confirmAction = null;
+            if (res.updatedProfile) onProfileApplied(res.updatedProfile);
+            feedbackText = res.message;
+            feedbackTone = res.ok ? 'ok' : 'err';
+            renderView();
+          });
+
+          cRow.append(cancelBtn, okBtn);
+          dangerBox.append(warnP, cRow);
+        } else {
+          const dRow = document.createElement('div');
+          dRow.style.display = 'grid';
+          dRow.style.gridTemplateColumns = '1fr 1fr';
+          dRow.style.gap = '7px';
+
+          const signOutBtn = document.createElement('button');
+          signOutBtn.type = 'button';
+          signOutBtn.className = 'comic-btn';
+          signOutBtn.style.padding = '8px';
+          signOutBtn.style.fontSize = '13px';
+          signOutBtn.textContent = 'ÇIKIŞ YAP';
+          signOutBtn.addEventListener('click', () => {
+            confirmAction = 'signout';
+            renderView();
+          });
+
+          const delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className = 'comic-btn comic-btn--red';
+          delBtn.style.padding = '8px';
+          delBtn.style.fontSize = '13px';
+          delBtn.textContent = 'HESABI SİL';
+          delBtn.addEventListener('click', () => {
+            confirmAction = 'delete';
+            renderView();
+          });
+
+          dRow.append(signOutBtn, delBtn);
+          dangerBox.appendChild(dRow);
+        }
+        body.appendChild(dangerBox);
+      }
+
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'comic-btn comic-btn--yellow continue-big-btn';
+      closeBtn.textContent = 'KAPAT';
+      closeBtn.addEventListener('click', () => {
+        sound.playClick();
+        dialog.close();
+      });
+      footer.appendChild(closeBtn);
+    };
+
+    renderView();
     this.show(dialog);
   }
 }

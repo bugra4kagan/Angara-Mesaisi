@@ -2,10 +2,14 @@ import {
   CareerMode,
   CareerSlotData,
   ExpenseLedger,
+  PassengerMemoryEntry,
   PlayerProfile,
+  SaveConflictSummary,
+  SaveEnvelope,
   VehicleCustomizationState,
 } from '../types/game';
 import { computeTagLevel } from '../data/vehicles';
+import { getNativePlatform } from './nativeBridge';
 
 const STORAGE_KEY = 'angara_mesaisi_save_v3';
 const LEGACY_ANKARA_KEY = 'ankara_mesaisi_save_v2';
@@ -454,15 +458,372 @@ export function loadProfile(): PlayerProfile {
   }
 }
 
-export function saveProfile(profile: PlayerProfile): void {
+const SAVE_META_KEY = 'angara_mesaisi_save_meta_v1';
+const SAFETY_BACKUP_KEY = 'angara_mesaisi_safety_backup_v1';
+const DEVICE_ID_KEY = 'angara_mesaisi_device_id_v1';
+const SAVE_SCHEMA_VERSION = 2;
+const APP_VERSION = '2.0.0';
+
+interface LocalSaveMeta {
+  revision: number;
+  updatedAt: number;
+}
+
+function getSafeStorage(): Storage | null {
+  try {
+    return typeof window !== 'undefined'
+      ? window.localStorage
+      : typeof globalThis !== 'undefined' && 'localStorage' in globalThis
+      ? (globalThis as unknown as { localStorage: Storage }).localStorage
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+export function getOrCreateDeviceId(): string {
+  const ls = getSafeStorage();
+  try {
+    const existing = ls?.getItem(DEVICE_ID_KEY);
+    if (existing && existing.length >= 6) return existing;
+    const created = `dev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+    ls?.setItem(DEVICE_ID_KEY, created);
+    return created;
+  } catch {
+    return 'dev_offline';
+  }
+}
+
+function readLocalSaveMeta(): LocalSaveMeta {
+  const ls = getSafeStorage();
+  try {
+    const raw = ls?.getItem(SAVE_META_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<LocalSaveMeta>;
+      if (typeof parsed.revision === 'number' && typeof parsed.updatedAt === 'number') {
+        return { revision: parsed.revision, updatedAt: parsed.updatedAt };
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return { revision: 1, updatedAt: Date.now() };
+}
+
+function writeLocalSaveMeta(meta: LocalSaveMeta): void {
+  const ls = getSafeStorage();
+  try {
+    ls?.setItem(SAVE_META_KEY, JSON.stringify(meta));
+  } catch {
+    // ignore
+  }
+}
+
+export function saveProfile(profile: PlayerProfile, skipRevisionBump = false): void {
+  const ls = getSafeStorage();
   try {
     syncProfileToActiveCareer(profile);
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(profile));
-    if (profile.careers) {
-      window.localStorage.setItem(CAREER_KEYS.taxi, JSON.stringify(profile.careers.taxi));
-      window.localStorage.setItem(CAREER_KEYS.tag, JSON.stringify(profile.careers.tag));
+    if (ls) {
+      ls.setItem(STORAGE_KEY, JSON.stringify(profile));
+      if (profile.careers) {
+        ls.setItem(CAREER_KEYS.taxi, JSON.stringify(profile.careers.taxi));
+        ls.setItem(CAREER_KEYS.tag, JSON.stringify(profile.careers.tag));
+      }
+      if (!skipRevisionBump) {
+        const cur = readLocalSaveMeta();
+        writeLocalSaveMeta({ revision: cur.revision + 1, updatedAt: Date.now() });
+      }
     }
   } catch {
     // Ignore storage quota / private mode failures gracefully
   }
+}
+
+export function loadSaveEnvelope(): SaveEnvelope {
+  const profile = loadProfile();
+  syncProfileToActiveCareer(profile);
+  const meta = readLocalSaveMeta();
+  return {
+    schemaVersion: SAVE_SCHEMA_VERSION,
+    revision: meta.revision,
+    updatedAt: meta.updatedAt,
+    deviceId: getOrCreateDeviceId(),
+    platform: getNativePlatform(),
+    appVersion: APP_VERSION,
+    profile: JSON.parse(JSON.stringify(profile)) as PlayerProfile,
+  };
+}
+
+export function hydrateExternalProfile(rawProfile: Partial<PlayerProfile>): PlayerProfile {
+  const defaults = createDefaultProfile();
+  const preferred: CareerMode = rawProfile.preferredCareer === 'tag' ? 'tag' : 'taxi';
+  const taxiSlot = hydrateCareerSlot('taxi', rawProfile.careers?.taxi);
+  const tagSlot = hydrateCareerSlot('tag', rawProfile.careers?.tag);
+  const merged: PlayerProfile = {
+    ...defaults,
+    username:
+      typeof rawProfile.username === 'string' && rawProfile.username.trim()
+        ? rawProfile.username
+        : defaults.username,
+    driverPortraitId: rawProfile.driverPortraitId,
+    driverAge:
+      typeof rawProfile.driverAge === 'number' && Number.isFinite(rawProfile.driverAge)
+        ? Math.max(18, Math.min(75, Math.round(rawProfile.driverAge)))
+        : defaults.driverAge,
+    preferredCareer: preferred,
+    careers: { taxi: taxiSlot, tag: tagSlot },
+    camera: { ...defaults.camera, ...(rawProfile.camera ?? {}), mode: '2.5d' },
+    voice: { ...defaults.voice, ...(rawProfile.voice ?? {}) },
+    driving: { ...defaults.driving, ...(rawProfile.driving ?? {}) },
+    graphicsQuality:
+      rawProfile.graphicsQuality === 'low' ||
+      rawProfile.graphicsQuality === 'medium' ||
+      rawProfile.graphicsQuality === 'high'
+        ? rawProfile.graphicsQuality
+        : defaults.graphicsQuality,
+    learnedResponses: Array.isArray(rawProfile.learnedResponses) ? [...rawProfile.learnedResponses] : [],
+  };
+  applySlotToProfileView(merged, preferred);
+  return merged;
+}
+
+export function saveProfileFromEnvelope(envelope: SaveEnvelope): PlayerProfile {
+  const hydrated = hydrateExternalProfile(envelope.profile);
+  saveProfile(hydrated, true);
+  writeLocalSaveMeta({
+    revision: Math.max(1, envelope.revision),
+    updatedAt: envelope.updatedAt || Date.now(),
+  });
+  return hydrated;
+}
+
+export function saveLocalSafetyBackup(envelope: SaveEnvelope): void {
+  const ls = getSafeStorage();
+  try {
+    ls?.setItem(SAFETY_BACKUP_KEY, JSON.stringify(envelope));
+  } catch {
+    // ignore
+  }
+}
+
+export function hasLocalSafetyBackup(): boolean {
+  const ls = getSafeStorage();
+  try {
+    return Boolean(ls?.getItem(SAFETY_BACKUP_KEY));
+  } catch {
+    return false;
+  }
+}
+
+export function restoreLocalSafetyBackup(): PlayerProfile | null {
+  const ls = getSafeStorage();
+  try {
+    const raw = ls?.getItem(SAFETY_BACKUP_KEY);
+    if (!raw) return null;
+    const env = JSON.parse(raw) as SaveEnvelope;
+    if (!env || !env.profile) return null;
+    return saveProfileFromEnvelope({
+      ...env,
+      revision: readLocalSaveMeta().revision + 1,
+      updatedAt: Date.now(),
+    });
+  } catch {
+    return null;
+  }
+}
+
+export function computeCareerProgressScore(slot: CareerSlotData | undefined): number {
+  if (!slot) return 0;
+  const storyChapters = Object.values(slot.storyProgress ?? {}).reduce((a, b) => a + b, 0);
+  const memoryRides = Object.values(slot.conversationMemory ?? {}).reduce((a, m) => a + (m?.ridesCount ?? 0), 0);
+  return (
+    slot.trips * 120 +
+    slot.xp * 0.8 +
+    Math.max(0, slot.totalEarned) * 0.25 +
+    (slot.unlockedVehicles?.length ?? 1) * 260 +
+    (slot.customization?.ownedIds?.length ?? 5) * 45 +
+    storyChapters * 300 +
+    memoryRides * 35 +
+    (slot.discoveredLandmarks?.length ?? 0) * 40 +
+    (slot.discoveredDistricts?.length ?? 0) * 25
+  );
+}
+
+export function computeProfileProgressScore(profile: PlayerProfile): number {
+  return (
+    computeCareerProgressScore(profile.careers?.taxi) +
+    computeCareerProgressScore(profile.careers?.tag)
+  );
+}
+
+function mergeConversationMemories(
+  a: Record<string, PassengerMemoryEntry>,
+  b: Record<string, PassengerMemoryEntry>
+): Record<string, PassengerMemoryEntry> {
+  const out: Record<string, PassengerMemoryEntry> = {};
+  const keys = new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})]);
+  for (const k of keys) {
+    const ma = a?.[k];
+    const mb = b?.[k];
+    if (ma && mb) {
+      const winner = ma.ridesCount >= mb.ridesCount ? ma : mb;
+      out[k] = {
+        ridesCount: Math.max(ma.ridesCount, mb.ridesCount),
+        lastTopics: Array.from(new Set([...(ma.lastTopics ?? []), ...(mb.lastTopics ?? [])])).slice(-5),
+        lastMood: winner.lastMood,
+        lastTip: Math.max(ma.lastTip, mb.lastTip),
+        lastDistrict: winner.lastDistrict ?? ma.lastDistrict ?? mb.lastDistrict,
+        lastWeather: winner.lastWeather ?? ma.lastWeather ?? mb.lastWeather,
+      };
+    } else if (ma) {
+      out[k] = { ...ma };
+    } else if (mb) {
+      out[k] = { ...mb };
+    }
+  }
+  return out;
+}
+
+export function mergeCareerSlot(localSlot: CareerSlotData, cloudSlot: CareerSlotData): CareerSlotData {
+  const localScore = computeCareerProgressScore(localSlot);
+  const cloudScore = computeCareerProgressScore(cloudSlot);
+  const primary = localScore >= cloudScore ? localSlot : cloudSlot;
+  const secondary = localScore >= cloudScore ? cloudSlot : localSlot;
+
+  const mergedStory: Record<string, number> = { ...(secondary.storyProgress ?? {}) };
+  for (const [k, v] of Object.entries(primary.storyProgress ?? {})) {
+    mergedStory[k] = Math.max(v, mergedStory[k] ?? 0);
+  }
+
+  const mergedUnlocked = Array.from(
+    new Set([...(primary.unlockedVehicles ?? []), ...(secondary.unlockedVehicles ?? [])])
+  );
+  const mergedOwnedCust = Array.from(
+    new Set([...(primary.customization?.ownedIds ?? []), ...(secondary.customization?.ownedIds ?? [])])
+  );
+  const mergedHighScores = [...(primary.highScores ?? []), ...(secondary.highScores ?? [])]
+    .sort((x, y) => y.score - x.score)
+    .slice(0, 8);
+
+  return {
+    ...primary,
+    money: Math.max(primary.money, secondary.money),
+    totalEarned: Math.max(primary.totalEarned, secondary.totalEarned),
+    trips: Math.max(primary.trips, secondary.trips),
+    xp: Math.max(primary.xp, secondary.xp),
+    level: Math.max(primary.level, secondary.level),
+    ratingCount: Math.max(primary.ratingCount ?? 0, secondary.ratingCount ?? 0),
+    lostItemsReturned: Math.max(primary.lostItemsReturned ?? 0, secondary.lostItemsReturned ?? 0),
+    unlockedVehicles: mergedUnlocked,
+    discoveredDistricts: Array.from(
+      new Set([...(primary.discoveredDistricts ?? []), ...(secondary.discoveredDistricts ?? [])])
+    ),
+    discoveredLandmarks: Array.from(
+      new Set([...(primary.discoveredLandmarks ?? []), ...(secondary.discoveredLandmarks ?? [])])
+    ),
+    rivalsEscaped: Math.max(primary.rivalsEscaped, secondary.rivalsEscaped),
+    rivalsResolvedPeacefully: Math.max(primary.rivalsResolvedPeacefully, secondary.rivalsResolvedPeacefully),
+    conversationMemory: mergeConversationMemories(primary.conversationMemory, secondary.conversationMemory),
+    storyProgress: mergedStory,
+    customization: {
+      ...primary.customization,
+      ownedIds: mergedOwnedCust,
+    },
+    highScores: mergedHighScores,
+  };
+}
+
+/**
+ * Independently merges BOTH Taxi and TAG career slots so cross-platform (Android <-> iOS)
+ * or offline-diverged progress NEVER loses vehicles, money, trips, stories, or memories!
+ */
+export function mergeProfilesSmart(local: PlayerProfile, cloud: PlayerProfile): PlayerProfile {
+  const localHyd = hydrateExternalProfile(local);
+  const cloudHyd = hydrateExternalProfile(cloud);
+  const mergedTaxi = mergeCareerSlot(localHyd.careers!.taxi, cloudHyd.careers!.taxi);
+  const mergedTag = mergeCareerSlot(localHyd.careers!.tag, cloudHyd.careers!.tag);
+  const merged: PlayerProfile = {
+    ...localHyd,
+    careers: { taxi: mergedTaxi, tag: mergedTag },
+    learnedResponses: Array.from(
+      new Map(
+        [...(cloudHyd.learnedResponses ?? []), ...(localHyd.learnedResponses ?? [])].map((r) => [r.trigger, r])
+      ).values()
+    ),
+  };
+  applySlotToProfileView(merged, localHyd.preferredCareer);
+  return merged;
+}
+
+function summarizeEnvelopeTr(env: SaveEnvelope): string {
+  const taxi = env.profile.careers?.taxi;
+  const tag = env.profile.careers?.tag;
+  const tTrips = taxi?.trips ?? env.profile.taxiTrips ?? 0;
+  const gTrips = tag?.trips ?? env.profile.tagTrips ?? 0;
+  const tMoney = Math.round(taxi?.money ?? 0);
+  const gMoney = Math.round(tag?.money ?? 0);
+  return `Taksi: ${tTrips} sefer (₺${tMoney}) · TAG: ${gTrips} sefer (₺${gMoney})`;
+}
+
+export function evaluateSaveConflict(
+  localEnv: SaveEnvelope,
+  cloudEnv: SaveEnvelope
+): {
+  action: 'in_sync' | 'use_local' | 'use_cloud' | 'conflict';
+  conflict?: SaveConflictSummary;
+} {
+  const localScore = computeProfileProgressScore(localEnv.profile);
+  const cloudScore = computeProfileProgressScore(cloudEnv.profile);
+  const localTaxi = computeCareerProgressScore(localEnv.profile.careers?.taxi);
+  const cloudTaxi = computeCareerProgressScore(cloudEnv.profile.careers?.taxi);
+  const localTag = computeCareerProgressScore(localEnv.profile.careers?.tag);
+  const cloudTag = computeCareerProgressScore(cloudEnv.profile.careers?.tag);
+
+  if (
+    localEnv.revision === cloudEnv.revision &&
+    Math.abs(localScore - cloudScore) < 1 &&
+    Math.abs(localEnv.updatedAt - cloudEnv.updatedAt) < 1500
+  ) {
+    return { action: 'in_sync' };
+  }
+
+  // Fresh/empty local install vs non-empty cloud save (reinstall or new device migration!)
+  if (localScore <= 1500 && cloudScore > localScore + 60) {
+    return { action: 'use_cloud' };
+  }
+  // Empty cloud vs active local progress (first-time account link!)
+  if (cloudScore <= 1500 && localScore > cloudScore + 60) {
+    return { action: 'use_local' };
+  }
+
+  // Strictly dominant in BOTH careers & newer revision -> safe automatic sync
+  if (localEnv.revision >= cloudEnv.revision && localTaxi >= cloudTaxi && localTag >= cloudTag) {
+    return { action: 'use_local' };
+  }
+  if (cloudEnv.revision >= localEnv.revision && cloudTaxi >= localTaxi && cloudTag >= localTag) {
+    return { action: 'use_cloud' };
+  }
+
+  // Diverged offline progress (e.g., played Taxi on Android and TAG on iOS) -> smart conflict dialog!
+  const recommended =
+    (localTaxi > cloudTaxi && cloudTag > localTag) || (cloudTaxi > localTaxi && localTag > cloudTag)
+      ? 'merge_best'
+      : cloudScore > localScore
+      ? 'use_cloud'
+      : 'use_local';
+
+  return {
+    action: 'conflict',
+    conflict: {
+      localRevision: localEnv.revision,
+      cloudRevision: cloudEnv.revision,
+      localUpdatedAt: localEnv.updatedAt,
+      cloudUpdatedAt: cloudEnv.updatedAt,
+      localSummary: summarizeEnvelopeTr(localEnv),
+      cloudSummary: summarizeEnvelopeTr(cloudEnv),
+      recommended,
+      localEnvelope: localEnv,
+      cloudEnvelope: cloudEnv,
+    },
+  };
 }
