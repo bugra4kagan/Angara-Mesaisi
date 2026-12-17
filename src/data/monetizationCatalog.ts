@@ -65,6 +65,7 @@ export interface CosmeticProductDef {
   unlockPartIds: string[];
   /** Purely cosmetic profile portrait frames unlocked */
   unlockPortraitFrames: PortraitFrameId[];
+  unlockPortraitIds?: readonly string[];
   /** Summary bullets shown in Turkish store dialog */
   highlightsTr: string[];
 }
@@ -82,10 +83,10 @@ export const PREMIUM_COSMETIC_PRODUCTS: CosmeticProductDef[] = [
     iosProductId: 'com.bugrakagan.angaramesaisi.cosmetic.angara_gold_pack',
     type: 'non_consumable',
     category: 'vehicle_pack',
-    titleTr: 'ANGARA GOLD Görünüm Paketi',
+    titleTr: 'ANGARA GOLD',
     subtitleTr: 'Sadece Kozmetik · Kalıcı Kilit Açma',
     descriptionTr:
-      'Sarı Taksi ve beyaz TAG kimliğini koruyan altın detay kaplama, elmas kesim jant, ışıklı altın tavan tacı ve kabin süsü seti.',
+      'Altın çift şerit, elmas kollu jantlar, ışıklı tavan tacı ve altın ayna kapakları.',
     accentColor: '#d97706',
     badgeTr: 'ANGARA GOLD',
     unlockPartIds: ['wrap_angara_gold', 'rim_angara_gold_pro', 'roof_angara_gold', 'acc_gold_mirror'],
@@ -94,7 +95,7 @@ export const PREMIUM_COSMETIC_PRODUCTS: CosmeticProductDef[] = [
       'Angara Gold Altın Şerit Kaplama',
       'Elmas Kesim Altın Alaşım Jant',
       'Işıklı Altın Taç Tavan Tabelası',
-      'Altın Ayna & Kabin Süsü (Sadece Görsel)',
+      'Altın Ayna Kapakları',
     ],
   },
   {
@@ -103,10 +104,10 @@ export const PREMIUM_COSMETIC_PRODUCTS: CosmeticProductDef[] = [
     iosProductId: 'com.bugrakagan.angaramesaisi.cosmetic.vip_custom_pack',
     type: 'non_consumable',
     category: 'vehicle_pack',
-    titleTr: 'VIP Araç Özelleştirme Paketi',
+    titleTr: 'VIP Sürücü',
     subtitleTr: 'Sadece Kozmetik · Kalıcı Kilit Açma',
     descriptionTr:
-      'Seçkin sedefli imza şerit, türbin alaşım jant, kristal LED tavan ışığı ve VIP iç kabin süslemeleri.',
+      'Zümrüt ve sedef şeritler, türbin kollu jantlar, kristal tavan ışığı ve nazar rozeti.',
     accentColor: '#0f766e',
     badgeTr: 'VIP KOZMETİK',
     unlockPartIds: ['wrap_vip_obsidian', 'rim_vip_turbine', 'roof_vip_crystal', 'acc_vip_interior'],
@@ -115,7 +116,7 @@ export const PREMIUM_COSMETIC_PRODUCTS: CosmeticProductDef[] = [
       'VIP Sedefli İmza Şerit Kaplama',
       'VIP Türbin Alaşım Jant Seti',
       'Kristal LED Tavan Işığı',
-      'VIP İç Kabin & Nazar Boncuğu Süsü',
+      'Mavi Nazar Rozeti',
     ],
   },
   {
@@ -124,10 +125,10 @@ export const PREMIUM_COSMETIC_PRODUCTS: CosmeticProductDef[] = [
     iosProductId: 'com.bugrakagan.angaramesaisi.cosmetic.wheels_interior_set',
     type: 'non_consumable',
     category: 'wheels_interior',
-    titleTr: 'Özel Jant & İç Dekorasyon Seti',
+    titleTr: 'Angara Garage',
     subtitleTr: 'Sadece Kozmetik · Kalıcı Kilit Açma',
     descriptionTr:
-      'Başkent Yıldız ve Bronz Mesh özel jant tasarımları ile nostaljik Ankara kabin içi dekorasyon aksesuarları.',
+      'Başkent Yıldız ve Bronz Mesh jantlar, kehribar tesbih süsü ve bordo kadife detayı.',
     accentColor: '#2563eb',
     badgeTr: 'JANT & KABİN',
     unlockPartIds: ['rim_ankara_star', 'rim_bronze_mesh', 'acc_tesbih_interior', 'acc_velvet_dash'],
@@ -135,8 +136,8 @@ export const PREMIUM_COSMETIC_PRODUCTS: CosmeticProductDef[] = [
     highlightsTr: [
       'Başkent Yıldız Özel Jant',
       'Bronz Mesh Spor Jant',
-      'Nostaljik Kabin Tesbih & Kokuluk',
-      'Klasik Kadife Torpido Dekorasyonu',
+      'Kehribar Tesbih Süsü',
+      'Bordo Kadife Detayı',
     ],
   },
   {
@@ -145,15 +146,17 @@ export const PREMIUM_COSMETIC_PRODUCTS: CosmeticProductDef[] = [
     iosProductId: 'com.bugrakagan.angaramesaisi.cosmetic.portraits_accessories',
     type: 'non_consumable',
     category: 'profile_cosmetic',
-    titleTr: 'Özel Profil Çerçeveleri & Aksesuarları',
+    titleTr: 'Angara’nın Yüzleri',
     subtitleTr: 'Sadece Kozmetik · Tüm Sürücü Portreleriyle Uyumlu',
     descriptionTr:
-      '7 çizgi roman sürücü portrenin tamamıyla uyumlu Altın Başkent, VIP Zümrüt ve Ankara Gün Batımı özel profil çerçeveleri ile özel plaka serisi.',
+      'Kızılay Akşamı ve Ulus Klasiği portreleri, üç profil çerçevesi, özel plaka ve Başkent rozeti.',
     accentColor: '#7c3aed',
     badgeTr: 'PROFİL STİLİ',
     unlockPartIds: ['plate_baskent_vip', 'acc_diplomat_badge'],
     unlockPortraitFrames: ['frame_gold_crest', 'frame_vip_emerald', 'frame_ankara_sunset'],
+    unlockPortraitIds: ['driver_premium_kizilay', 'driver_premium_ulus'],
     highlightsTr: [
+      'Kızılay Akşamı ve Ulus Klasiği portreleri',
       'Altın Başkent Portre Çerçevesi',
       'VIP Zümrüt Portre Çerçevesi',
       'Ankara Gün Batımı Portre Çerçevesi',
@@ -191,4 +194,10 @@ export const PORTRAIT_FRAME_CATALOG: Array<{
 
 export function getCosmeticProduct(productId: string): CosmeticProductDef | undefined {
   return PREMIUM_COSMETIC_PRODUCTS.find((p) => p.productId === productId);
+}
+
+
+export function canUseCosmeticPortrait(portraitId: string, ownedPacks: readonly string[]): boolean {
+  const pack = PREMIUM_COSMETIC_PRODUCTS.find((product) => product.unlockPortraitIds?.includes(portraitId));
+  return !pack || ownedPacks.includes(pack.productId);
 }

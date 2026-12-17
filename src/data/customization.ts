@@ -127,37 +127,37 @@ export const CUSTOM_PARTS: CustomPartDef[] = [
   {
     id: 'acc_gold_mirror',
     slot: 'accessory',
-    name: 'Altın Ayna & Kabin Süsü',
+    name: 'Altın Ayna Kapakları',
     price: 0,
     swatch: '#f59e0b',
-    desc: 'ANGARA GOLD iç dikiz aynası süsü ve krom detay (Kozmetik)',
+    desc: 'Yan aynalarda altın kapaklar.',
     premiumPackId: 'angara_gold_pack',
   },
   {
     id: 'acc_vip_interior',
     slot: 'accessory',
-    name: 'VIP Deri Konsol & Nazar',
+    name: 'Mavi Nazar Rozeti',
     price: 0,
     swatch: '#0ea5e9',
-    desc: 'VIP kabin içi dekorasyon ve nazar boncuğu (Kozmetik)',
+    desc: 'Kaputta mavi ve beyaz nazar motifi.',
     premiumPackId: 'vip_custom_pack',
   },
   {
     id: 'acc_tesbih_interior',
     slot: 'accessory',
-    name: 'Kabin Tesbih & Kokuluk',
+    name: 'Kehribar Tesbih Süsü',
     price: 0,
     swatch: '#d97706',
-    desc: 'Nostaljik Ankara dikiz aynası tesbih & kokuluk (Kozmetik)',
+    desc: 'Ön camda kehribar renkli boncuk dizisi.',
     premiumPackId: 'exclusive_wheels_interior',
   },
   {
     id: 'acc_velvet_dash',
     slot: 'accessory',
-    name: 'Kadife Torpido Örtüsü',
+    name: 'Bordo Kadife Detayı',
     price: 0,
     swatch: '#9f1239',
-    desc: 'Klasik eski Ankara kadife torpido süsü (Kozmetik)',
+    desc: 'Ön camın alt kenarında bordo kadife detayı.',
     premiumPackId: 'exclusive_wheels_interior',
   },
   {
@@ -166,11 +166,44 @@ export const CUSTOM_PARTS: CustomPartDef[] = [
     name: 'Başkent Özel Rozet',
     price: 0,
     swatch: '#7c3aed',
-    desc: 'Özel profil paketi kabin & ön panjur rozeti (Kozmetik)',
+    desc: 'Ön panjurda mor Başkent rozeti.',
     premiumPackId: 'premium_portraits_pack',
   },
 ];
 
 export function getCustomPart(id: string | undefined): CustomPartDef {
   return CUSTOM_PARTS.find((p) => p.id === id) ?? CUSTOM_PARTS[0];
+}
+
+
+export const PREMIUM_RIM_DESIGNS: Readonly<Record<string, { spokes: number; sweep: number; inset: number }>> = {
+  rim_angara_gold_pro: { spokes: 5, sweep: 0.34, inset: 0.52 },
+  rim_vip_turbine: { spokes: 9, sweep: 0.52, inset: 0.61 },
+  rim_ankara_star: { spokes: 5, sweep: 0, inset: 0.36 },
+  rim_bronze_mesh: { spokes: 12, sweep: 0.36, inset: 0.65 },
+};
+
+export const PREMIUM_WRAP_STRIPES: Readonly<Record<string, { primary: string; pinstripe: string }>> = {
+  wrap_angara_gold: { primary: '#c97913', pinstripe: '#fff0a6' },
+  wrap_vip_obsidian: { primary: '#0e625a', pinstripe: '#c5f7eb' },
+};
+
+export const COSMETIC_SLOT_FIELDS = {
+  rim: 'equippedRim',
+  wrap: 'equippedWrap',
+  plate: 'equippedPlate',
+  roofSign: 'equippedRoofSign',
+  accessory: 'equippedAccessory',
+} as const;
+
+export function buildCosmeticPreview(
+  base: import('../types/game').VehicleCustomizationState,
+  partIds: readonly string[],
+) {
+  const preview = { ...base, ownedIds: [...base.ownedIds] };
+  for (const id of partIds) {
+    const part = CUSTOM_PARTS.find((entry) => entry.id === id);
+    if (part) preview[COSMETIC_SLOT_FIELDS[part.slot]] = part.id;
+  }
+  return preview;
 }

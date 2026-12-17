@@ -1,35 +1,26 @@
-# Angara Mesaisi — Monetization Foundation V1 Setup Guide
+# Angara Mesaisi premium cosmetics
 
-> **Current Status:** Production monetization is disabled in code. Environment variables cannot enable it.
-> The codebase ships with official Google AdMob **test rewarded ad units** and a **sandbox billing and in-memory test receipts** layer. **No production keys, ad unit IDs, or payment credentials are stored in GitHub.**
+## Current build
 
----
+Production ads and payments are disabled in code. The free, fixed-content demo packs use the existing product IDs. The device-local demo ledger can restore the current installation’s packs after restarting the app. Existing saves keep their cosmetic ownership and equipped selections. Previews work with no purchase. Demo saves and receipts are editable client data and provide no production entitlement.
 
-## 1. Architecture Summary
+Rewarded fuel, wash, and shift-bonus placements remain optional. The native adapter accepts Google’s published rewarded test units only. The web and unconfigured native builds use a local reward simulation.
 
-- **Rewarded Ads Only (`src/systems/monetization.ts`, `src/data/monetizationCatalog.ts`):**
-  - Placements:
-    - `fuel_restore_25`: +25% active vehicle fuel (max 2/day).
-    - `free_car_wash`: Free %100 car wash (max 1/day).
-    - `shift_bonus_20`: +20% completed-shift gross income bonus (max 1/day & max 1/shift).
-  - Strictly prohibited by configuration: banner ads (`allowBanners: false`), forced interstitials (`allowInterstitials: false`).
-  - Context guard: never triggered while driving (`isDriving`) or during passenger dialogue (`isDialogueOpen`).
-  - Consent-first gate: Ad SDK never initializes until the player explicitly records age bracket & consent choice. Minors (`under_13`, `teen_13_17`) are forced to non-personalized ads (`npa: true`, `tagForChildDirectedTreatment` / `tagForUnderAgeOfConsent`, `maxAdContentRating: 'G' | 'PG'`).
-  - Anti-duplication: single-flight request lock + persisted `consumedRewardSessions` prevents duplicate/replayed callbacks.
+## Required for official sandbox testing
 
-- **Cosmetic-Only Non-Consumable Packs (`PREMIUM_COSMETIC_PRODUCTS`):**
-  1. `angara_gold_pack` (`com.bugrakagan.angaramesaisi.cosmetic.angara_gold_pack`)
-  2. `vip_custom_pack` (`com.bugrakagan.angaramesaisi.cosmetic.vip_custom_pack`)
-  3. `exclusive_wheels_interior` (`com.bugrakagan.angaramesaisi.cosmetic.wheels_interior_set`)
-  4. `premium_portraits_pack` (`com.bugrakagan.angaramesaisi.cosmetic.portraits_accessories`)
-  - No pay-to-win stat bonuses, no subscriptions, no randomized loot boxes, no hardcoded production prices.
-  - Supports purchase restoration (`restoreCosmeticPurchases`), pending purchases (`pendingPurchases` for iOS Ask-to-Buy / Android slow payment methods), and test receipt checks.
+| Service | Required external setup |
+|---|---|
+| Google Play Billing | Create the four existing one-time non-consumable SKUs in Play Console. Add a Play Billing bridge compatible with this Capacitor version and the Play target SDK. Distribute a signed internal test build to license testers and verify purchase, pending, acknowledgement, restore, and refund states using Google’s test payment methods. |
+| StoreKit | Register the bundle and matching non-consumables in App Store Connect. Configure signing and a StoreKit 2 bridge. Exercise the flow with a StoreKit configuration and with sandbox testers through a signed device build. Verify restored, pending, revoked, and refunded transactions. |
+| AdMob | Install and sync a compatible native AdMob bridge. Configure the test app IDs and the official rewarded test units for Android and iOS. Verify consent mapping, non-personalized test requests, and the earned-reward event on both platforms. Production IDs and live ad requests stay disabled. |
+| Verification backend | Configure the Google Play Developer API service account and App Store Server API integration in a secure server environment. Provision authenticated callable endpoints, a transactional database, and an entitlement store separate from player saves. Firebase ID tokens can authenticate the game account. Store credentials stay server-side. |
 
----
+The existing repository does not contain native billing or AdMob SDKs. No official transaction, store listing, receipt verification request, or native ad request has run in the current build.
 
-## 2. Production verification requirements
+## Verification and restore contract
 
-- Use a server-owned entitlement ledger bound to the authenticated game account. Treat existing cosmetic ownership, client Firestore saves, test transactions, and prior reward counters as sandbox state.
-- Verify purchases with the platform server APIs. Check the app, SKU, environment, purchase state, account binding, and unique transaction ID before granting ownership. Handle duplicate requests, refunds, revocations, pending purchases, and restoration.
-- Verify provider-signed rewarded-ad callbacks on the server. Bind each callback to an account, placement, and server-issued session. Enforce quotas and grant each reward at most once. Client completion events apply to local sandbox play.
-- Exercise both platforms with store and ad test integrations before considering production activation.
+[The server-side service](../server/cosmeticVerification.ts) accepts an authenticated account and opaque proof. A trusted provider adapter returns the current purchase state, verified app and SKU, store environment, stable transaction identity, and provider-bound account identity. The service checks those fields against its configured environment and catalog before recording ownership. Restore re-verifies supplied purchases and returns the account’s active entitlements in that same environment.
+
+The deployment must supply the provider and persistence adapters. The callable endpoint derives the UID and Play obfuscated account binding or Apple appAccountToken from trusted account records. The transaction adapter uses a unique provider, environment, and transaction key, rejects conflicting owners or SKUs, and processes ordered status updates without duplicating a grant. Acknowledge applicable Play purchases after recording the grant. Apply trusted refund and revocation notifications to the same ledger and reconcile periodically with the provider. Use separate test and production credentials, deployments, and storage. Verification must reject a client-supplied environment and any locally issued demo receipt.
+
+The shipping client reads the demo model only. A future production client must read server-owned entitlements through an authenticated endpoint and keep its offline cache scoped to the account and environment. Importing a gameplay save or demo transaction must never grant a production item. Production activation requires end-to-end store tests and review of consent, ad disclosures, and native configuration.

@@ -40,7 +40,7 @@ import {
   WaitingPassenger,
   WeatherMood,
 } from '../types/game';
-import { getCustomPart } from '../data/customization';
+import { getCustomPart, PREMIUM_RIM_DESIGNS, PREMIUM_WRAP_STRIPES } from '../data/customization';
 import { CAR_WASHES, FUEL_STATIONS } from '../data/livingCity';
 import { REPAIR_SHOPS } from '../data/bossProgression';
 import { LandmarkRenderHandle, buildLandmarkModel } from './LandmarkModels';
@@ -554,6 +554,34 @@ function getLicensePlateTexture(plateText: string, accentHex: string): THREE.Can
   return tex;
 }
 
+function attachPremiumWheelFaces(group: THREE.Group, custom: VehicleCustomizationState, width: number, length: number, height: number): void {
+  const rim = getCustomPart(custom.equippedRim);
+  const design = PREMIUM_RIM_DESIGNS[rim.id];
+  if (!design) return;
+  const depth = 0.145;
+  const face = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(0.028, 0.155, design.spokes > 8 ? 0.027 : 0.046),
+    new THREE.MeshStandardMaterial({ color: '#fff4d0', roughness: 0.29, metalness: 0.71 }),
+    design.spokes * 4,
+  );
+  const point = new THREE.Object3D();
+  let idx = 0;
+  for (const side of [-1, 1]) {
+    for (const axle of [-1, 1]) {
+      for (let i = 0; i < design.spokes; i++) {
+        const angle = i * Math.PI * 2 / design.spokes;
+        point.position.set(side * (width / 2 + 0.04 + depth), height + 0.13 * Math.cos(angle),
+          axle * length * 0.3 + 0.13 * Math.sin(angle));
+        point.rotation.x = angle + design.sweep;
+        point.updateMatrix();
+        face.setMatrixAt(idx++, point.matrix);
+      }
+    }
+  }
+  face.name = rim.id;
+  group.add(face);
+}
+
 function attachVehicleCustomParts(
   group: THREE.Group,
   width: number,
@@ -570,9 +598,10 @@ function attachVehicleCustomParts(
   const roofId = custom.equippedRoofSign || 'roof_stock';
 
   // Wrap stripes (always preserves yellow Taxi & green TAG base body color!)
-  if (wrapId === 'wrap_stripe' || wrapId === 'wrap_ankara06') {
-    const stripeCol = wrapId === 'wrap_ankara06' ? '#15519c' : '#1b2230';
-    const subCol = wrapId === 'wrap_ankara06' ? '#f4b41a' : '#f8fafc';
+  const premiumStripe = PREMIUM_WRAP_STRIPES[wrapId];
+  if (premiumStripe || wrapId === 'wrap_stripe' || wrapId === 'wrap_ankara06') {
+    const stripeCol = premiumStripe?.primary ?? (wrapId === 'wrap_ankara06' ? '#15519c' : '#1b2230');
+    const subCol = premiumStripe?.pinstripe ?? (wrapId === 'wrap_ankara06' ? '#f4b41a' : '#f8fafc');
     const stripeMat = new THREE.MeshBasicMaterial({ color: stripeCol });
     const subMat = new THREE.MeshBasicMaterial({ color: subCol });
     for (const sx of [-0.2, 0.2]) {
@@ -589,7 +618,7 @@ function attachVehicleCustomParts(
 
   // Non-taxi (TAG) optional sleek roof beacon accent (subtle green/gold/LED strip — preserves TAG civilian look!)
   if (!isTaxi && roofId !== 'roof_stock') {
-    const roofCol = roofId === 'roof_vip' ? '#ffd700' : roofId === 'roof_neon' ? '#38bdf8' : '#24c96b';
+    const roofCol = getCustomPart(roofId).swatch;
     const bar = new THREE.Mesh(
       new THREE.BoxGeometry(0.86, 0.14, 0.26),
       new THREE.MeshStandardMaterial({ color: roofCol, emissive: roofCol, emissiveIntensity: 0.65, roughness: 0.25 })
@@ -597,6 +626,7 @@ function attachVehicleCustomParts(
     bar.position.set(0, bodyH + cabinH + 0.34, cabinZ + 0.06);
     const barBase = new THREE.Mesh(new THREE.BoxGeometry(0.94, 0.06, 0.32), INK_MAT);
     barBase.position.set(0, bodyH + cabinH + 0.25, cabinZ + 0.06);
+    bar.name = roofId;
     group.add(barBase, bar);
   }
 
@@ -630,6 +660,44 @@ function attachVehicleCustomParts(
       group.add(fog, pipe);
     }
   }
+  const accessory = getCustomPart(accId);
+  if (accessory.premiumPackId) {
+    const trim = new THREE.Group();
+    trim.name = accessory.id;
+    const decorate = (geometry: THREE.BufferGeometry, color: string, x: number, y: number, z: number) => {
+      const mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color }));
+      mesh.position.set(x, y, z);
+      trim.add(mesh);
+    };
+    switch (accId) {
+      case 'acc_gold_mirror':
+        for (const side of [-1, 1]) {
+          decorate(new THREE.BoxGeometry(0.19, 0.08, 0.2), accessory.swatch,
+            side * (width / 2 + 0.16), bodyH + 0.39, cabinZ + length * 0.18);
+        }
+        break;
+      case 'acc_velvet_dash':
+        decorate(new THREE.BoxGeometry(width * 0.62, 0.06, 0.17), accessory.swatch, 0, bodyH + 0.41, cabinZ + length * 0.25);
+        break;
+      case 'acc_tesbih_interior': {
+        const bead = new THREE.SphereGeometry(0.045, 7, 6);
+        const z = cabinZ + length * 0.23;
+        for (let i = -2; i <= 2; i++) {
+          decorate(bead, accessory.swatch, i * 0.047, bodyH + 0.49 + i * i * 0.014, z);
+        }
+        break;
+      }
+      case 'acc_vip_interior':
+      case 'acc_diplomat_badge': {
+        const z = length * 0.39;
+        decorate(new THREE.CylinderGeometry(0.105, 0.105, 0.045, 12), accessory.swatch, 0, bodyH + 0.34, z);
+        decorate(new THREE.CylinderGeometry(0.051, 0.051, 0.051, 10), '#faf2de', 0, bodyH + 0.353, z);
+        break;
+      }
+    }
+    group.add(trim);
+  }
+
 }
 
 function createHeadlightBeamMesh(width: number, length: number): THREE.Mesh {
@@ -817,13 +885,14 @@ function createStylizedTaxiMesh(
   group.add(roofCap);
 
   // 5. Iconic glowing TAKSİ roof lightbox on dark mounting cradle (customizable style!)
-  const signW = roofId === 'roof_retro' ? 1.24 : roofId === 'roof_vip' ? 1.12 : 0.98;
+  const premiumRoof = getCustomPart(roofId).premiumPackId ? getCustomPart(roofId).swatch : null;
+  const signW = roofId === 'roof_retro' ? 1.24 : roofId === 'roof_vip' || premiumRoof ? 1.12 : 0.98;
   const signH = roofId === 'roof_vip' ? 0.4 : 0.34;
-  const signEmissive = roofId === 'roof_neon' ? '#b8f2ff' : roofId === 'roof_vip' ? '#ffd700' : '#ffdf4d';
+  const signEmissive = premiumRoof ?? (roofId === 'roof_neon' ? '#b8f2ff' : roofId === 'roof_vip' ? '#ffd700' : '#ffdf4d');
   const signIntensity = roofId === 'roof_neon' ? 1.35 : roofId === 'roof_vip' ? 1.1 : 0.85;
   const mountBase = new THREE.Mesh(
     new THREE.BoxGeometry(signW + 0.08, 0.09, 0.44),
-    roofId === 'roof_vip' ? new THREE.MeshStandardMaterial({ color: '#ffd700', roughness: 0.25, metalness: 0.65 }) : INK_MAT
+    roofId === 'roof_vip' || premiumRoof ? new THREE.MeshStandardMaterial({ color: premiumRoof ?? '#ffd700', roughness: 0.25, metalness: 0.65 }) : INK_MAT
   );
   mountBase.position.set(0, bodyH + cabinH + 0.4, cabinZ + 0.08);
   const signMat = new THREE.MeshStandardMaterial({
@@ -836,9 +905,10 @@ function createStylizedTaxiMesh(
   taxiSign.position.set(0, bodyH + cabinH + 0.56, cabinZ + 0.08);
   const signInkCap = new THREE.Mesh(
     new THREE.BoxGeometry(signW + 0.06, 0.055, 0.42),
-    roofId === 'roof_vip' ? new THREE.MeshStandardMaterial({ color: '#ffd700', roughness: 0.2, metalness: 0.7 }) : INK_MAT
+    roofId === 'roof_vip' || premiumRoof ? new THREE.MeshStandardMaterial({ color: premiumRoof ?? '#ffd700', roughness: 0.2, metalness: 0.7 }) : INK_MAT
   );
   signInkCap.position.set(0, bodyH + cabinH + 0.56 + signH * 0.5 + 0.02, cabinZ + 0.08);
+  taxiSign.name = roofId;
   group.add(mountBase, taxiSign, signInkCap);
 
   // 6. Stylized side mirrors (great top-down game-car silhouette!)
@@ -908,6 +978,7 @@ function createStylizedTaxiMesh(
 
   // 10. Custom garage wraps & accessories + headlight beam cone
   attachVehicleCustomParts(group, width, length, bodyH, cabinH, cabinZ, true, customization);
+  if (customization) attachPremiumWheelFaces(group, customization, width, length, 0.37);
   group.add(createHeadlightBeamMesh(width, length));
 
   return group;
@@ -1130,6 +1201,7 @@ function createStylizedTagSedanMesh(
 
   // 8. Custom wraps, accessories & headlight beam cone
   attachVehicleCustomParts(group, width, length, bodyH, cabinH, cabinZ, false, customization);
+  if (customization) attachPremiumWheelFaces(group, customization, width, length, 0.36);
   group.add(createHeadlightBeamMesh(width, length));
 
   return group;
@@ -1148,6 +1220,7 @@ function disposeVehicleMesh(group: THREE.Group): void {
   const materials = new Set<THREE.Material>();
   const geometries = new Set<THREE.BufferGeometry>();
   group.traverse((child) => {
+    if (child instanceof THREE.InstancedMesh) child.dispose();
     if (child instanceof THREE.Mesh) geometries.add(child.geometry);
     if (child instanceof THREE.Mesh || child instanceof THREE.Sprite) {
       for (const material of Array.isArray(child.material) ? child.material : [child.material]) {

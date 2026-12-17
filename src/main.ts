@@ -540,7 +540,7 @@ function bootstrap(): void {
     onToast: (msg, tone) => hud.showToast(msg, tone),
     onOpenDialogue: (session) => {
       resetAllTouchAndInputs();
-      dialogueModal.open(session, lastSessionConfig.career, profile.driverPortraitId);
+      dialogueModal.open(session, lastSessionConfig.career, profile.driverPortraitId, profile.monetization?.equippedPortraitFrame);
     },
     onCloseDialogue: () => {
       dialogueModal.close();

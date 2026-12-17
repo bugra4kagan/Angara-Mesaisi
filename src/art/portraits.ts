@@ -1,3 +1,5 @@
+import kizilayPremiumImg from '../assets/portraits/premium/kizilay-aksami.webp';
+import ulusPremiumImg from '../assets/portraits/premium/ulus-klasigi.webp';
 import { CareerMode, PortraitMood, PortraitSpec } from '../types/game';
 import driverUstaImg from '../assets/portraits/dialogue/taxi-driver.webp';
 import driverGencImg from '../assets/portraits/dialogue/tag-driver.webp';
@@ -209,6 +211,12 @@ export const DRIVER_PORTRAIT_PRESETS: DriverPortraitPreset[] = [
       imageUrl: driverModernImg,
     },
   },
+  { id: 'driver_premium_kizilay', label: 'Kızılay Akşamı', spec: {
+    ...DRIVER_TAG_PORTRAIT, gender: 'f', age: 'adult', hairStyle: 'wavy', imageUrl: kizilayPremiumImg,
+  } },
+  { id: 'driver_premium_ulus', label: 'Ulus Klasiği', spec: {
+    ...DRIVER_TAXI_PORTRAIT, hairStyle: 'curly', facialHair: 'beard', imageUrl: ulusPremiumImg,
+  } },
 ];
 
 export function getDriverPortrait(career: CareerMode, portraitId?: string): PortraitSpec {

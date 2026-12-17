@@ -1,3 +1,4 @@
+import { COSMETIC_SLOT_FIELDS, CUSTOM_PARTS } from '../data/customization';
 import { Capacitor } from '@capacitor/core';
 import {
   AgeBracket,
@@ -12,6 +13,7 @@ import {
   VerifiedReceiptAudit,
 } from '../types/game';
 import {
+  canUseCosmeticPortrait,
   getCosmeticProduct,
   OFFICIAL_TEST_REWARDED_AD_UNITS,
   PREMIUM_COSMETIC_PRODUCTS,
@@ -151,7 +153,7 @@ export function hydrateMonetizationState(
     pendingPurchases: Array.isArray(raw.pendingPurchases)
       ? raw.pendingPurchases.filter(
           (p): p is PendingPurchaseRecord =>
-            Boolean(p && typeof p.productId === 'string' && typeof p.transactionId === 'string')
+            Boolean(p && p.platform === 'sandbox' && getCosmeticProduct(p.productId) && typeof p.transactionId === 'string')
         )
       : [],
     equippedPortraitFrame,
@@ -159,7 +161,7 @@ export function hydrateMonetizationState(
       ? raw.verifiedReceipts
           .filter(
             (r): r is VerifiedReceiptAudit =>
-              Boolean(r && typeof r.transactionId === 'string' && typeof r.productId === 'string')
+              Boolean(r && r.platform === 'sandbox' && typeof r.transactionId === 'string' && getCosmeticProduct(r.productId))
           )
           .slice(-20)
       : [],
@@ -315,6 +317,8 @@ export class CapacitorRewardedAdAdapter implements RewardedAdAdapter {
     unavailable?: boolean;
     error?: string;
   }> {
+    const platform = getNativePlatform();
+    if (platform === 'web') return { completed: false, unavailable: true };
     const plugin = getNativeAdMobPlugin();
     if (!plugin) {
       return { completed: false, unavailable: true, error: 'native_admob_plugin_not_installed' };
@@ -325,12 +329,12 @@ export class CapacitorRewardedAdAdapter implements RewardedAdAdapter {
     }
     try {
       await plugin.prepareRewardVideoAd({
-        adId: params.safety.adUnitId,
+        adId: OFFICIAL_TEST_REWARDED_AD_UNITS[platform],
         isTesting: true,
         npa: params.safety.nonPersonalizedOnly,
       });
       const reward = await plugin.showRewardVideoAd();
-      if (reward && (typeof reward.amount === 'number' ? reward.amount > 0 : true)) {
+      if (reward && typeof reward.amount === 'number' && Number.isFinite(reward.amount) && reward.amount > 0) {
         return {
           completed: true,
         };
@@ -450,7 +454,39 @@ export class SandboxStoreBillingAdapter implements StoreBillingAdapter {
   readonly name = 'sandbox_mock_billing';
   public nextPurchaseOutcome: 'purchased' | 'pending' | 'cancelled' | 'failed' = 'purchased';
   public forceVerificationFailure = false;
-  private sandboxOwnedReceipts: PurchaseReceiptPayload[] = [];
+  private sandboxOwnedReceipts: PurchaseReceiptPayload[];
+
+  constructor(private readonly storage?: Pick<Storage, 'getItem' | 'setItem'>) {
+    this.sandboxOwnedReceipts = this.readLedger();
+  }
+
+  private static readonly ledgerKey = 'angara_cosmetic_demo_ledger_v2';
+
+  private readLedger(): PurchaseReceiptPayload[] {
+    try {
+      const stored: unknown = JSON.parse(this.storage?.getItem(SandboxStoreBillingAdapter.ledgerKey) ?? '[]');
+      if (!Array.isArray(stored)) return [];
+      const seen = new Set<string>();
+      return stored.filter((receipt: PurchaseReceiptPayload) => {
+        if (!receipt || receipt.platform !== 'sandbox' || !getCosmeticProduct(receipt.productId) ||
+            typeof receipt.transactionId !== 'string' || !receipt.transactionId.startsWith('sandbox_tx_') ||
+            receipt.receiptToken !== `sandbox_sig_${receipt.transactionId}` ||
+            !Number.isSafeInteger(receipt.purchasedAt) || seen.has(receipt.productId)) return false;
+        seen.add(receipt.productId);
+        return true;
+      }).slice(0, PREMIUM_COSMETIC_PRODUCTS.length);
+    } catch {
+      return [];
+    }
+  }
+
+  private persistLedger(): void {
+    try {
+      this.storage?.setItem(SandboxStoreBillingAdapter.ledgerKey, JSON.stringify(this.sandboxOwnedReceipts));
+    } catch {
+      // Storage may be disabled. The current session still has its demonstration receipts.
+    }
+  }
 
   seedRestorableReceipt(productId: string): void {
     if (this.sandboxOwnedReceipts.some((r) => r.productId === productId)) return;
@@ -484,6 +520,9 @@ export class SandboxStoreBillingAdapter implements StoreBillingAdapter {
     if (this.nextPurchaseOutcome === 'failed') {
       return { status: 'failed', error: 'sandbox_billing_error' };
     }
+    if (!getCosmeticProduct(productId)) return { status: 'failed', error: 'unknown_product' };
+    const previous = this.sandboxOwnedReceipts.find((receipt) => receipt.productId === productId);
+    if (previous) return { status: 'purchased', receipt: { ...previous } };
     const txId = `sandbox_tx_${productId}_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
     const receipt: PurchaseReceiptPayload = {
       transactionId: txId,
@@ -496,6 +535,7 @@ export class SandboxStoreBillingAdapter implements StoreBillingAdapter {
       return { status: 'pending', receipt };
     }
     this.sandboxOwnedReceipts.push({ ...receipt });
+    this.persistLedger();
     return { status: 'purchased', receipt };
   }
 
@@ -539,6 +579,7 @@ export class MonetizationManager {
   private sdkInitialized = false;
   private activeAdSessionId: string | null = null;
   private activePurchaseProductId: string | null = null;
+  private restoreInProgress = false;
   private inMemoryConsumedSessions = new Set<string>();
   private onlineChecker: () => boolean;
 
@@ -829,18 +870,25 @@ export class MonetizationManager {
       if (!def) continue;
       for (const partId of def.unlockPartIds) unlockedParts.add(partId);
     }
-    if (unlockedParts.size === 0) return;
-
-    const addToCustom = (custom?: { ownedIds: string[] }) => {
+    if (profile.driverPortraitId && !canUseCosmeticPortrait(profile.driverPortraitId, mon.ownedCosmeticPacks)) {
+      profile.driverPortraitId = undefined;
+    }
+    const syncCustomization = (custom?: PlayerProfile['customization']) => {
       if (!custom) return;
+      for (const part of CUSTOM_PARTS) {
+        if (!part.premiumPackId || unlockedParts.has(part.id)) continue;
+        if (custom.ownedIds.includes(part.id)) custom.ownedIds = custom.ownedIds.filter((id) => id !== part.id);
+        const field = COSMETIC_SLOT_FIELDS[part.slot];
+        if (custom[field] === part.id) custom[field] = CUSTOM_PARTS.find((entry) => entry.slot === part.slot)!.id;
+      }
       for (const id of unlockedParts) {
         if (!custom.ownedIds.includes(id)) custom.ownedIds.push(id);
       }
     };
-    addToCustom(profile.customization);
+    syncCustomization(profile.customization);
     if (profile.careers) {
-      addToCustom(profile.careers.taxi?.customization);
-      addToCustom(profile.careers.tag?.customization);
+      syncCustomization(profile.careers.taxi?.customization);
+      syncCustomization(profile.careers.tag?.customization);
     }
   }
 
@@ -873,7 +921,7 @@ export class MonetizationManager {
       };
     }
 
-    if (this.activePurchaseProductId) {
+    if (this.activePurchaseProductId || this.restoreInProgress) {
       return {
         status: 'failed',
         productId,
@@ -968,58 +1016,74 @@ export class MonetizationManager {
       };
     }
 
-    const res = await this.billingAdapter.restorePurchases();
-    if (!res.ok) {
+    if (this.restoreInProgress || this.activePurchaseProductId) {
+      return { ok: false, restoredProductIds: [], pendingProductIds: [], messageTr: 'Başka bir mağaza işlemi sürüyor.' };
+    }
+    this.restoreInProgress = true;
+    try {
+      const res = await this.billingAdapter.restorePurchases();
+      if (!res.ok) {
+        return {
+          ok: false,
+          restoredProductIds: [],
+          pendingProductIds: mon.pendingPurchases.map((p) => p.productId),
+          messageTr: 'Mağaza geri yükleme şu anda yapılamadı.',
+        };
+      }
+
+      const restored: string[] = [];
+      for (const receipt of res.receipts) {
+        if (receipt.platform !== 'sandbox' || !getCosmeticProduct(receipt.productId)) continue;
+        const verify = await this.billingAdapter.verifyReceipt(receipt);
+        if (!verify.valid) continue;
+        if (!mon.ownedCosmeticPacks.includes(receipt.productId)) {
+          mon.ownedCosmeticPacks.push(receipt.productId);
+          restored.push(receipt.productId);
+        }
+        mon.pendingPurchases = mon.pendingPurchases.filter((p) => p.productId !== receipt.productId);
+        if (!mon.verifiedReceipts.some((r) => r.transactionId === receipt.transactionId)) {
+          mon.verifiedReceipts.push({
+            transactionId: receipt.transactionId,
+            productId: receipt.productId,
+            platform: receipt.platform,
+            verifiedAt: now.getTime(),
+          });
+        }
+      }
+
+      for (const pend of res.pending) {
+        if (pend.platform === 'sandbox' && getCosmeticProduct(pend.productId) &&
+            !mon.ownedCosmeticPacks.includes(pend.productId) &&
+            !mon.pendingPurchases.some((p) => p.transactionId === pend.transactionId)) {
+          mon.pendingPurchases.push(pend);
+        }
+      }
+
+      mon.verifiedReceipts = mon.verifiedReceipts.slice(-20);
+      profile.monetization = mon;
+      this.syncCosmeticEntitlements(profile);
+
       return {
-        ok: false,
-        restoredProductIds: [],
+        ok: true,
+        restoredProductIds: restored,
         pendingProductIds: mon.pendingPurchases.map((p) => p.productId),
-        messageTr: 'Mağaza geri yükleme şu anda yapılamadı.',
+        messageTr:
+          restored.length > 0
+            ? `✅ ${restored.length} kozmetik paket başarıyla geri yüklendi.`
+            : mon.ownedCosmeticPacks.length > 0
+            ? 'Mevcut tüm kozmetik paketlerin zaten hesabında aktif.'
+            : 'Geri yüklenecek önceki satın alım bulunamadı.',
       };
+    } finally {
+      this.restoreInProgress = false;
     }
-
-    const restored: string[] = [];
-    for (const receipt of res.receipts) {
-      if (receipt.platform !== 'sandbox' || !getCosmeticProduct(receipt.productId)) continue;
-      const verify = await this.billingAdapter.verifyReceipt(receipt);
-      if (!verify.valid) continue;
-      if (!mon.ownedCosmeticPacks.includes(receipt.productId)) {
-        mon.ownedCosmeticPacks.push(receipt.productId);
-        restored.push(receipt.productId);
-      }
-      mon.pendingPurchases = mon.pendingPurchases.filter((p) => p.productId !== receipt.productId);
-      if (!mon.verifiedReceipts.some((r) => r.transactionId === receipt.transactionId)) {
-        mon.verifiedReceipts.push({
-          transactionId: receipt.transactionId,
-          productId: receipt.productId,
-          platform: receipt.platform,
-          verifiedAt: now.getTime(),
-        });
-      }
-    }
-
-    for (const pend of res.pending) {
-      if (!mon.pendingPurchases.some((p) => p.transactionId === pend.transactionId)) {
-        mon.pendingPurchases.push(pend);
-      }
-    }
-
-    mon.verifiedReceipts = mon.verifiedReceipts.slice(-20);
-    profile.monetization = mon;
-    this.syncCosmeticEntitlements(profile);
-
-    return {
-      ok: true,
-      restoredProductIds: restored,
-      pendingProductIds: mon.pendingPurchases.map((p) => p.productId),
-      messageTr:
-        restored.length > 0
-          ? `✅ ${restored.length} kozmetik paket başarıyla geri yüklendi.`
-          : mon.ownedCosmeticPacks.length > 0
-          ? 'Mevcut tüm kozmetik paketlerin zaten hesabında aktif.'
-          : 'Geri yüklenecek önceki satın alım bulunamadı.',
-    };
   }
 }
 
-export const monetization = new MonetizationManager();
+function localDemoStore(): Storage | undefined {
+  try { return globalThis.localStorage; } catch { return undefined; }
+}
+
+export const monetization = new MonetizationManager({
+  billingAdapter: new SandboxStoreBillingAdapter(localDemoStore()),
+});

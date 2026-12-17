@@ -1,4 +1,4 @@
-import { CareerMode, DialogueSession } from '../types/game';
+import { CareerMode, DialogueSession, PortraitFrameId } from '../types/game';
 import { ensureDistinctNpcPortrait, getDriverPortrait, renderComicPortraitHtml } from '../art/portraits';
 import { renderPixelIconHtml } from '../art/pixelIcons';
 import { isSpeechRecognitionSupported, MicSession, startTurkishMicInput } from '../systems/dialogueEngine';
@@ -246,7 +246,7 @@ export class DialogueModal {
     this.root.style.paddingBottom = '';
   }
 
-  open(session: DialogueSession, career: CareerMode, driverPortraitId?: string): void {
+  open(session: DialogueSession, career: CareerMode, driverPortraitId?: string, frame: PortraitFrameId = 'none'): void {
     this.currentSession = session;
     this.currentCareer = career;
 
@@ -262,6 +262,10 @@ export class DialogueModal {
     }
 
     const driverSpec = getDriverPortrait(this.currentCareer, driverPortraitId);
+    const card = this.driverPortraitEl.parentElement;
+    for (const id of ['frame_gold_crest', 'frame_vip_emerald', 'frame_ankara_sunset']) {
+      card?.classList.toggle(`portrait-frame-${id}`, frame === id);
+    }
     const distinctSpeakerSpec = ensureDistinctNpcPortrait(session.speakerPortrait, driverSpec);
     this.driverPortraitEl.innerHTML = renderComicPortraitHtml(
       driverSpec,

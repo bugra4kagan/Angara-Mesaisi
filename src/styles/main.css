@@ -4083,3 +4083,117 @@ body {
 .landmark-discovery-banner {
   display: none !important;
 }
+
+.premium-store-intro {
+  margin: 2px 0 4px;
+  font-size: 0.83rem;
+  line-height: 1.45;
+  color: #384354;
+}
+
+.premium-pack {
+  --pack-accent: #d97706;
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border: 2px solid #24232c;
+  border-top: 4px solid var(--pack-accent);
+  border-radius: 10px;
+  background: #fffaf0;
+  box-shadow: 0 3px 0 #24232c;
+}
+
+.premium-pack-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.premium-pack-header h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  color: #1c202a;
+  font-size: 1.35rem;
+  line-height: 1;
+}
+
+.premium-pack-status {
+  color: #45414b;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.premium-pack-stage {
+  display: grid;
+  overflow: hidden;
+  border: 1px solid #262435;
+  border-radius: 7px;
+  background: radial-gradient(ellipse at 50% 10%, var(--pack-accent), #161b2b 76%);
+}
+
+.premium-vehicle-stage svg {
+  display: block;
+  max-height: 175px;
+  width: 100%;
+}
+
+.premium-vehicle-stage svg > rect:first-of-type { opacity: 0.35; }
+
+.premium-face-stage {
+  display: flex;
+  justify-content: center;
+  padding-top: 12px;
+}
+
+.premium-face-stage:empty { display: none; }
+
+.premium-frame {
+  width: 95px;
+  height: 95px;
+  overflow: hidden;
+  border: 2px solid #f9e5bd;
+  border-radius: 8px;
+}
+
+.premium-frame img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+.premium-pack > p {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.premium-preview-controls summary {
+  padding: 5px 0;
+  cursor: pointer;
+  font-weight: 800;
+  font-size: 0.79rem;
+}
+
+.premium-preview-selectors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(112px, 1fr));
+  gap: 6px;
+}
+
+.premium-preview-selectors label {
+  display: grid;
+  gap: 3px;
+  padding: 3px 0;
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.premium-preview-selectors select {
+  width: 100%;
+  padding: 6px;
+  border: 1px solid #6d6470;
+  border-radius: 4px;
+  background: #fff;
+  color: #202431;
+  font: inherit;
+}
+
+.premium-action, .premium-restore { min-height: 40px; }

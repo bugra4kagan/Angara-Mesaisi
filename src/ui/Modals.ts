@@ -1,5 +1,5 @@
 import { ANKARA_DISTRICTS, getDistrictById } from '../data/ankaraMapData';
-import { CUSTOM_PARTS, CustomSlot, getCustomPart } from '../data/customization';
+import { buildCosmeticPreview, CUSTOM_PARTS, CustomSlot, getCustomPart, PREMIUM_RIM_DESIGNS, PREMIUM_WRAP_STRIPES } from '../data/customization';
 import { PASSENGER_STORYLINES } from '../data/storylines';
 import { RivalProfile } from '../data/rivals';
 import {
@@ -78,6 +78,7 @@ import { cloudAccount } from '../systems/cloudAccount';
 import { getNativePlatform } from '../systems/nativeBridge';
 import { sound } from '../systems/audio';
 import {
+  canUseCosmeticPortrait,
   PORTRAIT_FRAME_CATALOG,
   PREMIUM_COSMETIC_PRODUCTS,
   REWARDED_PLACEMENTS,
@@ -89,7 +90,6 @@ import {
   hydrateMonetizationState,
   isMinorAgeBracket,
   monetization,
-  StoreProductListing,
 } from '../systems/monetization';
 
 function attachLightDismissFallback(dialog: HTMLDialogElement): void {
@@ -156,6 +156,8 @@ function createDialogShell(titleText: string, headerExtraClass = ''): {
   return { dialog, body, footer, titleEl };
 }
 
+let garagePreviewSequence = 0;
+
 function renderGaragePreviewSvg(
   career: CareerMode,
   vehicleColor: string,
@@ -169,9 +171,23 @@ function renderGaragePreviewSvg(
   const wrapId = custom.equippedWrap || 'wrap_stock';
   const roofId = custom.equippedRoofSign || 'roof_stock';
   const accId = custom.equippedAccessory || 'acc_none';
+  const skyId = `garage-sky-${++garagePreviewSequence}`;
+  const premiumStripe = PREMIUM_WRAP_STRIPES[wrapId];
+  const roofPart = getCustomPart(roofId);
+  const wheelDesign = PREMIUM_RIM_DESIGNS[rim.id];
+  const wheelSpokes = (x: number) => wheelDesign ? Array.from({ length: wheelDesign.spokes }, (_, i) => {
+    const angle = i * 360 / wheelDesign.spokes;
+    return `<path d="M${x},102 L${x + wheelDesign.sweep * 5},95" stroke="#fff4d0" stroke-width="1.45"
+      transform="rotate(${angle} ${x} 105)"/>`;
+  }).join('') : '';
+  const plateText = (plateOverride?.text || plate.plateText || '06 T 006').replace(/[&<>"']/g, '');
+  const candidateBorder = plateOverride?.accentHex ?? plate.swatch;
+  const plateBorder = /^#[0-9a-f]{6}$/i.test(candidateBorder) ? candidateBorder : '#141720';
 
   const wrapMarkup =
-    wrapId === 'wrap_stripe'
+    premiumStripe
+      ? `<rect x="69" y="67" width="174" height="5" rx="1" fill="${premiumStripe.primary}"/><rect x="69" y="74" width="174" height="2" fill="${premiumStripe.pinstripe}"/>`
+      : wrapId === 'wrap_stripe'
       ? `<rect x="78" y="64" width="164" height="5" fill="#1b2230"/><rect x="78" y="72" width="164" height="3" fill="${isTaxi ? '#f8fafc' : '#22c55e'}"/>`
       : wrapId === 'wrap_ankara06'
       ? `<rect x="76" y="63" width="168" height="6" fill="#15519c"/><rect x="76" y="71" width="168" height="3" fill="#f4b41a"/>`
@@ -179,7 +195,10 @@ function renderGaragePreviewSvg(
       ? `<polygon points="88,48 132,48 112,102 68,102" fill="#ffffff" opacity="0.34"/><polygon points="154,48 182,48 162,102 134,102" fill="#e2e8f0" opacity="0.28"/>`
       : '';
 
-  const roofMarkup = isTaxi
+  const roofMarkup = roofPart.premiumPackId
+    ? `<rect x="132" y="22" width="56" height="15" rx="4" fill="${roofPart.swatch}" stroke="#141720" stroke-width="2.5"/>
+      <text x="160" y="33" text-anchor="middle" font-size="9" font-weight="900" fill="#141720">${isTaxi ? 'TAKSİ' : 'TAG'}</text>`
+    : isTaxi
     ? roofId === 'roof_vip'
       ? `<rect x="132" y="21" width="56" height="16" rx="4" fill="#ffd700" stroke="#141720" stroke-width="2.5"/><text x="160" y="33" text-anchor="middle" font-size="9" font-weight="900" fill="#141720">VIP TAKSİ</text>`
       : roofId === 'roof_neon'
@@ -191,6 +210,14 @@ function renderGaragePreviewSvg(
     ? `<rect x="136" y="27" width="48" height="9" rx="4" fill="${roofId === 'roof_vip' ? '#ffd700' : roofId === 'roof_neon' ? '#38bdf8' : '#22c55e'}" stroke="#141720" stroke-width="2"/>`
     : '';
 
+  const premiumAccessory = getCustomPart(accId);
+  const premiumDetail = !premiumAccessory.premiumPackId ? '' : accId === 'acc_gold_mirror'
+    ? '<rect x="220" y="56" width="16" height="8" rx="3" fill="#f59e0b" stroke="#141720"/>'
+    : accId === 'acc_velvet_dash'
+    ? '<path d="M174,59 H223" stroke="#9f1239" stroke-width="5" stroke-linecap="round"/>'
+    : accId === 'acc_tesbih_interior'
+    ? '<path d="M195,48 Q200,62 205,48" fill="none" stroke="#f8ae45" stroke-width="3" stroke-dasharray="2 2"/>'
+    : `<circle cx="256" cy="92" r="5" fill="${premiumAccessory.swatch}" stroke="#fff4d0" stroke-width="2"/>`;
   const accMarkup =
     accId === 'acc_spoiler'
       ? `<path d="M52,66 L66,66 L62,54 L46,54 Z" fill="#141720"/><rect x="44" y="51" width="24" height="5" rx="2" fill="#252e42" stroke="#141720" stroke-width="1.8"/>`
@@ -209,12 +236,12 @@ function renderGaragePreviewSvg(
   return `
     <svg viewBox="0 0 320 144" class="garage-preview-svg" aria-label="Canlı araç önizlemesi">
       <defs>
-        <linearGradient id="gpSky" x1="0" y1="0" x2="0" y2="1">
+        <linearGradient id="${skyId}" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="${isTaxi ? '#1e2a42' : '#0f2922'}"/>
           <stop offset="100%" stop-color="${isTaxi ? '#32476b' : '#1b4738'}"/>
         </linearGradient>
       </defs>
-      <rect x="0" y="0" width="320" height="144" rx="10" fill="url(#gpSky)"/>
+      <rect x="0" y="0" width="320" height="144" rx="10" fill="url(#${skyId})"/>
       <rect x="0" y="106" width="320" height="38" fill="#3a4252"/>
       <line x1="0" y1="106" x2="320" y2="106" stroke="#e2d9c5" stroke-width="3"/>
       <ellipse cx="160" cy="116" rx="108" ry="10" fill="#0b0f18" opacity="0.48"/>
@@ -226,6 +253,7 @@ function renderGaragePreviewSvg(
       <rect x="52" y="62" width="216" height="41" rx="14" fill="${bodyHex}" stroke="#141720" stroke-width="3.5"/>
       ${wrapMarkup}
       ${checkerBand}
+      ${premiumDetail}
       <rect x="252" y="71" width="15" height="11" rx="4" fill="#fffef0" stroke="#141720" stroke-width="2"/>
       <rect x="52" y="72" width="13" height="11" rx="3" fill="#ef4444" stroke="#141720" stroke-width="2"/>
       <circle cx="104" cy="105" r="18" fill="#181c24" stroke="#0d1016" stroke-width="3"/>
@@ -234,15 +262,12 @@ function renderGaragePreviewSvg(
       <circle cx="218" cy="105" r="18" fill="#181c24" stroke="#0d1016" stroke-width="3"/>
       <circle cx="218" cy="105" r="10.5" fill="${rim.swatch}" stroke="#141720" stroke-width="2"/>
       <circle cx="218" cy="105" r="3.5" fill="#141720"/>
+      ${wheelSpokes(104)}${wheelSpokes(218)}
       <g transform="translate(106, 118)">
-        <rect x="0" y="0" width="108" height="20" rx="3" fill="#fcf8ee" stroke="${
-          plateOverride?.accentHex || (plate.swatch === '#fcf8ee' ? '#141720' : plate.swatch)
-        }" stroke-width="2.2"/>
+        <rect x="0" y="0" width="108" height="20" rx="3" fill="#fcf8ee" stroke="${plateBorder}" stroke-width="2.2"/>
         <rect x="0" y="0" width="15" height="20" rx="2" fill="#15519c"/>
         <text x="7.5" y="14" text-anchor="middle" font-size="7.5" font-weight="900" fill="#ffffff">TR</text>
-        <text x="61" y="14" text-anchor="middle" font-size="10.5" font-weight="900" fill="#141720">${
-          plateOverride?.text || plate.plateText || '06 T 006'
-        }</text>
+        <text x="61" y="14" text-anchor="middle" font-size="10.5" font-weight="900" fill="#141720">${plateText}</text>
       </g>
     </svg>
   `;
@@ -525,6 +550,7 @@ export class ModalManager {
     const cards: Array<{ id: string; el: HTMLButtonElement }> = [];
 
     for (const preset of DRIVER_PORTRAIT_PRESETS) {
+      if (!canUseCosmeticPortrait(preset.id, profile.monetization?.ownedCosmeticPacks ?? [])) continue;
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `driver-portrait-choice ${preset.id === selectedPortraitId ? 'is-selected' : ''}`;
@@ -924,8 +950,12 @@ export class ModalManager {
     profile.boss = hydrateBossState(initialCareer, profile.boss ?? profile.careers?.[initialCareer]?.boss);
 
     let activeTab: 'vehicles' | 'garage' | 'property' | 'business' | 'cosmetics' = 'vehicles';
-    let cosmeticListings: StoreProductListing[] | null = null;
     let cosmeticBusy = false;
+    const packOptions = new Map<string, { career: CareerMode; options: string[]; portrait: string; frame: PortraitFrameId }>();
+    const commitCosmetics = (message: string) => {
+      noticeBanner = message;
+      onUpdateProfile({ ...profile });
+    };
     let activeSlot: CustomSlot = 'rim';
     let previewCareer: CareerMode = initialCareer;
     let previewOverride: Partial<VehicleCustomizationState> = {};
@@ -1221,8 +1251,7 @@ export class ModalManager {
         for (const part of CUSTOM_PARTS.filter((p) => p.slot === activeSlot)) {
           const isPremiumPart = Boolean(part.premiumPackId);
           const owned = isPremiumPart
-            ? cust.ownedIds.includes(part.id) ||
-              Boolean(profile.monetization?.ownedCosmeticPacks.includes(part.premiumPackId!))
+            ? Boolean(profile.monetization?.ownedCosmeticPacks.includes(part.premiumPackId!))
             : part.price === 0 || cust.ownedIds.includes(part.id);
           const equipped = cust[slotInfo.field] === part.id;
           const isPreviewing = !equipped && effectivePreview[slotInfo.field] === part.id;
@@ -1300,188 +1329,150 @@ export class ModalManager {
         }
         body.appendChild(partsGrid);
       } else if (activeTab === 'cosmetics') {
-        // ==================== KOZMETİK VİTRİNİ (100% GÖRSEL · SANDBOX/TEST ALTYAPISI) ====================
         const mon = hydrateMonetizationState(profile.monetization);
         profile.monetization = mon;
-        const mCfg = getMonetizationConfig();
+        const intro = document.createElement('p');
+        intro.className = 'premium-store-intro';
+        intro.textContent = 'Görünümleri Taksi ve TAG üzerinde dene. Paketler sadece görsel. Bu deneme mağazasında ücret alınmaz.';
+        body.appendChild(intro);
 
-        if (!cosmeticListings) {
-          void monetization.fetchCosmeticListings().then((list) => {
-            cosmeticListings = list;
-            if (activeTab === 'cosmetics' && dialog.open) render();
+        for (const pack of PREMIUM_COSMETIC_PRODUCTS) {
+          const owned = mon.ownedCosmeticPacks.includes(pack.productId);
+          const pending = mon.pendingPurchases.some((entry) => entry.productId === pack.productId);
+          const parts = pack.unlockPartIds.map(getCustomPart);
+          const bySlot = slotMeta.map(({ slot, label }) => ({ label, parts: parts.filter((part) => part.slot === slot) }))
+            .filter((option) => option.parts.length > 0);
+          const frames = PORTRAIT_FRAME_CATALOG.filter(({ id }) => id === 'none' || pack.unlockPortraitFrames.includes(id));
+          const portraits = DRIVER_PORTRAIT_PRESETS.filter(({ id }) => pack.unlockPortraitIds?.includes(id));
+          const options = packOptions.get(pack.productId) ?? {
+            career: activeCareer, options: bySlot.map(({ parts }) => parts[0].id),
+            portrait: portraits[0]?.id ?? '', frame: pack.unlockPortraitFrames[0] ?? 'none',
+          };
+          packOptions.set(pack.productId, options);
+
+          const card = document.createElement('article');
+          card.className = 'premium-pack';
+          card.dataset.pack = pack.productId;
+          card.style.setProperty('--pack-accent', pack.accentColor);
+          const label = document.createElement('h3');
+          label.textContent = pack.titleTr;
+          const status = document.createElement('span');
+          status.className = 'premium-pack-status';
+          status.textContent = owned ? 'Koleksiyonda' : pending ? 'Onay bekliyor' : 'Ücretsiz deneme';
+          const header = document.createElement('div');
+          header.className = 'premium-pack-header';
+          header.append(label, status);
+
+          const stage = document.createElement('div');
+          stage.className = 'premium-pack-stage';
+          const vehicleStage = document.createElement('div');
+          vehicleStage.className = 'premium-vehicle-stage';
+          const faceStage = document.createElement('div');
+          faceStage.className = 'premium-face-stage';
+          stage.append(faceStage, vehicleStage);
+
+          const updatePreview = () => {
+            const sample = options.career === 'taxi' ? profile.activeTaxiVehicle : profile.activeTagVehicle;
+            const preview = buildCosmeticPreview(createDefaultCustomization(), options.options);
+            vehicleStage.innerHTML = renderGaragePreviewSvg(options.career, getVehicleById(sample).color, preview);
+            faceStage.replaceChildren();
+            if (!portraits.length) return;
+            const preset = portraits.find((entry) => entry.id === options.portrait) ?? portraits[0];
+            const image = document.createElement('div');
+            image.className = `premium-frame portrait-frame-${options.frame}`;
+            image.innerHTML = renderComicPortraitHtml(preset.spec, 'neutral', preset.label);
+            faceStage.append(image);
+          };
+          updatePreview();
+
+          const controls = document.createElement('details');
+          controls.className = 'premium-preview-controls';
+          const summary = document.createElement('summary');
+          summary.textContent = 'Önizlemeyi kişiselleştir';
+          controls.append(summary);
+          const selectors = document.createElement('div');
+          selectors.className = 'premium-preview-selectors';
+          const picker = (title: string, items: readonly { value: string; text: string }[], active: string,
+            onChange: (value: string) => void) => {
+            const field = document.createElement('label');
+            field.textContent = title;
+            const select = document.createElement('select');
+            select.setAttribute('aria-label', `${pack.titleTr} · ${title}`);
+            for (const item of items) select.add(new Option(item.text, item.value));
+            select.value = active;
+            select.addEventListener('change', () => {
+              onChange(select.value);
+              updatePreview();
+            });
+            field.append(select);
+            selectors.append(field);
+          };
+          picker('Araç', [{ value: 'taxi', text: 'Taksi' }, { value: 'tag', text: 'TAG' }], options.career,
+            (value) => { options.career = value === 'tag' ? 'tag' : 'taxi'; });
+          bySlot.forEach(({ label: slot, parts }, i) => {
+            if (parts.length > 1) picker(slot, parts.map(({ id, name }) => ({ value: id, text: name })), options.options[i],
+              (value) => { options.options[i] = value; });
           });
-        }
-
-        const modeBanner = document.createElement('div');
-        modeBanner.className = 'boss-summary-bar monetization-sandbox-bar';
-        modeBanner.innerHTML = `<span>${
-          mCfg.productionEnabled
-            ? '🛡️ Mağaza Doğrulaması Aktif · Sadece Kozmetik'
-            : '🧪 Test / Sandbox Altyapısı · Gerçek Ödeme Kapalı · Sadece Kozmetik'
-        }</span>`;
-        body.appendChild(modeBanner);
-
-        const introP = document.createElement('p');
-        introP.style.margin = '0';
-        introP.style.fontSize = '11.5px';
-        introP.style.fontWeight = '700';
-        introP.style.color = '#334155';
-        introP.textContent =
-          'Tüm paketler yalnızca görsel kozmetiktir. Hız, gelir, yakıt veya oynanış üstünlüğü (pay-to-win), abonelik ya da şans kutusu içermez. Ücretsiz çevrimdışı oyun her zaman tam açıktır.';
-        body.appendChild(introP);
-
-        const listingById = new Map((cosmeticListings ?? []).map((l) => [l.productId, l]));
-
-        for (const prod of PREMIUM_COSMETIC_PRODUCTS) {
-          const isOwned = mon.ownedCosmeticPacks.includes(prod.productId);
-          const isPending = mon.pendingPurchases.some((p) => p.productId === prod.productId);
-          const listing = listingById.get(prod.productId);
-          const priceLabel = listing?.localizedPrice
-            ? listing.localizedPrice
-            : mCfg.productionEnabled
-            ? 'Mağaza fiyatı yükleniyor...'
-            : 'Fiyat mağaza onayında (Sandbox)';
-
-          const card = document.createElement('div');
-          card.className = `boss-card monetization-card ${isOwned ? ownedCardCls : ''}`;
-          card.style.borderLeft = `5px solid ${prod.accentColor}`;
-
-          const head = document.createElement('div');
-          head.style.display = 'flex';
-          head.style.justifyContent = 'space-between';
-          head.style.alignItems = 'center';
-          head.style.gap = '6px';
-          head.innerHTML = `<strong style="font-size:14px;">✨ ${prod.titleTr}</strong>
-            <span class="monetization-badge" style="background:${prod.accentColor};">${prod.badgeTr}</span>`;
-
-          const desc = document.createElement('div');
-          desc.style.fontSize = '11.5px';
-          desc.style.fontWeight = '700';
-          desc.style.color = '#334155';
-          desc.textContent = prod.descriptionTr;
-
-          const ul = document.createElement('ul');
-          ul.className = 'monetization-list';
-          for (const h of prod.highlightsTr) {
-            const li = document.createElement('li');
-            li.textContent = h;
-            ul.appendChild(li);
+          if (portraits.length) {
+            picker('Portre', portraits.map(({ id, label: name }) => ({ value: id, text: name })), options.portrait,
+              (value) => { options.portrait = value; });
+            picker('Çerçeve', frames.map(({ id, labelTr }) => ({ value: id, text: labelTr })), options.frame,
+              (value) => { options.frame = value as PortraitFrameId; });
           }
+          controls.append(selectors);
 
-          const actionRow = document.createElement('div');
-          actionRow.style.display = 'flex';
-          actionRow.style.justifyContent = 'space-between';
-          actionRow.style.alignItems = 'center';
-          actionRow.style.gap = '8px';
-          actionRow.style.marginTop = '4px';
-
-          const priceSpan = document.createElement('span');
-          priceSpan.style.fontSize = '11.5px';
-          priceSpan.style.fontWeight = '800';
-          priceSpan.style.color = isOwned ? '#15803d' : isPending ? '#b45309' : '#1e293b';
-          priceSpan.textContent = isOwned
-            ? '✓ Hesabında Açık (Taksi & TAG)'
-            : isPending
-            ? '⏳ Mağaza Onayı Bekliyor'
-            : priceLabel;
-
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          if (isOwned) {
-            btn.className = 'comic-btn comic-btn--dark';
-            btn.style.padding = '6px 12px';
-            btn.style.fontSize = '12px';
-            btn.textContent = 'GARAJDA KULLAN';
-            btn.addEventListener('click', () => {
-              sound.playClick();
-              activeTab = 'garage';
+          const description = document.createElement('p');
+          description.textContent = pack.descriptionTr;
+          const action = document.createElement('button');
+          action.type = 'button';
+          action.className = 'comic-btn comic-btn--yellow premium-action';
+          action.textContent = owned ? `UYGULA · ${activeCareer === 'taxi' ? 'TAKSİ' : 'TAG'}` : pending ? 'ONAY BEKLİYOR' : 'DENEME PAKETİNİ AÇ';
+          action.disabled = cosmeticBusy || pending;
+          action.addEventListener('click', async () => {
+            if (cosmeticBusy || pending) return;
+            if (owned) {
+              profile.customization = buildCosmeticPreview(profile.customization ?? createDefaultCustomization(), options.options);
+              if (portraits.length && canUseCosmeticPortrait(options.portrait, mon.ownedCosmeticPacks)) {
+                profile.driverPortraitId = options.portrait;
+                mon.equippedPortraitFrame = options.frame;
+              }
+              monetization.syncCosmeticEntitlements(profile);
+              commitCosmetics('Seçtiğin görünüm uygulandı.');
               render();
-            });
-          } else {
-            btn.className = `comic-btn ${isTag ? 'comic-btn--success' : 'comic-btn--yellow'}`;
-            btn.style.padding = '6px 12px';
-            btn.style.fontSize = '12px';
-            btn.textContent = isPending
-              ? 'ONAY BEKLİYOR'
-              : mCfg.productionEnabled
-              ? 'PAKETİ AÇ'
-              : 'SANDBOX TEST AÇ';
-            btn.disabled = cosmeticBusy || isPending;
-            btn.addEventListener('click', () => {
-              if (cosmeticBusy) return;
-              sound.playClick();
-              cosmeticBusy = true;
-              render();
-              void monetization.purchaseCosmeticPack(profile, prod.productId).then((res) => {
-                cosmeticBusy = false;
-                if (res.status === 'purchased') sound.playCash();
-                commitProfile(res.messageTr);
-                render();
-              });
-            });
-          }
-
-          actionRow.append(priceSpan, btn);
-          card.append(head, desc, ul, actionRow);
+              return;
+            }
+            cosmeticBusy = true;
+            render();
+            try {
+              const result = await monetization.purchaseCosmeticPack(profile, pack.productId);
+              commitCosmetics(result.messageTr);
+            } finally {
+              cosmeticBusy = false;
+              if (dialog.open) render();
+            }
+          });
+          card.append(header, stage, description, controls, action);
           body.appendChild(card);
         }
 
-        // Cosmetic Portrait Frame Selector (unlocked via premium_portraits_pack)
-        const frameBox = document.createElement('div');
-        frameBox.className = 'boss-card';
-        const frameTitle = document.createElement('div');
-        frameTitle.style.fontWeight = '900';
-        frameTitle.style.fontSize = '13px';
-        frameTitle.textContent = '🖼️ Profil Portre Çerçevesi (Kozmetik)';
-        const frameRow = document.createElement('div');
-        frameRow.className = 'garage-slot-pills';
-        for (const fr of PORTRAIT_FRAME_CATALOG) {
-          const unlocked = !fr.premiumPackId || mon.ownedCosmeticPacks.includes(fr.premiumPackId);
-          const active = mon.equippedPortraitFrame === fr.id;
-          const fb = document.createElement('button');
-          fb.type = 'button';
-          fb.className = `garage-slot-pill ${active ? 'is-active' : ''}`;
-          fb.style.borderColor = fr.previewBorder;
-          fb.textContent = `${unlocked ? '' : '🔒 '}${fr.labelTr}`;
-          fb.disabled = !unlocked;
-          fb.addEventListener('click', () => {
-            if (!unlocked) return;
-            sound.playClick();
-            mon.equippedPortraitFrame = fr.id as PortraitFrameId;
-            profile.monetization = mon;
-            commitProfile(`🖼️ Profil çerçevesi "${fr.labelTr}" olarak güncellendi.`);
-            render();
-          });
-          frameRow.appendChild(fb);
-        }
-        frameBox.append(frameTitle, frameRow);
-        body.appendChild(frameBox);
-
-        // Restore Purchases Button (Google Play & Apple App Store Requirement)
-        const restoreRow = document.createElement('div');
-        restoreRow.style.display = 'flex';
-        restoreRow.style.gap = '8px';
-        const restoreBtn = document.createElement('button');
-        restoreBtn.type = 'button';
-        restoreBtn.className = 'comic-btn comic-btn--dark';
-        restoreBtn.style.width = '100%';
-        restoreBtn.style.padding = '9px';
-        restoreBtn.style.fontSize = '13px';
-        restoreBtn.textContent = '🔄 SATIN ALIMLARI GERİ YÜKLE (GOOGLE PLAY / APP STORE)';
-        restoreBtn.disabled = cosmeticBusy;
-        restoreBtn.addEventListener('click', () => {
+        const restore = document.createElement('button');
+        restore.type = 'button';
+        restore.className = 'comic-btn comic-btn--dark premium-restore';
+        restore.textContent = 'DENEME PAKETLERİNİ GERİ YÜKLE';
+        restore.disabled = cosmeticBusy;
+        restore.addEventListener('click', async () => {
           if (cosmeticBusy) return;
-          sound.playClick();
           cosmeticBusy = true;
           render();
-          void monetization.restoreCosmeticPurchases(profile).then((res) => {
+          try {
+            const result = await monetization.restoreCosmeticPurchases(profile);
+            commitCosmetics(result.messageTr);
+          } finally {
             cosmeticBusy = false;
-            commitProfile(res.messageTr);
-            render();
-          });
+            if (dialog.open) render();
+          }
         });
-        restoreRow.appendChild(restoreBtn);
-        body.appendChild(restoreRow);
+        body.appendChild(restore);
 
         // Privacy, Age-Appropriate Ads & Consent Preferences Card
         body.appendChild(
