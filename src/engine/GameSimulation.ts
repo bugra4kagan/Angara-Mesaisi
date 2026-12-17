@@ -6,6 +6,10 @@ import {
   OSM_EDGES,
   OSM_NODES,
   RADAR_ZONES,
+  ROAD_PLAY_MAX_X,
+  ROAD_PLAY_MAX_Z,
+  ROAD_PLAY_MIN_X,
+  ROAD_PLAY_MIN_Z,
   SAFE_ZONES,
   SidewalkAnchor,
   TRAFFIC_LIGHTS,
@@ -567,12 +571,14 @@ export class GameSimulation {
 
   updateProfile(profile: PlayerProfile): void {
     this.profile = profile;
-    sound.configure(
-      profile.voice.sfxEnabled,
-      profile.voice.sfxVolume,
-      profile.voice.musicEnabled ?? true,
-      profile.voice.musicVolume ?? 0.45
-    );
+    sound.configure({
+      sfxEnabled: profile.voice.sfxEnabled,
+      sfxVolume: profile.voice.sfxVolume,
+      musicEnabled: profile.voice.musicEnabled ?? true,
+      musicVolume: profile.voice.musicVolume ?? 0.45,
+      engineVolume: profile.voice.engineVolume ?? 0.5,
+      ambienceVolume: profile.voice.ambienceVolume ?? 0.45,
+    });
     if (profile.graphicsQuality) {
       this.renderer.setGraphicsQuality(profile.graphicsQuality, true);
     }
@@ -3454,8 +3460,9 @@ export class GameSimulation {
   }
 
   private resolveBuildingCollisions(): void {
-    this.playerX = Math.max(WORLD_MIN_X, Math.min(WORLD_MAX_X, this.playerX));
-    this.playerZ = Math.max(WORLD_MIN_Z, Math.min(WORLD_MAX_Z, this.playerZ));
+    // Use full OSM road network bounds (includes Esenboğa corridor & outer streets) — never clamp across open asphalt!
+    this.playerX = Math.max(ROAD_PLAY_MIN_X, Math.min(ROAD_PLAY_MAX_X, this.playerX));
+    this.playerZ = Math.max(ROAD_PLAY_MIN_Z, Math.min(ROAD_PLAY_MAX_Z, this.playerZ));
 
     const carRadius = 1.55;
     const assist = this.profile.driving?.drivingAssist ?? true;

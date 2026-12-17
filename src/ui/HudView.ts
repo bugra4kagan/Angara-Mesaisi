@@ -940,11 +940,10 @@ export class HudView {
     }
 
     const roadShort = snap.currentRoadName.replace(/\s*\(.*?\)\s*/g, '');
-    const dmgSuffix = dmg >= 35 ? ` · Hasar %${dmg}` : '';
     this.speedHint.textContent =
       snap.nearbyPassenger || snap.activeRide?.phase === 'going_to_pickup'
-        ? `${snap.speedKmh} km/s · Kaldırıma 2m yanaş ve dur${dmgSuffix}`
-        : `${snap.speedKmh} km/s · ${roadShort}${dmgSuffix}`;
+        ? `${snap.speedKmh} km/s · Kaldırıma 2m yanaş ve dur`
+        : `${snap.speedKmh} km/s · ${roadShort}`;
   }
 
   private adjustMinimapZoom(delta: number): void {

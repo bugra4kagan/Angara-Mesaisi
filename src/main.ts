@@ -40,12 +40,14 @@ function bootstrap(): void {
   let profile = loadProfile();
   // Lazy non-blocking offline-first cloud account initialization (no-op if offline or unconfigured)
   void cloudAccount.init();
-  sound.configure(
-    profile.voice.sfxEnabled,
-    profile.voice.sfxVolume,
-    profile.voice.musicEnabled ?? true,
-    profile.voice.musicVolume ?? 0.45
-  );
+  sound.configure({
+    sfxEnabled: profile.voice.sfxEnabled,
+    sfxVolume: profile.voice.sfxVolume,
+    musicEnabled: profile.voice.musicEnabled ?? true,
+    musicVolume: profile.voice.musicVolume ?? 0.45,
+    engineVolume: profile.voice.engineVolume ?? 0.5,
+    ambienceVolume: profile.voice.ambienceVolume ?? 0.45,
+  });
   sound.setMusicMode('menu');
 
   // Portrait-first 9:16 mobile stage shell
@@ -396,7 +398,7 @@ function bootstrap(): void {
           lastSessionConfig = { career, sessionMode: 'career', difficulty };
           sim.startSession(career, 'career', difficulty);
         }
-        sound.setMusicMode('radio');
+        sound.setMusicMode(career === 'tag' ? 'radio_tag' : 'radio_taxi');
         sound.setEnvironment(sim.getWeather(), true);
       },
       onContinueGame: () => {
@@ -407,7 +409,7 @@ function bootstrap(): void {
         mainMenu.setVisible(false);
         hud.setVisible(true);
         lastSessionConfig = sim.resumeSavedShift();
-        sound.setMusicMode('radio');
+        sound.setMusicMode(lastSessionConfig.career === 'tag' ? 'radio_tag' : 'radio_taxi');
         sound.setEnvironment(sim.getWeather(), true);
       },
       onOpenDriverProfile: () => {

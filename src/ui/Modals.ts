@@ -813,17 +813,37 @@ export class ModalManager {
     sfxCb.checked = draft.voice.sfxEnabled;
     sfxCb.addEventListener('change', () => (draft.voice.sfxEnabled = sfxCb.checked));
     const sfxSpan = document.createElement('span');
-    sfxSpan.textContent = 'Ses efektleri (motor, fren, korna, sinyal, telsiz, ortam)';
+    sfxSpan.textContent = 'Oyun sesleri (motor, ortam, korna, efektler)';
     sfxLabel.append(sfxCb, sfxSpan);
 
     const volSlider = makeSlider(
-      'Efekt ses seviyesi',
+      'Efekt & korna ses seviyesi',
       0,
       1,
       0.05,
       draft.voice.sfxVolume,
       (n) => `${Math.round(n * 100)}%`,
       (n) => (draft.voice.sfxVolume = n)
+    );
+
+    const engineSlider = makeSlider(
+      'Motor ses seviyesi',
+      0,
+      1,
+      0.05,
+      draft.voice.engineVolume ?? 0.5,
+      (n) => `${Math.round(n * 100)}%`,
+      (n) => (draft.voice.engineVolume = n)
+    );
+
+    const ambienceSlider = makeSlider(
+      'Şehir & hava ortam sesi',
+      0,
+      1,
+      0.05,
+      draft.voice.ambienceVolume ?? 0.45,
+      (n) => `${Math.round(n * 100)}%`,
+      (n) => (draft.voice.ambienceVolume = n)
     );
 
     const musicLabel = document.createElement('label');
@@ -833,11 +853,11 @@ export class ModalManager {
     musicCb.checked = draft.voice.musicEnabled ?? true;
     musicCb.addEventListener('change', () => (draft.voice.musicEnabled = musicCb.checked));
     const musicSpan = document.createElement('span');
-    musicSpan.textContent = 'Ankara radyo & menü enstrümantal müziği';
+    musicSpan.textContent = 'Ankara bağlama & radyo enstrümantal müziği';
     musicLabel.append(musicCb, musicSpan);
 
     const musicSlider = makeSlider(
-      'Müzik ses seviyesi',
+      'Müzik & radyo ses seviyesi',
       0,
       1,
       0.05,
@@ -846,7 +866,17 @@ export class ModalManager {
       (n) => (draft.voice.musicVolume = n)
     );
 
-    voiceBox.append(voiceTitle, freeLabel, ttsLabel, sfxLabel, volSlider, musicLabel, musicSlider);
+    voiceBox.append(
+      voiceTitle,
+      freeLabel,
+      ttsLabel,
+      musicLabel,
+      musicSlider,
+      sfxLabel,
+      engineSlider,
+      ambienceSlider,
+      volSlider
+    );
 
     body.append(offlineNotice, nameWrap, gfxBox, viewBox, drivingBox, voiceBox);
 

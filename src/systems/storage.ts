@@ -335,6 +335,8 @@ export function createDefaultProfile(): PlayerProfile {
       sfxVolume: 0.7,
       musicEnabled: true,
       musicVolume: 0.45,
+      engineVolume: 0.5,
+      ambienceVolume: 0.45,
     },
     driving: {
       steeringSensitivity: 0.85,

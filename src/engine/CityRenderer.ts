@@ -13,9 +13,12 @@ import {
   TrafficLightNode,
   WorldBuilding,
   getAnkaraElevation,
+  getBuildingsNear,
   getChunkCoords,
   getChunkData,
   getDistrictVisualZone,
+  getEdgesInBounds,
+  getLandmarkCollidersNear,
   getNearestRoadSegment,
   getNodeHubRadius,
   getTrafficLightState,
@@ -1476,6 +1479,9 @@ export class CityRenderer {
   private lastAppliedCleanliness = -1;
   private serviceStationsGroup!: THREE.Group;
   private roadworkPool: THREE.Group[] = [];
+  private debugCollisionEnabled = false;
+  private debugCollisionGroup: THREE.Group | null = null;
+  private lastDebugCollisionUpdateSec = -99;
   private lastTrafficLightUpdateSec = -1;
   private lastDestColor = '';
   private smoothedCamDt = 1 / 60;
@@ -1846,6 +1852,21 @@ export class CityRenderer {
 
     // Lightweight 3D Ankara Fuel Stations, Car Washes & Pooled Temporary Roadwork Barricades (shared geometry/materials)
     this.buildLivingCityProps();
+
+    // Development-only collision visualization mode (?debugCollisions=1 or Ctrl+Shift+C in dev)
+    if (import.meta.env.DEV && typeof window !== 'undefined') {
+      const qs = new URLSearchParams(window.location.search);
+      this.debugCollisionEnabled = qs.get('debugCollisions') === '1';
+      window.addEventListener('keydown', (e) => {
+        if (e.ctrlKey && e.shiftKey && e.code === 'KeyC') {
+          this.debugCollisionEnabled = !this.debugCollisionEnabled;
+          if (!this.debugCollisionEnabled && this.debugCollisionGroup) {
+            this.debugCollisionGroup.visible = false;
+          }
+          this.lastDebugCollisionUpdateSec = -99;
+        }
+      });
+    }
 
     this.resize(container.clientWidth || 390, container.clientHeight || 780);
   }
@@ -3503,6 +3524,45 @@ export class CityRenderer {
     this.vehicleHeadingArrowMat.color.set(career === 'taxi' ? '#facc15' : '#22c55e');
   }
 
+  private syncDebugCollisionOverlay(px: number, pz: number): void {
+    if (!this.debugCollisionGroup) {
+      this.debugCollisionGroup = new THREE.Group();
+      this.scene.add(this.debugCollisionGroup);
+    }
+    this.debugCollisionGroup.visible = true;
+    while (this.debugCollisionGroup.children.length > 0) {
+      const ch = this.debugCollisionGroup.children[0] as THREE.Mesh;
+      this.debugCollisionGroup.remove(ch);
+      ch.geometry?.dispose?.();
+    }
+    const bMat = new THREE.MeshBasicMaterial({ color: '#ff2d55', wireframe: true });
+    const lMat = new THREE.MeshBasicMaterial({ color: '#00e5ff', wireframe: true });
+    const rMat = new THREE.MeshBasicMaterial({ color: '#39ff14', wireframe: true });
+
+    for (const b of getBuildingsNear(px, pz)) {
+      if (Math.hypot(b.x - px, b.z - pz) > 85) continue;
+      const m = new THREE.Mesh(new THREE.BoxGeometry(b.w, 3.2, b.d), bMat);
+      m.position.set(b.x, getAnkaraElevation(b.x, b.z) + 1.8, b.z);
+      m.rotation.y = b.rot;
+      this.debugCollisionGroup.add(m);
+    }
+    for (const c of getLandmarkCollidersNear(px, pz, 85)) {
+      const geo =
+        c.shape === 'circle'
+          ? new THREE.CylinderGeometry(c.radius, c.radius, 3.6, 12)
+          : new THREE.BoxGeometry((c.hw ?? c.radius) * 2, 3.6, (c.hd ?? c.radius) * 2);
+      const m = new THREE.Mesh(geo, lMat);
+      m.position.set(c.x, getAnkaraElevation(c.x, c.z) + 2.0, c.z);
+      this.debugCollisionGroup.add(m);
+    }
+    for (const e of getEdgesInBounds(px - 80, px + 80, pz - 80, pz + 80)) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(e.width - 1.8, 0.25, e.length), rMat);
+      m.position.set(e.mx, getAnkaraElevation(e.mx, e.mz) + 0.45, e.mz);
+      m.rotation.y = e.angle;
+      this.debugCollisionGroup.add(m);
+    }
+  }
+
   private updateLighting(timeMinutes: number, weather: WeatherMood): void {
     // Skip redundant lighting & material iterations when time/weather haven't meaningfully changed (saves mobile CPU!)
     if (
@@ -4069,6 +4129,12 @@ export class CityRenderer {
       } else {
         grp.visible = false;
       }
+    }
+
+    // Dev-only collision overlay (zero cost when disabled or in production)
+    if (import.meta.env.DEV && this.debugCollisionEnabled && input.elapsedSec - this.lastDebugCollisionUpdateSec > 0.35) {
+      this.lastDebugCollisionUpdateSec = input.elapsedSec;
+      this.syncDebugCollisionOverlay(input.playerX, input.playerZ);
     }
     this.updateLighting(input.timeMinutes, input.weather);
 

@@ -1772,19 +1772,19 @@ li {
 
 .hud-toast {
   position: absolute;
-  bottom: max(50px, calc(env(safe-area-inset-bottom, 10px) + 38px));
+  bottom: calc(max(6px, var(--safe-bottom)) + 146px);
   left: 10px;
-  max-width: min(230px, 62vw);
+  max-width: min(248px, calc(100% - 116px));
   z-index: 26;
-  background: rgba(20, 28, 46, 0.92);
+  background: rgba(20, 28, 46, 0.94);
   color: #ffffff;
   border: 2px solid var(--amber);
   outline: 1.5px solid var(--ink);
   border-radius: 7px;
-  padding: 4px 8px;
-  font-size: 11px;
+  padding: 5px 9px;
+  font-size: 11.5px;
   font-weight: 700;
-  line-height: 1.22;
+  line-height: 1.24;
   box-shadow: 2px 3px 0 rgba(0, 0, 0, 0.45);
   opacity: 0;
   transform: translateY(6px);
@@ -1865,28 +1865,38 @@ li {
   color: #9ff5c4;
 }
 
-/* Bottom Arcade Dock: KONUŞ & Copper-Amber NİTRO */
+/* Bottom Arcade Dock: dedicated non-overlapping zones above bottom telemetry bar */
 .hud-bottom-left {
   position: absolute;
-  left: 12px;
-  bottom: max(16px, env(safe-area-inset-bottom, 16px));
-  pointer-events: auto;
+  left: 10px;
+  bottom: calc(max(6px, var(--safe-bottom)) + 34px);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 7px;
+  max-width: calc(100% - 116px);
+  z-index: 24;
+  pointer-events: none;
 }
 
 .konus-btn {
-  padding: 8px 13px;
+  padding: 7px 11px;
   border-radius: 8px;
   background: linear-gradient(180deg, var(--paper) 0%, var(--stone-mid) 100%);
   border: 3px solid var(--ink);
   box-shadow: 3px 4px 0 var(--ink);
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 6px;
   cursor: pointer;
   color: var(--ink);
   font-family: var(--font-display);
-  font-weight: 700;
-  font-size: 16px;
+  font-weight: 800;
+  font-size: 14.5px;
+  line-height: 1.1;
+  max-width: 100%;
+  white-space: nowrap;
+  pointer-events: auto;
 }
 
 .konus-btn.is-hidden {
@@ -1900,12 +1910,13 @@ li {
 
 .hud-bottom-right {
   position: absolute;
-  right: 12px;
-  bottom: max(16px, env(safe-area-inset-bottom, 16px));
+  right: 10px;
+  bottom: calc(max(6px, var(--safe-bottom)) + 34px);
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 9px;
+  gap: 8px;
+  z-index: 24;
   pointer-events: auto;
 }
 
@@ -2095,18 +2106,26 @@ li {
 
 .speed-hint-pill {
   position: absolute;
-  left: 50%;
-  bottom: max(14px, env(safe-area-inset-bottom, 14px));
-  transform: translateX(-50%);
-  background: rgba(20, 28, 46, 0.85);
+  left: 10px;
+  right: 10px;
+  bottom: max(6px, var(--safe-bottom));
+  margin: 0 auto;
+  width: fit-content;
+  max-width: calc(100% - 20px);
+  z-index: 22;
+  background: rgba(20, 28, 46, 0.88);
   color: var(--stone);
   border: 2px solid var(--navy-light);
   border-radius: 6px;
-  padding: 3px 10px;
+  padding: 2px 10px;
   font-family: var(--font-display);
   font-size: 12px;
   font-weight: 700;
+  line-height: 1.25;
+  text-align: center;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   pointer-events: none;
 }
 
@@ -2848,7 +2867,7 @@ dialog.comic-dialog::backdrop {
 .map-info-title,
 .radio-dispatch-route,
 .hud-toast {
-  font-size: 15px;
+  font-size: 12.5px;
   font-weight: 700;
 }
 

@@ -1,38 +1,61 @@
 import { WeatherMood } from '../types/game';
 
-export type MusicMode = 'off' | 'menu' | 'radio';
+export type MusicMode = 'off' | 'menu' | 'radio' | 'radio_taxi' | 'radio_tag';
 export type CabinMusicLevel = 'off' | 'low' | 'normal';
 
+export interface AudioConfigInput {
+  sfxEnabled: boolean;
+  sfxVolume: number;
+  musicEnabled?: boolean;
+  musicVolume?: number;
+  engineVolume?: number;
+  ambienceVolume?: number;
+}
+
 /**
- * Lightweight, 100% Offline Procedural Web Audio Engine for Angara Mesaisi.
- * - Zero copyrighted recordings, zero large binary assets, zero decode stutter on Android/iOS.
- * - Separate SFX & Music volume controls.
- * - Original Ankara-inspired Anatolian instrumental music (menu theme + in-car radio).
- * - Continuous smooth dual-oscillator vehicle engine (zero per-frame oscillator allocations).
- * - Braking hush, turn-indicator click, dual-chord horn, authentic radio-dispatch squelch & weather ambience.
+ * 100% Offline Procedural Ankara Acoustic Audio Engine for Angara Mesaisi.
+ * - Zero copyrighted recordings, zero external audio downloads, zero APK bloat.
+ * - Karplus-Strong physically modeled plucked Bağlama (double-course Anatolian string timbre).
+ * - Acoustic Darbuka (Düm / Tek / Ka membrane & slap) + Ankara Kaşık (wooden spoons).
+ * - 3 distinct original multi-phrase compositions:
+ *     1) Main Menu ('menu'): energetic original Ankara instrumental (bağlama + darbuka + kaşık)
+ *     2) Taxi Radio ('radio_taxi'): rotating traditional Ankara 4/4 & 9/8 Aksak bağlama tracks
+ *     3) TAG Radio ('radio_tag'): modern Anatolian lounge groove (warm electric piano + sub-bass + modern bağlama)
+ * - 4 separate persistent volume controls: Music, Engine, Ambience, and SFX.
+ * - Smooth fade-in/out on mode switches and app backgrounding (Android WebView & iOS WKWebView safe).
  */
 class SoundManager {
   private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+
   private sfxEnabled = true;
   private sfxVolume = 0.7;
   private musicEnabled = true;
   private musicVolume = 0.45;
+  private engineVolume = 0.5;
+  private ambienceVolume = 0.45;
 
-  // Music sequencer state (original procedural Anatolian instrumentals)
+  // Music scheduler state (lookahead scheduling for rock-steady groove)
   private musicMode: MusicMode = 'off';
   private cabinMusicLevel: CabinMusicLevel = 'normal';
   private musicTimer: number | null = null;
   private musicStep = 0;
+  private nextNoteTime = 0;
+  private taxiTrackIndex = 0;
   private musicGain: GainNode | null = null;
+  private musicBodyFilter: BiquadFilterNode | null = null;
 
-  // Persistent continuous vehicle engine nodes (zero per-frame allocation!)
+  // Cached Karplus-Strong plucked Bağlama buffers by rounded frequency (tiny memory, zero GC!)
+  private baglamaBufferCache = new Map<number, AudioBuffer>();
+
+  // Persistent warm engine nodes (filtered dual-triangle purr — zero harsh sawtooth buzz!)
   private engineOscMain: OscillatorNode | null = null;
   private engineOscSub: OscillatorNode | null = null;
   private engineFilter: BiquadFilterNode | null = null;
   private engineGain: GainNode | null = null;
   private engineActive = false;
 
-  // Lightweight filtered noise buffer (reused for radio squelch, braking & weather ambience)
+  // Filtered pink noise buffer (reused for ambience, darbuka skin slap, braking & VHF squelch)
   private noiseBuffer: AudioBuffer | null = null;
   private ambientSrc: AudioBufferSourceNode | null = null;
   private ambientFilter: BiquadFilterNode | null = null;
@@ -40,41 +63,87 @@ class SoundManager {
   private currentWeather: WeatherMood = 'clear';
   private inGameEnv = false;
 
-  // Rate limiters for subtle vehicle cues
   private lastBrakeCueMs = 0;
-  private lastIndicatorMs = 0;
-  private indicatorToggle = false;
   private suspended = false;
 
-  configure(sfxEnabled: boolean, sfxVolume: number, musicEnabled = true, musicVolume = 0.45): void {
-    this.sfxEnabled = sfxEnabled;
-    this.sfxVolume = Math.max(0, Math.min(1, sfxVolume));
-    this.musicEnabled = musicEnabled;
-    this.musicVolume = Math.max(0, Math.min(1, musicVolume));
+  configure(
+    sfxEnabledOrCfg: boolean | AudioConfigInput,
+    sfxVolume = 0.7,
+    musicEnabled = true,
+    musicVolume = 0.45,
+    engineVolume = 0.5,
+    ambienceVolume = 0.45
+  ): void {
+    if (typeof sfxEnabledOrCfg === 'object') {
+      this.sfxEnabled = sfxEnabledOrCfg.sfxEnabled;
+      this.sfxVolume = this.clamp01(sfxEnabledOrCfg.sfxVolume);
+      this.musicEnabled = sfxEnabledOrCfg.musicEnabled ?? true;
+      this.musicVolume = this.clamp01(sfxEnabledOrCfg.musicVolume ?? 0.45);
+      this.engineVolume = this.clamp01(sfxEnabledOrCfg.engineVolume ?? 0.5);
+      this.ambienceVolume = this.clamp01(sfxEnabledOrCfg.ambienceVolume ?? 0.45);
+    } else {
+      this.sfxEnabled = sfxEnabledOrCfg;
+      this.sfxVolume = this.clamp01(sfxVolume);
+      this.musicEnabled = musicEnabled;
+      this.musicVolume = this.clamp01(musicVolume);
+      this.engineVolume = this.clamp01(engineVolume);
+      this.ambienceVolume = this.clamp01(ambienceVolume);
+    }
     this.syncMusicGain();
     this.syncAmbientGain();
-    if (!this.sfxEnabled || this.sfxVolume <= 0.01) {
+    if (!this.sfxEnabled || this.engineVolume <= 0.01) {
       this.silenceEngine();
     }
     this.syncMusicLoop();
   }
 
+  private clamp01(v: number): number {
+    return Number.isFinite(v) ? Math.max(0, Math.min(1, v)) : 0.5;
+  }
+
+  getVolumes(): { music: number; engine: number; ambience: number; sfx: number } {
+    return {
+      music: this.musicEnabled ? this.musicVolume : 0,
+      engine: this.sfxEnabled ? this.engineVolume : 0,
+      ambience: this.sfxEnabled ? this.ambienceVolume : 0,
+      sfx: this.sfxEnabled ? this.sfxVolume : 0,
+    };
+  }
+
+  getMusicMode(): MusicMode {
+    return this.musicMode;
+  }
+
   getMusicEffectiveGain(): number {
     if (!this.musicEnabled || this.musicVolume <= 0.01 || this.musicMode === 'off') return 0;
-    if (this.musicMode === 'menu') return this.musicVolume * 0.24;
-    // In-car radio responds directly to passenger cabin requests (off / low / normal)!
-    const cabinMult = this.cabinMusicLevel === 'off' ? 0 : this.cabinMusicLevel === 'low' ? 0.34 : 0.78;
-    return this.musicVolume * 0.26 * cabinMult;
+    if (this.musicMode === 'menu') return this.musicVolume * 0.34;
+    const cabinMult = this.cabinMusicLevel === 'off' ? 0 : this.cabinMusicLevel === 'low' ? 0.32 : 0.78;
+    return this.musicVolume * 0.3 * cabinMult;
   }
 
   setMusicMode(mode: MusicMode): void {
-    if (this.musicMode === mode) {
+    const normalized: MusicMode = mode === 'radio' ? 'radio_taxi' : mode;
+    if (this.musicMode === normalized) {
       this.syncMusicGain();
       return;
     }
-    this.musicMode = mode;
+    this.musicMode = normalized;
     this.musicStep = 0;
-    this.syncMusicGain();
+    if (this.ctx) {
+      this.nextNoteTime = this.ctx.currentTime + 0.08;
+    }
+    // Smooth crossfade envelope on track/mode change (no abrupt clicks!)
+    if (this.ctx && this.musicGain) {
+      const now = this.ctx.currentTime;
+      try {
+        this.musicGain.gain.cancelScheduledValues(now);
+        this.musicGain.gain.setTargetAtTime(0.001, now, 0.06);
+        this.musicGain.gain.setTargetAtTime(this.getMusicEffectiveGain(), now + 0.14, 0.16);
+      } catch {
+        // ignore
+      }
+    }
+    this.stopMusicTimer();
     this.syncMusicLoop();
   }
 
@@ -93,7 +162,6 @@ class SoundManager {
     this.syncAmbientGain();
   }
 
-  /** Unlocks Web Audio on iOS Safari / WKWebView / Android Chrome during the first user gesture */
   unlock(): void {
     const ctx = this.ensureContext(true);
     if (!ctx) return;
@@ -104,10 +172,9 @@ class SoundManager {
       src.connect(ctx.destination);
       src.start(0);
     } catch {
-      // Safe no-op if audio context is restricted
+      // safe no-op
     }
-    const state = ctx.state as string;
-    if (state !== 'running') {
+    if ((ctx.state as string) !== 'running') {
       try {
         void ctx
           .resume()
@@ -125,30 +192,40 @@ class SoundManager {
     }
   }
 
-  /** Suspends Web Audio cleanly on app background / phone call interruption */
   suspend(): void {
     this.suspended = true;
     this.stopMusicTimer();
     this.silenceEngine();
     if (!this.ctx) return;
     try {
+      if (this.masterGain) {
+        this.masterGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.04);
+      }
       if (this.ctx.state === 'running') {
-        void this.ctx.suspend();
+        const ctxRef = this.ctx;
+        window.setTimeout(() => {
+          if (this.suspended && ctxRef.state === 'running') {
+            void ctxRef.suspend().catch(() => {});
+          }
+        }, 120);
       }
     } catch {
       // ignore
     }
   }
 
-  /** Resumes Web Audio cleanly when returning to foreground (handles iOS WKWebView 'interrupted' state!) */
   resume(): void {
     this.suspended = false;
     if ((!this.sfxEnabled && !this.musicEnabled) || !this.ctx) return;
     try {
+      if (this.masterGain) {
+        this.masterGain.gain.setTargetAtTime(1.0, this.ctx.currentTime, 0.08);
+      }
       if ((this.ctx.state as string) !== 'running') {
         void this.ctx
           .resume()
           .then(() => {
+            if (this.ctx) this.nextNoteTime = this.ctx.currentTime + 0.06;
             this.syncMusicLoop();
             this.syncAmbientGain();
           })
@@ -158,13 +235,15 @@ class SoundManager {
     } catch {
       // ignore
     }
+    if (this.ctx) this.nextNoteTime = this.ctx.currentTime + 0.06;
     this.syncMusicLoop();
     this.syncAmbientGain();
   }
 
-  private ensureContext(allowMusicOnly = false): AudioContext | null {
-    const anyEnabled = allowMusicOnly
-      ? (this.sfxEnabled && this.sfxVolume > 0.01) || (this.musicEnabled && this.musicVolume > 0.01)
+  private ensureContext(allowAny = false): AudioContext | null {
+    const anyEnabled = allowAny
+      ? (this.sfxEnabled && (this.sfxVolume > 0.01 || this.engineVolume > 0.01 || this.ambienceVolume > 0.01)) ||
+        (this.musicEnabled && this.musicVolume > 0.01)
       : this.sfxEnabled && this.sfxVolume > 0.01;
     if (!anyEnabled || this.suspended) return null;
     if (typeof window === 'undefined') return null;
@@ -175,6 +254,9 @@ class SoundManager {
           (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
         if (!AudioCtx) return null;
         this.ctx = new AudioCtx();
+        this.masterGain = this.ctx.createGain();
+        this.masterGain.gain.value = 1.0;
+        this.masterGain.connect(this.ctx.destination);
         this.ctx.onstatechange = () => {
           if (this.ctx && this.ctx.state === 'running' && !this.suspended) {
             this.syncMusicLoop();
@@ -191,11 +273,19 @@ class SoundManager {
     }
   }
 
+  private getDest(ctx: AudioContext): AudioNode {
+    if (!this.masterGain) {
+      this.masterGain = ctx.createGain();
+      this.masterGain.gain.value = 1.0;
+      this.masterGain.connect(ctx.destination);
+    }
+    return this.masterGain;
+  }
+
   private getNoiseBuffer(ctx: AudioContext): AudioBuffer {
     if (this.noiseBuffer && this.noiseBuffer.sampleRate === ctx.sampleRate) {
       return this.noiseBuffer;
     }
-    // 1.5s reusable lightweight pink-ish noise buffer (~66k samples)
     const len = Math.floor(ctx.sampleRate * 1.5);
     const buf = ctx.createBuffer(1, len, ctx.sampleRate);
     const data = buf.getChannelData(0);
@@ -207,18 +297,181 @@ class SoundManager {
       b0 = 0.997 * b0 + white * 0.029;
       b1 = 0.985 * b1 + white * 0.032;
       b2 = 0.950 * b2 + white * 0.048;
-      data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.14) * 1.6));
+      data[i] = Math.max(-1, Math.min(1, (b0 + b1 + b2 + white * 0.14) * 1.55));
     }
     this.noiseBuffer = buf;
     return buf;
   }
 
-  // ==================== ORIGINAL PROCEDURAL ANKARA INSTRUMENTAL MUSIC ====================
+  // ==================== KARPLUS-STRONG ACOUSTIC BAĞLAMA SYNTHESIS ====================
+  private getBaglamaBuffer(ctx: AudioContext, freq: number): AudioBuffer {
+    const key = Math.round(freq * 10);
+    const cached = this.baglamaBufferCache.get(key);
+    if (cached && cached.sampleRate === ctx.sampleRate) return cached;
+
+    const sr = ctx.sampleRate;
+    const dur = 0.72;
+    const totalSamples = Math.floor(sr * dur);
+    const buf = ctx.createBuffer(1, totalSamples, sr);
+    const out = buf.getChannelData(0);
+
+    // Double-course Turkish Bağlama string (primary + slightly detuned unison string for warm acoustic chorus!)
+    const synthCourse = (f: number, gain: number, damp: number) => {
+      const period = Math.max(8, Math.round(sr / f));
+      const ring = new Float32Array(period);
+      // Warm plectrum (tezene) pluck burst smoothed with 1-pole lowpass so ZERO harsh metallic click
+      let prevInit = 0;
+      for (let i = 0; i < period; i++) {
+        const raw = (Math.random() * 2 - 1) * Math.sin((Math.PI * i) / period);
+        prevInit = 0.55 * prevInit + 0.45 * raw;
+        ring[i] = prevInit;
+      }
+      let idx = 0;
+      let prev = ring[period - 1];
+      for (let i = 0; i < totalSamples; i++) {
+        const cur = ring[idx];
+        const next = damp * 0.5 * (cur + prev);
+        ring[idx] = next;
+        prev = cur;
+        idx = (idx + 1) % period;
+        // Smooth natural decay envelope
+        const env = i < 48 ? i / 48 : 1 - (i / totalSamples) * 0.25;
+        out[i] += cur * gain * env;
+      }
+    };
+
+    synthCourse(freq, 0.58, 0.992);
+    synthCourse(freq * 1.0032, 0.34, 0.99);
+
+    // Prevent cache growth beyond ~48 notes
+    if (this.baglamaBufferCache.size > 48) {
+      this.baglamaBufferCache.clear();
+    }
+    this.baglamaBufferCache.set(key, buf);
+    return buf;
+  }
+
+  private triggerBaglama(
+    ctx: AudioContext,
+    dest: AudioNode,
+    freq: number,
+    when: number,
+    amp: number,
+    dur = 0.42
+  ): void {
+    const src = ctx.createBufferSource();
+    src.buffer = this.getBaglamaBuffer(ctx, freq);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(amp, when);
+    g.gain.setTargetAtTime(0.0008, when + Math.max(0.06, dur * 0.65), Math.max(0.05, dur * 0.28));
+    src.connect(g).connect(dest);
+    src.start(when);
+    src.stop(when + dur + 0.22);
+  }
+
+  private triggerWarmBass(
+    ctx: AudioContext,
+    dest: AudioNode,
+    freq: number,
+    when: number,
+    amp: number,
+    dur: number
+  ): void {
+    const osc = ctx.createOscillator();
+    const lp = ctx.createBiquadFilter();
+    const g = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(freq, when);
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(freq * 2.6, when);
+    g.gain.setValueAtTime(0.0008, when);
+    g.gain.linearRampToValueAtTime(amp, when + 0.018);
+    g.gain.exponentialRampToValueAtTime(0.0008, when + dur);
+    osc.connect(lp).connect(g).connect(dest);
+    osc.start(when);
+    osc.stop(when + dur + 0.03);
+  }
+
+  private triggerElectricPadChord(
+    ctx: AudioContext,
+    dest: AudioNode,
+    freqs: number[],
+    when: number,
+    amp: number,
+    dur: number
+  ): void {
+    for (let i = 0; i < freqs.length; i++) {
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freqs[i], when);
+      g.gain.setValueAtTime(0.0008, when);
+      g.gain.linearRampToValueAtTime(amp / freqs.length, when + 0.055);
+      g.gain.exponentialRampToValueAtTime(0.0008, when + dur);
+      osc.connect(g).connect(dest);
+      osc.start(when);
+      osc.stop(when + dur + 0.04);
+    }
+  }
+
+  private triggerAcousticDarbuka(
+    ctx: AudioContext,
+    dest: AudioNode,
+    when: number,
+    stroke: 'dum' | 'tek' | 'ka',
+    amp: number
+  ): void {
+    if (stroke === 'dum') {
+      // Deep warm goblet-drum membrane thump
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(118, when);
+      osc.frequency.exponentialRampToValueAtTime(56, when + 0.13);
+      g.gain.setValueAtTime(0.001, when);
+      g.gain.linearRampToValueAtTime(amp, when + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0008, when + 0.16);
+      osc.connect(g).connect(dest);
+      osc.start(when);
+      osc.stop(when + 0.18);
+      return;
+    }
+    // Crisp organic skin slap (filtered noise burst — ZERO harsh triangle laser chirp!)
+    const src = ctx.createBufferSource();
+    src.buffer = this.getNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(stroke === 'tek' ? 2150 : 2850, when);
+    bp.Q.value = stroke === 'tek' ? 2.6 : 3.2;
+    const g = ctx.createGain();
+    const dur = stroke === 'tek' ? 0.042 : 0.026;
+    g.gain.setValueAtTime(amp, when);
+    g.gain.exponentialRampToValueAtTime(0.0008, when + dur);
+    src.connect(bp).connect(g).connect(dest);
+    src.start(when, Math.random() * 0.4, dur + 0.01);
+  }
+
+  private triggerAnkaraKasik(ctx: AudioContext, dest: AudioNode, when: number, amp: number): void {
+    // Authentic Ankara wooden spoons ("kaşık") resonant double-wood click!
+    const src = ctx.createBufferSource();
+    src.buffer = this.getNoiseBuffer(ctx);
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.frequency.setValueAtTime(1620, when);
+    bp.Q.value = 5.5;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(amp, when);
+    g.gain.exponentialRampToValueAtTime(0.0008, when + 0.024);
+    src.connect(bp).connect(g).connect(dest);
+    src.start(when, 0.15, 0.03);
+  }
+
+  // ==================== ORIGINAL ANKARA INSTRUMENTAL SEQUENCER ====================
   private syncMusicGain(): void {
     if (!this.ctx || !this.musicGain) return;
     const target = this.getMusicEffectiveGain();
     try {
-      this.musicGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.12);
+      this.musicGain.gain.setTargetAtTime(target, this.ctx.currentTime, 0.15);
     } catch {
       // ignore
     }
@@ -243,137 +496,175 @@ class SoundManager {
     if (!ctx || ctx.state !== 'running') return;
     if (!this.musicGain) {
       this.musicGain = ctx.createGain();
-      this.musicGain.gain.value = target;
-      this.musicGain.connect(ctx.destination);
+      this.musicGain.gain.value = 0.001;
+      // Warm woody master music tone filter so nothing ever sounds piercing on phone speakers!
+      this.musicBodyFilter = ctx.createBiquadFilter();
+      this.musicBodyFilter.type = 'lowpass';
+      this.musicBodyFilter.frequency.value = 4600;
+      this.musicGain.connect(this.musicBodyFilter).connect(this.getDest(ctx));
     }
     this.syncMusicGain();
     if (this.musicTimer !== null) return;
 
-    const stepMs = this.musicMode === 'menu' ? 270 : 195;
+    this.nextNoteTime = ctx.currentTime + 0.05;
     this.musicTimer = window.setInterval(() => {
-      this.playNextMusicStep();
-    }, stepMs);
+      this.scheduleMusicAhead();
+    }, 45);
   }
 
-  private playNextMusicStep(): void {
+  private getStepDurationSec(): number {
+    if (this.musicMode === 'menu') return 0.145; // Energetic ~103-110 BPM 16th/8th Ankara groove
+    if (this.musicMode === 'radio_tag') return 0.155; // Smooth ~97 BPM modern Anatolian groove
+    // Taxi radio rotates between lively 4/4 Ankara Oyun Havası and classic 9/8 Aksak!
+    return this.taxiTrackIndex % 2 === 0 ? 0.142 : 0.165;
+  }
+
+  private scheduleMusicAhead(): void {
     if (!this.ctx || !this.musicGain || this.ctx.state !== 'running' || this.suspended) return;
-    const gainLevel = this.getMusicEffectiveGain();
-    if (gainLevel <= 0.001) {
+    if (this.getMusicEffectiveGain() <= 0.001) {
       this.stopMusicTimer();
       return;
     }
-    const ctx = this.ctx;
-    const now = ctx.currentTime;
-    const step = this.musicStep++;
+    const now = this.ctx.currentTime;
+    if (this.nextNoteTime < now - 0.25) {
+      this.nextNoteTime = now + 0.04;
+    }
+    const stepDur = this.getStepDurationSec();
+    while (this.nextNoteTime < now + 0.18) {
+      this.playMusicStepAt(this.musicStep, this.nextNoteTime, stepDur);
+      this.nextNoteTime += stepDur;
+      this.musicStep++;
+    }
+  }
 
+  private playMusicStepAt(step: number, when: number, stepDur: number): void {
+    if (!this.ctx || !this.musicGain) return;
+    const ctx = this.ctx;
+    const dest = this.musicGain;
+
+    // 1) MAIN MENU: "Başkent Akşamı" — 64-step original energetic Ankara bağlama + darbuka + kaşık!
     if (this.musicMode === 'menu') {
-      // Original nostalgic Ankara twilight instrumental (Hüseyni / A-minor saz pluck + warm electric bass)
-      // 16-step gentle pattern
-      const melodyHz = [
-        440, 0, 523.25, 493.88, 440, 0, 392, 440,
-        329.63, 0, 392, 440, 493.88, 0, 440, 0,
+      const s = step % 64;
+      // Original A-Hüseyni / Kürdi 4-phrase composition (A, A', B, C)
+      const lead: number[] = [
+        // Phrase A (energetic call)
+        440, 0, 493.88, 523.25, 493.88, 0, 440, 392,
+        440, 0, 392, 329.63, 392, 0, 440, 0,
+        // Phrase A' (rising answer)
+        440, 0, 523.25, 587.33, 523.25, 0, 493.88, 440,
+        392, 0, 440, 493.88, 440, 0, 0, 0,
+        // Phrase B (bright high Anatolian bridge)
+        587.33, 0, 659.25, 587.33, 523.25, 0, 493.88, 523.25,
+        440, 0, 493.88, 523.25, 493.88, 0, 440, 392,
+        // Phrase C (joyful Ankara resolution)
+        329.63, 392, 440, 0, 493.88, 440, 392, 329.63,
+        392, 0, 440, 0, 440, 0, 0, 0,
       ];
-      const bassHz = [110, 0, 0, 0, 146.83, 0, 0, 0, 130.81, 0, 0, 0, 110, 0, 164.81, 0];
-      const m = melodyHz[step % 16];
-      const b = bassHz[step % 16];
-      if (m > 0) this.triggerSazPluck(ctx, this.musicGain, m, now, 0.24, 0.34);
-      if (b > 0) this.triggerWarmBass(ctx, this.musicGain, b, now, 0.28, 0.42);
-      if (step % 4 === 0) this.triggerDarbuka(ctx, this.musicGain, now, true, 0.16);
-      else if (step % 4 === 2) this.triggerDarbuka(ctx, this.musicGain, now, false, 0.1);
+      const bassBar = [110, 146.83, 130.81, 110, 146.83, 130.81, 164.81, 110];
+      const m = lead[s];
+      if (m > 0) this.triggerBaglama(ctx, dest, m, when, 0.34, stepDur * 2.5);
+      if (s % 8 === 0) {
+        const b = bassBar[Math.floor(s / 8) % bassBar.length];
+        this.triggerWarmBass(ctx, dest, b, when, 0.24, stepDur * 4.5);
+      } else if (s % 8 === 4) {
+        const b = bassBar[Math.floor(s / 8) % bassBar.length] * 1.5;
+        this.triggerWarmBass(ctx, dest, b, when, 0.14, stepDur * 2.4);
+      }
+      // Authentic energetic Ankara 4/4 Oyun Havası darbuka + kaşık rhythm (8-step bar)
+      const b8 = s % 8;
+      if (b8 === 0 || b8 === 3) this.triggerAcousticDarbuka(ctx, dest, when, 'dum', b8 === 0 ? 0.3 : 0.2);
+      else if (b8 === 2 || b8 === 6) this.triggerAcousticDarbuka(ctx, dest, when, 'tek', 0.16);
+      else if (b8 === 5 || b8 === 7) this.triggerAcousticDarbuka(ctx, dest, when, 'ka', 0.1);
+      if (b8 === 2 || b8 === 4 || b8 === 6) this.triggerAnkaraKasik(ctx, dest, when, 0.085);
       return;
     }
 
-    // In-Car Original Ankara Instrumental Radio (upbeat Anatolian 2/4 groove in D Hicaz/Kürdi)
-    // 32-step original cheerful instrumental riff (zero copyrighted songs!)
-    const radioLead = [
-      293.66, 349.23, 392.0, 440.0, 392.0, 349.23, 329.63, 293.66,
-      349.23, 392.0, 440.0, 466.16, 440.0, 392.0, 349.23, 0,
-      440.0, 466.16, 523.25, 440.0, 392.0, 349.23, 392.0, 440.0,
-      349.23, 329.63, 293.66, 329.63, 293.66, 0, 261.63, 293.66,
-    ];
-    const radioBass = [
-      146.83, 0, 146.83, 0, 174.61, 0, 146.83, 0,
-      130.81, 0, 130.81, 0, 146.83, 0, 110.0, 0,
-    ];
-    const lead = radioLead[step % 32];
-    const bass = radioBass[step % 16];
-    if (lead > 0) this.triggerSazPluck(ctx, this.musicGain, lead, now, 0.22, 0.24);
-    if (bass > 0) this.triggerWarmBass(ctx, this.musicGain, bass, now, 0.24, 0.28);
+    // 2) TAG RADIO: "Angara Modern Lounge" — 64-step warm modern Anatolian instrumental groove
+    if (this.musicMode === 'radio_tag') {
+      const s = step % 64;
+      const chords: number[][] = [
+        [220, 261.63, 329.63, 392],       // Am7
+        [174.61, 220, 261.63, 329.63],    // Fmaj7
+        [196, 246.94, 293.66, 392],       // G6
+        [164.81, 196, 246.94, 293.66],    // Em7
+      ];
+      if (s % 16 === 0) {
+        const ch = chords[Math.floor(s / 16) % chords.length];
+        this.triggerElectricPadChord(ctx, dest, ch, when, 0.22, stepDur * 14);
+        this.triggerWarmBass(ctx, dest, ch[0] * 0.5, when, 0.26, stepDur * 6);
+      } else if (s % 16 === 6 || s % 16 === 10) {
+        const ch = chords[Math.floor(s / 16) % chords.length];
+        this.triggerWarmBass(ctx, dest, ch[0] * 0.5, when, 0.18, stepDur * 3.2);
+      }
+      // Subtle modern Anatolian plucked bağlama/oud motif with breathing space
+      const motif: number[] = [
+        0, 0, 440, 0, 523.25, 0, 493.88, 0, 392, 0, 0, 0, 440, 0, 0, 0,
+        0, 0, 523.25, 0, 587.33, 0, 523.25, 0, 440, 0, 392, 0, 0, 0, 0, 0,
+        0, 0, 493.88, 0, 587.33, 0, 659.25, 0, 587.33, 0, 493.88, 0, 440, 0, 0, 0,
+        0, 0, 392, 0, 440, 0, 329.63, 0, 392, 0, 0, 0, 0, 0, 0, 0,
+      ];
+      const n = motif[s];
+      if (n > 0) this.triggerBaglama(ctx, dest, n, when, 0.24, stepDur * 3.4);
+      const b8 = s % 8;
+      if (b8 === 0 || b8 === 5) this.triggerAcousticDarbuka(ctx, dest, when, 'dum', 0.22);
+      else if (b8 === 4) this.triggerAcousticDarbuka(ctx, dest, when, 'tek', 0.11);
+      else if (b8 === 2 || b8 === 6) this.triggerAcousticDarbuka(ctx, dest, when, 'ka', 0.06);
+      return;
+    }
 
-    // Classic light Anatolian rhythmic pulse: dum - tek - ka - tek
-    const beat = step % 4;
-    if (beat === 0) this.triggerDarbuka(ctx, this.musicGain, now, true, 0.22);
-    else if (beat === 2) this.triggerDarbuka(ctx, this.musicGain, now, false, 0.16);
-    else if (beat === 3) this.triggerDarbuka(ctx, this.musicGain, now, false, 0.11);
+    // 3) TAXI RADIO: Rotating Traditional Ankara Bağlama Instrumentals (Track A: 4/4 Oyun Havası, Track B: 9/8 Aksak)
+    if (step > 0 && step % 128 === 0) {
+      this.taxiTrackIndex = (this.taxiTrackIndex + 1) % 2;
+    }
+
+    if (this.taxiTrackIndex === 0) {
+      // Track A: Original D-Kürdi Ankara 4/4 Bağlama Groove (64 steps with 4 distinct phrases)
+      const s = step % 64;
+      const lead: number[] = [
+        293.66, 0, 349.23, 392, 440, 0, 392, 349.23,
+        329.63, 0, 349.23, 329.63, 293.66, 0, 0, 0,
+        392, 0, 440, 466.16, 440, 0, 392, 349.23,
+        392, 0, 349.23, 329.63, 293.66, 0, 0, 0,
+        440, 0, 466.16, 523.25, 466.16, 0, 440, 392,
+        349.23, 0, 392, 440, 392, 0, 349.23, 0,
+        329.63, 349.23, 392, 0, 349.23, 329.63, 293.66, 261.63,
+        293.66, 0, 293.66, 0, 0, 0, 0, 0,
+      ];
+      const m = lead[s];
+      if (m > 0) this.triggerBaglama(ctx, dest, m, when, 0.32, stepDur * 2.4);
+      if (s % 8 === 0) {
+        const b = s < 32 ? 146.83 : s < 48 ? 174.61 : 146.83;
+        this.triggerWarmBass(ctx, dest, b, when, 0.22, stepDur * 4.2);
+      }
+      const b8 = s % 8;
+      if (b8 === 0 || b8 === 3) this.triggerAcousticDarbuka(ctx, dest, when, 'dum', 0.26);
+      else if (b8 === 2 || b8 === 6) this.triggerAcousticDarbuka(ctx, dest, when, 'tek', 0.14);
+      else if (b8 === 5) this.triggerAcousticDarbuka(ctx, dest, when, 'ka', 0.08);
+      if (b8 === 4 || b8 === 6) this.triggerAnkaraKasik(ctx, dest, when, 0.075);
+    } else {
+      // Track B: Original 9/8 Anatolian Aksak (2+2+2+3 rhythm, 36-step melodic cycle)
+      const s = step % 36;
+      const b9 = s % 9;
+      const lead9: number[] = [
+        329.63, 0, 392, 0, 440, 0, 493.88, 440, 392,
+        440, 0, 392, 0, 349.23, 0, 329.63, 0, 0,
+        493.88, 0, 523.25, 0, 493.88, 0, 440, 392, 440,
+        392, 0, 349.23, 0, 329.63, 0, 329.63, 0, 0,
+      ];
+      const m = lead9[s];
+      if (m > 0) this.triggerBaglama(ctx, dest, m, when, 0.3, stepDur * 2.3);
+      if (b9 === 0) this.triggerWarmBass(ctx, dest, 164.81, when, 0.2, stepDur * 3.8);
+      // Classic 9/8 Aksak: Düm(0) - Tek(2) - Düm(4) - Tek(6) - Ka(8)
+      if (b9 === 0 || b9 === 4) this.triggerAcousticDarbuka(ctx, dest, when, 'dum', 0.25);
+      else if (b9 === 2 || b9 === 6) this.triggerAcousticDarbuka(ctx, dest, when, 'tek', 0.14);
+      else if (b9 === 8) this.triggerAcousticDarbuka(ctx, dest, when, 'ka', 0.09);
+    }
   }
 
-  private triggerSazPluck(
-    ctx: AudioContext,
-    dest: AudioNode,
-    freq: number,
-    now: number,
-    amp: number,
-    dur: number
-  ): void {
-    const osc = ctx.createOscillator();
-    const filter = ctx.createBiquadFilter();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(freq, now);
-    filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(freq * 4.2, now);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(420, freq * 1.4), now + dur);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(amp, now + 0.012);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-    osc.connect(filter).connect(gain).connect(dest);
-    osc.start(now);
-    osc.stop(now + dur + 0.02);
-  }
-
-  private triggerWarmBass(
-    ctx: AudioContext,
-    dest: AudioNode,
-    freq: number,
-    now: number,
-    amp: number,
-    dur: number
-  ): void {
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(freq, now);
-    gain.gain.setValueAtTime(0.001, now);
-    gain.gain.linearRampToValueAtTime(amp, now + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
-    osc.connect(gain).connect(dest);
-    osc.start(now);
-    osc.stop(now + dur + 0.02);
-  }
-
-  private triggerDarbuka(
-    ctx: AudioContext,
-    dest: AudioNode,
-    now: number,
-    isDum: boolean,
-    amp: number
-  ): void {
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = isDum ? 'sine' : 'triangle';
-    osc.frequency.setValueAtTime(isDum ? 132 : 420, now);
-    osc.frequency.exponentialRampToValueAtTime(isDum ? 58 : 190, now + (isDum ? 0.11 : 0.055));
-    gain.gain.setValueAtTime(amp, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + (isDum ? 0.12 : 0.06));
-    osc.connect(gain).connect(dest);
-    osc.start(now);
-    osc.stop(now + (isDum ? 0.13 : 0.07));
-  }
-
-  // ==================== LIGHTWEIGHT ENVIRONMENTAL AMBIENCE ====================
+  // ==================== BALANCED TRAFFIC & WEATHER AMBIENCE ====================
   private syncAmbientGain(): void {
     const shouldPlay =
-      !this.suspended && this.inGameEnv && this.sfxEnabled && this.sfxVolume > 0.01;
+      !this.suspended && this.inGameEnv && this.sfxEnabled && this.ambienceVolume > 0.01;
     if (!shouldPlay) {
       if (this.ambientGain && this.ctx) {
         try {
@@ -392,12 +683,12 @@ class SoundManager {
         src.buffer = this.getNoiseBuffer(ctx);
         src.loop = true;
         const filter = ctx.createBiquadFilter();
-        filter.type = 'bandpass';
-        filter.frequency.value = 600;
-        filter.Q.value = 0.7;
+        filter.type = 'lowpass';
+        filter.frequency.value = 340;
+        filter.Q.value = 0.6;
         const gain = ctx.createGain();
         gain.gain.value = 0;
-        src.connect(filter).connect(gain).connect(ctx.destination);
+        src.connect(filter).connect(gain).connect(this.getDest(ctx));
         src.start();
         this.ambientSrc = src;
         this.ambientFilter = filter;
@@ -408,61 +699,55 @@ class SoundManager {
     }
     if (this.ambientFilter && this.ambientGain) {
       const now = ctx.currentTime;
+      const vol = this.ambienceVolume;
       if (this.currentWeather === 'rain') {
         this.ambientFilter.type = 'bandpass';
-        this.ambientFilter.frequency.setTargetAtTime(1180, now, 0.3);
-        this.ambientGain.gain.setTargetAtTime(0.048 * this.sfxVolume, now, 0.3);
+        this.ambientFilter.frequency.setTargetAtTime(1050, now, 0.35);
+        this.ambientGain.gain.setTargetAtTime(0.042 * vol, now, 0.35);
       } else if (this.currentWeather === 'snow_heavy') {
-        // Howling crisp Ankara winter blizzard wind
         this.ambientFilter.type = 'bandpass';
-        this.ambientFilter.frequency.setTargetAtTime(520, now, 0.35);
-        this.ambientGain.gain.setTargetAtTime(0.044 * this.sfxVolume, now, 0.35);
+        this.ambientFilter.frequency.setTargetAtTime(460, now, 0.35);
+        this.ambientGain.gain.setTargetAtTime(0.036 * vol, now, 0.35);
       } else if (this.currentWeather === 'snow_light' || this.currentWeather === 'ayaz') {
-        // Crisp quiet snowfall / Ankara winter ayaz breeze
         this.ambientFilter.type = 'lowpass';
-        this.ambientFilter.frequency.setTargetAtTime(380, now, 0.35);
-        this.ambientGain.gain.setTargetAtTime(0.026 * this.sfxVolume, now, 0.35);
+        this.ambientFilter.frequency.setTargetAtTime(340, now, 0.35);
+        this.ambientGain.gain.setTargetAtTime(0.022 * vol, now, 0.35);
       } else if (this.currentWeather === 'fog') {
-        // Soft muffled misty wind
         this.ambientFilter.type = 'lowpass';
-        this.ambientFilter.frequency.setTargetAtTime(240, now, 0.35);
-        this.ambientGain.gain.setTargetAtTime(0.02 * this.sfxVolume, now, 0.35);
-      } else if (this.currentWeather === 'cloudy') {
-        this.ambientFilter.type = 'lowpass';
-        this.ambientFilter.frequency.setTargetAtTime(310, now, 0.35);
-        this.ambientGain.gain.setTargetAtTime(0.015 * this.sfxVolume, now, 0.35);
+        this.ambientFilter.frequency.setTargetAtTime(220, now, 0.35);
+        this.ambientGain.gain.setTargetAtTime(0.018 * vol, now, 0.35);
       } else {
-        // Subtle warm Ankara sunny city breeze
+        // Soft distant Ankara boulevard traffic hum
         this.ambientFilter.type = 'lowpass';
-        this.ambientFilter.frequency.setTargetAtTime(280, now, 0.35);
-        this.ambientGain.gain.setTargetAtTime(0.011 * this.sfxVolume, now, 0.35);
+        this.ambientFilter.frequency.setTargetAtTime(250, now, 0.35);
+        this.ambientGain.gain.setTargetAtTime(0.013 * vol, now, 0.35);
       }
     }
   }
 
-  // ==================== CONTINUOUS SMOOTH ENGINE + VEHICLE CUES ====================
+  // ==================== WARM FILTERED ENGINE PURR (ZERO HARSH SAWTOOTH BUZZ) ====================
   private ensureEngineNodes(ctx: AudioContext): boolean {
     if (this.engineOscMain && this.engineGain && this.engineFilter) return true;
     try {
       const main = ctx.createOscillator();
-      main.type = 'sawtooth';
-      main.frequency.value = 54;
+      main.type = 'triangle';
+      main.frequency.value = 50;
 
       const sub = ctx.createOscillator();
-      sub.type = 'triangle';
-      sub.frequency.value = 27;
+      sub.type = 'sine';
+      sub.frequency.value = 25;
 
       const filter = ctx.createBiquadFilter();
       filter.type = 'lowpass';
-      filter.frequency.value = 180;
-      filter.Q.value = 1.4;
+      filter.frequency.value = 140;
+      filter.Q.value = 0.9;
 
       const gain = ctx.createGain();
       gain.gain.value = 0;
 
       main.connect(filter);
       sub.connect(filter);
-      filter.connect(gain).connect(ctx.destination);
+      filter.connect(gain).connect(this.getDest(ctx));
       main.start();
       sub.start();
 
@@ -480,15 +765,15 @@ class SoundManager {
     this.engineActive = false;
     if (this.engineGain && this.ctx) {
       try {
-        this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.08);
+        this.engineGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.09);
       } catch {
         // ignore
       }
     }
   }
 
-  tickEngine(speedRatio: number, nitro: boolean, braking = false, steeringAmt = 0): void {
-    if (!this.sfxEnabled || this.sfxVolume <= 0.01 || this.suspended) {
+  tickEngine(speedRatio: number, nitro: boolean, braking = false, _steeringAmt = 0): void {
+    if (!this.sfxEnabled || this.engineVolume <= 0.01 || this.suspended) {
       this.silenceEngine();
       return;
     }
@@ -498,30 +783,25 @@ class SoundManager {
 
     const clamped = Math.max(0, Math.min(1.4, speedRatio));
     const now = ctx.currentTime;
-    // Smooth authentic 4-cylinder sedan pitch sweep (52Hz warm idle -> 148Hz cruising -> 195Hz Nitro)
-    const baseFreq = 52 + clamped * 82 + (nitro ? 34 : 0);
-    const cutoff = 160 + clamped * 380 + (nitro ? 320 : 0);
-    const targetGain = (0.014 + Math.min(1, clamped) * 0.032 + (nitro ? 0.018 : 0)) * this.sfxVolume;
+    const baseFreq = 46 + clamped * 68 + (nitro ? 28 : 0);
+    const cutoff = 125 + clamped * 230 + (nitro ? 180 : 0);
+    // Very quiet warm idle hum; rises smoothly with speed
+    const targetGain = (0.008 + Math.min(1, clamped) * 0.032 + (nitro ? 0.016 : 0)) * this.engineVolume;
 
     this.engineActive = true;
-    this.engineOscMain!.frequency.setTargetAtTime(baseFreq, now, 0.06);
-    this.engineOscSub!.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.06);
-    this.engineFilter!.frequency.setTargetAtTime(cutoff, now, 0.08);
-    this.engineGain!.gain.setTargetAtTime(targetGain, now, 0.08);
+    this.engineOscMain!.frequency.setTargetAtTime(baseFreq, now, 0.07);
+    this.engineOscSub!.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.07);
+    this.engineFilter!.frequency.setTargetAtTime(cutoff, now, 0.09);
+    this.engineGain!.gain.setTargetAtTime(targetGain, now, 0.09);
 
-    // Subtle soft braking hush when decelerating firmly from speed
     if (braking && clamped > 0.35) {
       this.playBrake();
-    }
-    // Authentic soft Turkish taxi turn-indicator tick during sharp steering while moving
-    if (Math.abs(steeringAmt) > 0.62 && clamped > 0.14) {
-      this.tickIndicator();
     }
   }
 
   playBrake(): void {
     const nowMs = performance.now();
-    if (nowMs - this.lastBrakeCueMs < 650) return;
+    if (nowMs - this.lastBrakeCueMs < 750) return;
     this.lastBrakeCueMs = nowMs;
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -530,58 +810,38 @@ class SoundManager {
     src.buffer = this.getNoiseBuffer(ctx);
     const filter = ctx.createBiquadFilter();
     filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(1650, now);
-    filter.frequency.exponentialRampToValueAtTime(750, now + 0.18);
-    filter.Q.value = 3.2;
+    filter.frequency.setValueAtTime(1150, now);
+    filter.frequency.exponentialRampToValueAtTime(520, now + 0.18);
+    filter.Q.value = 2.0;
     const gain = ctx.createGain();
-    gain.gain.setValueAtTime(0.055 * this.sfxVolume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.2);
-    src.connect(filter).connect(gain).connect(ctx.destination);
+    gain.gain.setValueAtTime(0.038 * this.sfxVolume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.19);
+    src.connect(filter).connect(gain).connect(this.getDest(ctx));
     src.start(now);
-    src.stop(now + 0.21);
+    src.stop(now + 0.2);
   }
 
-  tickIndicator(): void {
-    const nowMs = performance.now();
-    if (nowMs - this.lastIndicatorMs < 420) return;
-    this.lastIndicatorMs = nowMs;
-    this.indicatorToggle = !this.indicatorToggle;
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(this.indicatorToggle ? 980 : 760, now);
-    gain.gain.setValueAtTime(0.035 * this.sfxVolume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.025);
-    osc.connect(gain).connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + 0.03);
-  }
-
-  // ==================== UI & GAMEPLAY SFX ====================
+  // ==================== POLISHED NON-HARSH UI & GAMEPLAY SFX ====================
   playClick(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(540, now);
-    osc.frequency.exponentialRampToValueAtTime(260, now + 0.05);
-    gain.gain.setValueAtTime(0.13 * this.sfxVolume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.055);
-    osc.connect(gain).connect(ctx.destination);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(480, now);
+    osc.frequency.exponentialRampToValueAtTime(240, now + 0.045);
+    gain.gain.setValueAtTime(0.095 * this.sfxVolume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+    osc.connect(gain).connect(this.getDest(ctx));
     osc.start(now);
-    osc.stop(now + 0.06);
+    osc.stop(now + 0.055);
   }
 
   playHorn(angry = false): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Authentic Turkish two-tone klakson horn (major-third dual diaphragm)
     const freqs = angry ? [349.23, 440.0] : [415.3, 523.25];
     const bursts = angry ? [0, 0.16, 0.34] : [0, 0.17];
     for (const offset of bursts) {
@@ -589,15 +849,15 @@ class SoundManager {
         const osc = ctx.createOscillator();
         const gain = ctx.createGain();
         const filter = ctx.createBiquadFilter();
-        osc.type = 'sawtooth';
+        osc.type = 'triangle';
         osc.frequency.setValueAtTime(f, now + offset);
         filter.type = 'bandpass';
-        filter.frequency.value = 1150;
-        filter.Q.value = 1.2;
+        filter.frequency.value = 980;
+        filter.Q.value = 1.1;
         gain.gain.setValueAtTime(0.001, now + offset);
-        gain.gain.linearRampToValueAtTime(0.095 * this.sfxVolume, now + offset + 0.015);
+        gain.gain.linearRampToValueAtTime(0.09 * this.sfxVolume, now + offset + 0.016);
         gain.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.13);
-        osc.connect(filter).connect(gain).connect(ctx.destination);
+        osc.connect(filter).connect(gain).connect(this.getDest(ctx));
         osc.start(now + offset);
         osc.stop(now + offset + 0.14);
       }
@@ -614,11 +874,11 @@ class SoundManager {
       const gain = ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(n, now + idx * 0.06);
-      gain.gain.setValueAtTime(0.15 * this.sfxVolume, now + idx * 0.06);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.06 + 0.24);
-      osc.connect(gain).connect(ctx.destination);
+      gain.gain.setValueAtTime(0.12 * this.sfxVolume, now + idx * 0.06);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.06 + 0.22);
+      osc.connect(gain).connect(this.getDest(ctx));
       osc.start(now + idx * 0.06);
-      osc.stop(now + idx * 0.06 + 0.25);
+      osc.stop(now + idx * 0.06 + 0.24);
     });
   }
 
@@ -626,48 +886,47 @@ class SoundManager {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Turbo spool + soft whoosh
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     const filter = ctx.createBiquadFilter();
-    osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(145, now);
-    osc.frequency.exponentialRampToValueAtTime(560, now + 0.26);
-    osc.frequency.exponentialRampToValueAtTime(260, now + 0.46);
-    filter.type = 'bandpass';
-    filter.frequency.value = 780;
-    gain.gain.setValueAtTime(0.11 * this.sfxVolume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
-    osc.connect(filter).connect(gain).connect(ctx.destination);
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(140, now);
+    osc.frequency.exponentialRampToValueAtTime(420, now + 0.25);
+    osc.frequency.exponentialRampToValueAtTime(220, now + 0.44);
+    filter.type = 'lowpass';
+    filter.frequency.value = 680;
+    gain.gain.setValueAtTime(0.095 * this.sfxVolume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    osc.connect(filter).connect(gain).connect(this.getDest(ctx));
     osc.start(now);
-    osc.stop(now + 0.5);
+    osc.stop(now + 0.46);
 
     const src = ctx.createBufferSource();
     src.buffer = this.getNoiseBuffer(ctx);
     const nf = ctx.createBiquadFilter();
     nf.type = 'bandpass';
-    nf.frequency.setValueAtTime(900, now);
-    nf.frequency.exponentialRampToValueAtTime(2200, now + 0.35);
+    nf.frequency.setValueAtTime(780, now);
+    nf.frequency.exponentialRampToValueAtTime(1650, now + 0.32);
     const ng = ctx.createGain();
-    ng.gain.setValueAtTime(0.075 * this.sfxVolume, now);
-    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
-    src.connect(nf).connect(ng).connect(ctx.destination);
+    ng.gain.setValueAtTime(0.06 * this.sfxVolume, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.38);
+    src.connect(nf).connect(ng).connect(this.getDest(ctx));
     src.start(now);
-    src.stop(now + 0.44);
+    src.stop(now + 0.4);
   }
 
   playPhonePing(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    [880, 1174.66].forEach((freq, i) => {
+    [783.99, 1046.5].forEach((freq, i) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, now + i * 0.11);
-      gain.gain.setValueAtTime(0.14 * this.sfxVolume, now + i * 0.11);
+      gain.gain.setValueAtTime(0.11 * this.sfxVolume, now + i * 0.11);
       gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.11 + 0.18);
-      osc.connect(gain).connect(ctx.destination);
+      osc.connect(gain).connect(this.getDest(ctx));
       osc.start(now + i * 0.11);
       osc.stop(now + i * 0.11 + 0.2);
     });
@@ -679,12 +938,12 @@ class SoundManager {
     const now = ctx.currentTime;
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
-    osc.type = 'triangle';
-    osc.frequency.setValueAtTime(140, now);
-    osc.frequency.exponentialRampToValueAtTime(42, now + 0.13);
-    gain.gain.setValueAtTime(0.2 * this.sfxVolume, now);
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(125, now);
+    osc.frequency.exponentialRampToValueAtTime(40, now + 0.13);
+    gain.gain.setValueAtTime(0.18 * this.sfxVolume, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
-    osc.connect(gain).connect(ctx.destination);
+    osc.connect(gain).connect(this.getDest(ctx));
     osc.start(now);
     osc.stop(now + 0.15);
   }
@@ -693,16 +952,16 @@ class SoundManager {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    [1350, 920].forEach((freq, i) => {
+    [880, 660].forEach((freq, i) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'square';
+      osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, now + i * 0.09);
-      gain.gain.setValueAtTime(0.095 * this.sfxVolume, now + i * 0.09);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.09 + 0.08);
-      osc.connect(gain).connect(ctx.destination);
+      gain.gain.setValueAtTime(0.08 * this.sfxVolume, now + i * 0.09);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.09 + 0.09);
+      osc.connect(gain).connect(this.getDest(ctx));
       osc.start(now + i * 0.09);
-      osc.stop(now + i * 0.09 + 0.09);
+      osc.stop(now + i * 0.09 + 0.1);
     });
   }
 
@@ -713,29 +972,29 @@ class SoundManager {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(340, now);
-    osc.frequency.exponentialRampToValueAtTime(640, now + 0.08);
-    gain.gain.setValueAtTime(0.11 * this.sfxVolume, now);
-    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
-    osc.connect(gain).connect(ctx.destination);
+    osc.frequency.setValueAtTime(360, now);
+    osc.frequency.exponentialRampToValueAtTime(580, now + 0.075);
+    gain.gain.setValueAtTime(0.085 * this.sfxVolume, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+    osc.connect(gain).connect(this.getDest(ctx));
     osc.start(now);
-    osc.stop(now + 0.11);
+    osc.stop(now + 0.1);
   }
 
   playRivalAlert(): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    [520, 680, 520, 740].forEach((freq, i) => {
+    [440, 554.37, 440].forEach((freq, i) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(freq, now + i * 0.1);
-      gain.gain.setValueAtTime(0.1 * this.sfxVolume, now + i * 0.1);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.1 + 0.09);
-      osc.connect(gain).connect(ctx.destination);
-      osc.start(now + i * 0.1);
-      osc.stop(now + i * 0.1 + 0.095);
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, now + i * 0.11);
+      gain.gain.setValueAtTime(0.085 * this.sfxVolume, now + i * 0.11);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.11 + 0.1);
+      osc.connect(gain).connect(this.getDest(ctx));
+      osc.start(now + i * 0.11);
+      osc.stop(now + i * 0.11 + 0.11);
     });
   }
 
@@ -743,35 +1002,31 @@ class SoundManager {
     const ctx = this.ensureContext();
     if (!ctx) return;
     const now = ctx.currentTime;
-    // Authentic Ankara taxi stand VHF radio squelch burst + 3-tone dispatch chime
     const sqSrc = ctx.createBufferSource();
     sqSrc.buffer = this.getNoiseBuffer(ctx);
     const sqFilter = ctx.createBiquadFilter();
     sqFilter.type = 'bandpass';
-    sqFilter.frequency.value = 1850;
-    sqFilter.Q.value = 2.4;
+    sqFilter.frequency.value = 1550;
+    sqFilter.Q.value = 2.0;
     const sqGain = ctx.createGain();
-    sqGain.gain.setValueAtTime(0.085 * this.sfxVolume, now);
-    sqGain.gain.exponentialRampToValueAtTime(0.001, now + 0.075);
-    sqSrc.connect(sqFilter).connect(sqGain).connect(ctx.destination);
+    sqGain.gain.setValueAtTime(0.055 * this.sfxVolume, now);
+    sqGain.gain.exponentialRampToValueAtTime(0.001, now + 0.065);
+    sqSrc.connect(sqFilter).connect(sqGain).connect(this.getDest(ctx));
     sqSrc.start(now);
-    sqSrc.stop(now + 0.08);
+    sqSrc.stop(now + 0.07);
 
-    const notes = [987.77, 1318.51, 1567.98];
+    const notes = [659.25, 880.0, 1046.5];
     notes.forEach((freq, i) => {
-      const start = now + 0.06 + i * 0.08;
+      const start = now + 0.055 + i * 0.08;
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      const filter = ctx.createBiquadFilter();
-      osc.type = 'square';
+      osc.type = 'sine';
       osc.frequency.setValueAtTime(freq, start);
-      filter.type = 'bandpass';
-      filter.frequency.value = 1480;
-      gain.gain.setValueAtTime(0.08 * this.sfxVolume, start);
-      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.1);
-      osc.connect(filter).connect(gain).connect(ctx.destination);
+      gain.gain.setValueAtTime(0.075 * this.sfxVolume, start);
+      gain.gain.exponentialRampToValueAtTime(0.001, start + 0.11);
+      osc.connect(gain).connect(this.getDest(ctx));
       osc.start(start);
-      osc.stop(start + 0.11);
+      osc.stop(start + 0.12);
     });
   }
 

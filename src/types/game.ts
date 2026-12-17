@@ -186,6 +186,8 @@ export interface VoiceSettings {
   sfxVolume: number; // 0..1
   musicEnabled?: boolean;
   musicVolume?: number; // 0..1
+  engineVolume?: number; // 0..1
+  ambienceVolume?: number; // 0..1
 }
 
 export type GraphicsQuality = 'low' | 'medium' | 'high';

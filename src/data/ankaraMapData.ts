@@ -53,6 +53,12 @@ export const WORLD_MIN_Z = -820;
 export const WORLD_MAX_Z = 1200;
 export const WORLD_HALF = 1200; // Legacy compatibility helper
 
+// Exact drivable road network bounds (includes Esenboğa northern corridor up to Z=-1077 & outer streets — NEVER creates invisible walls on open roads!)
+export const ROAD_PLAY_MIN_X = -915;
+export const ROAD_PLAY_MAX_X = 535;
+export const ROAD_PLAY_MIN_Z = -1105;
+export const ROAD_PLAY_MAX_Z = 1255;
+
 export type DistrictVisualZone = 'kizilay' | 'ulus' | 'cankaya' | 'dikmen' | 'ostim' | 'esenboga';
 
 export const DISTRICT_ZONE_STYLE_BASE: Record<DistrictVisualZone, number> = {
@@ -1277,10 +1283,10 @@ export const LANDMARK_LAYOUT: Record<LandmarkModelId, LandmarkLayoutSpec> = {
     ],
   },
   kocatepe: {
-    footprintRadius: 18.0,
+    footprintRadius: 17.5,
     safePos: [161.6, 156.0],
     colliders: [
-      { ox: 0, oz: 0, shape: 'box', hw: 13.5, hd: 13.5, radius: 19.5 },
+      { ox: 0, oz: 0, shape: 'box', hw: 11.4, hd: 11.4, radius: 16.4 },
     ],
   },
   ankara_kalesi: {
@@ -1328,7 +1334,7 @@ export const LANDMARK_LAYOUT: Record<LandmarkModelId, LandmarkLayoutSpec> = {
   },
   asti: {
     footprintRadius: 21.5,
-    safePos: [-748.0, 112.0],
+    safePos: [-729.0, 140.0],
     colliders: [
       { ox: 0, oz: -3.5, shape: 'box', hw: 17.5, hd: 7.8, radius: 19.5 },
     ],
