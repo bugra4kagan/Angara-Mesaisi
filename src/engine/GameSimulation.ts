@@ -1149,6 +1149,65 @@ export class GameSimulation {
     return { ok: true, cost: quote.cost, newCleanliness: quote.targetCleanliness, message: msg };
   }
 
+  /**
+   * Verified Rewarded Ad callback handler: restores +25% fuel to active vehicle for ₺0.
+   * Only invoked AFTER MonetizationManager verifies completion and enforces daily/anti-duplicate caps.
+   */
+  applyRewardedFuelRestore(addPct = 25): { ok: boolean; newFuel: number; message: string } {
+    const veh = this.getActiveVehicle();
+    const boss = this.getBossState();
+    if (!boss.vehicleFuel) boss.vehicleFuel = {};
+    const curFuel = getVehicleFuel(boss, veh.id);
+    const nextFuel = Math.min(100, Math.round(curFuel + addPct));
+    boss.vehicleFuel[veh.id] = nextFuel;
+    if (nextFuel > 22) this.lowFuelWarnLevel = 0;
+    else if (nextFuel > 11) this.lowFuelWarnLevel = 20;
+    this.fuelEmptyPromptOpen = false;
+    this.paused = false;
+    sound.playCash();
+    saveProfile(this.profile);
+    this.callbacks.onProfileChanged(this.profile);
+    this.pushHudSnapshot();
+    const msg = `⛽ Ödüllü reklam tamamlandı! ${veh.name} deposuna ücretsiz +%${Math.round(nextFuel - curFuel)} yakıt eklendi (%${nextFuel}).`;
+    this.callbacks.onToast(msg, 'green');
+    return { ok: true, newFuel: nextFuel, message: msg };
+  }
+
+  /**
+   * Verified Rewarded Ad callback handler: free full car wash (%100 cleanliness) for ₺0.
+   */
+  applyRewardedFreeCarWash(): { ok: boolean; newCleanliness: number; message: string } {
+    const veh = this.getActiveVehicle();
+    const boss = this.getBossState();
+    if (!boss.vehicleCleanliness) boss.vehicleCleanliness = {};
+    boss.vehicleCleanliness[veh.id] = 100;
+    sound.playCash();
+    saveProfile(this.profile);
+    this.callbacks.onProfileChanged(this.profile);
+    this.pushHudSnapshot();
+    const msg = `🚿 Ödüllü reklam tamamlandı! ${veh.name} ücretsiz yıkandı (%100 pırıl pırıl).`;
+    this.callbacks.onToast(msg, 'green');
+    return { ok: true, newCleanliness: 100, message: msg };
+  }
+
+  /**
+   * Verified Rewarded Ad callback handler: credits +20% completed-shift bonus income.
+   */
+  applyRewardedShiftBonus(bonusAmount: number): { ok: boolean; bonus: number; newMoney: number } {
+    const safeBonus = Math.max(0, Math.round(bonusAmount));
+    if (safeBonus <= 0) return { ok: false, bonus: 0, newMoney: this.profile.money };
+    this.profile.money += safeBonus;
+    this.profile.totalEarned += safeBonus;
+    if (this.profile.careers?.[this.career]) {
+      this.profile.careers[this.career].money = this.profile.money;
+      this.profile.careers[this.career].totalEarned = this.profile.totalEarned;
+    }
+    sound.playCash();
+    saveProfile(this.profile);
+    this.callbacks.onProfileChanged(this.profile);
+    return { ok: true, bonus: safeBonus, newMoney: this.profile.money };
+  }
+
   navigateToNearestService(kind: 'fuel' | 'wash' | 'repair'): void {
     const list =
       kind === 'fuel'

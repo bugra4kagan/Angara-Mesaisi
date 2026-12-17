@@ -233,10 +233,20 @@ function bootstrap(): void {
       fuelPct,
       money: profile.money,
       isEmpty,
+      career,
+      profile,
       stationName: st?.name,
       pricePerPct: st?.pricePerPct,
       onRefuel: (mode) => {
         sim.refuelActiveVehicle(mode, st?.pricePerPct ?? 0.62);
+      },
+      onRewardedFuel: () => {
+        sim.applyRewardedFuelRestore(25);
+      },
+      onUpdateProfile: (updated) => {
+        profile = updated;
+        sim.updateProfile(updated);
+        mainMenu.updateProfile(updated);
       },
     });
   };
@@ -253,9 +263,19 @@ function bootstrap(): void {
       vehicle: veh,
       cleanlinessPct: cleanPct,
       money: profile.money,
+      career,
+      profile,
       wash: washDef,
       onWash: (mode) => {
         sim.washActiveVehicle(mode, washDef);
+      },
+      onRewardedWash: () => {
+        sim.applyRewardedFreeCarWash();
+      },
+      onUpdateProfile: (updated) => {
+        profile = updated;
+        sim.updateProfile(updated);
+        mainMenu.updateProfile(updated);
       },
     });
   };
@@ -504,7 +524,18 @@ function bootstrap(): void {
       modals.openDayEnd(
         summary,
         () => sim.startSession(lastSessionConfig.career, lastSessionConfig.sessionMode, lastSessionConfig.difficulty),
-        () => returnToMainMenu()
+        () => returnToMainMenu(),
+        {
+          profile,
+          onRewardedShiftBonus: (bonus) => {
+            sim.applyRewardedShiftBonus(bonus);
+          },
+          onUpdateProfile: (updated) => {
+            profile = updated;
+            sim.updateProfile(updated);
+            mainMenu.updateProfile(updated);
+          },
+        }
       );
     },
     onRivalOutcome: (outcome) => {
@@ -552,10 +583,20 @@ function bootstrap(): void {
         fuelPct: 0,
         money: profile.money,
         isEmpty: true,
+        career: lastSessionConfig.career,
+        profile,
         stationName: st?.name,
         pricePerPct: st?.pricePerPct,
         onRefuel: (mode) => {
           sim.refuelActiveVehicle(mode, st?.pricePerPct ?? 0.62);
+        },
+        onRewardedFuel: () => {
+          sim.applyRewardedFuelRestore(25);
+        },
+        onUpdateProfile: (updated) => {
+          profile = updated;
+          sim.updateProfile(updated);
+          mainMenu.updateProfile(updated);
         },
       });
     },

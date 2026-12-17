@@ -11,6 +11,7 @@ import {
 } from '../types/game';
 import { computeTagLevel } from '../data/vehicles';
 import { createDefaultBossState, hydrateBossState } from '../data/bossProgression';
+import { createDefaultMonetizationState, hydrateMonetizationState, monetization } from './monetization';
 import { getNativePlatform } from './nativeBridge';
 
 const STORAGE_KEY = 'angara_mesaisi_save_v3';
@@ -347,6 +348,7 @@ export function createDefaultProfile(): PlayerProfile {
         ? 'medium'
         : 'high',
     learnedResponses: [],
+    monetization: createDefaultMonetizationState(),
   };
   return base;
 }
@@ -465,8 +467,10 @@ export function loadProfile(): PlayerProfile {
               item.reply.trim().length > 0
           )
         : [],
+      monetization: hydrateMonetizationState(parsed.monetization),
     };
 
+    monetization.syncCosmeticEntitlements(merged);
     applySlotToProfileView(merged, preferred);
     saveProfile(merged);
     return merged;
@@ -621,7 +625,9 @@ export function hydrateExternalProfile(rawProfile: Partial<PlayerProfile>): Play
         ? rawProfile.graphicsQuality
         : defaults.graphicsQuality,
     learnedResponses: Array.isArray(rawProfile.learnedResponses) ? [...rawProfile.learnedResponses] : [],
+    monetization: hydrateMonetizationState(rawProfile.monetization),
   };
+  monetization.syncCosmeticEntitlements(merged);
   applySlotToProfileView(merged, preferred);
   return merged;
 }

@@ -447,6 +447,52 @@ export interface CareerSlotData {
   highScores: HighScoreEntry[];
 }
 
+export type RewardedAdPlacement = 'fuel_restore_25' | 'free_car_wash' | 'shift_bonus_20';
+
+export type ConsentStatus = 'unknown' | 'accepted_non_personalized' | 'accepted_personalized' | 'declined';
+export type AgeBracket = 'unknown' | 'under_13' | 'teen_13_17' | 'adult_18_plus';
+
+export type PortraitFrameId = 'none' | 'frame_gold_crest' | 'frame_vip_emerald' | 'frame_ankara_sunset';
+
+export interface MonetizationConsentState {
+  status: ConsentStatus;
+  ageBracket: AgeBracket;
+  updatedAt: number;
+  policyVersion: string;
+}
+
+export interface DailyRewardUsage {
+  dateKey: string; // YYYY-MM-DD local date
+  fuelCount: number;
+  washCount: number;
+  shiftBonusCount: number;
+}
+
+export interface PendingPurchaseRecord {
+  productId: string;
+  transactionId: string;
+  platform: 'android' | 'ios' | 'sandbox';
+  createdAt: number;
+  status: 'pending_store_approval' | 'pending_verification';
+}
+
+export interface VerifiedReceiptAudit {
+  transactionId: string;
+  productId: string;
+  platform: 'android' | 'ios' | 'sandbox';
+  verifiedAt: number;
+}
+
+export interface MonetizationState {
+  consent: MonetizationConsentState;
+  dailyRewards: DailyRewardUsage;
+  consumedRewardSessions: string[];
+  ownedCosmeticPacks: string[];
+  pendingPurchases: PendingPurchaseRecord[];
+  equippedPortraitFrame: PortraitFrameId;
+  verifiedReceipts: VerifiedReceiptAudit[];
+}
+
 export interface PlayerProfile {
   username: string;
   driverPortraitId?: string;
@@ -484,6 +530,7 @@ export interface PlayerProfile {
   driving: DrivingSettings;
   graphicsQuality?: GraphicsQuality;
   learnedResponses: LearnedResponse[];
+  monetization?: MonetizationState;
 }
 
 export interface VehicleDef {

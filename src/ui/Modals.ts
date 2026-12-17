@@ -47,15 +47,19 @@ import {
   getVehicleFuelProfile,
 } from '../data/livingCity';
 import {
+  AgeBracket,
   AuthProviderId,
   CarWashDef,
   CareerMode,
+  ConsentStatus,
   CustomPlateTier,
   Difficulty,
   PassengerReviewEntry,
   PlayerProfile,
+  PortraitFrameId,
   PropertyCategory,
   PropertyDef,
+  RewardedAdPlacement,
   SaveConflictSummary,
   SessionMode,
   ShiftSummarySnapshot,
@@ -69,10 +73,24 @@ import {
 } from '../types/game';
 import { DRIVER_PORTRAIT_PRESETS, renderComicPortraitHtml } from '../art/portraits';
 import { renderPixelIconHtml } from '../art/pixelIcons';
-import { createDefaultCustomization, sumLedger } from '../systems/storage';
+import { createDefaultCustomization, saveProfile, sumLedger } from '../systems/storage';
 import { cloudAccount } from '../systems/cloudAccount';
 import { getNativePlatform } from '../systems/nativeBridge';
 import { sound } from '../systems/audio';
+import {
+  PORTRAIT_FRAME_CATALOG,
+  PREMIUM_COSMETIC_PRODUCTS,
+  REWARDED_PLACEMENTS,
+} from '../data/monetizationCatalog';
+import {
+  canInitializeAdSdk,
+  getDailyRewardRemaining,
+  getMonetizationConfig,
+  hydrateMonetizationState,
+  isMinorAgeBracket,
+  monetization,
+  StoreProductListing,
+} from '../systems/monetization';
 
 function attachLightDismissFallback(dialog: HTMLDialogElement): void {
   if ('closedBy' in HTMLDialogElement.prototype) return;
@@ -905,7 +923,9 @@ export class ModalManager {
     const initialCareer = profile.preferredCareer ?? 'taxi';
     profile.boss = hydrateBossState(initialCareer, profile.boss ?? profile.careers?.[initialCareer]?.boss);
 
-    let activeTab: 'vehicles' | 'garage' | 'property' | 'business' = 'vehicles';
+    let activeTab: 'vehicles' | 'garage' | 'property' | 'business' | 'cosmetics' = 'vehicles';
+    let cosmeticListings: StoreProductListing[] | null = null;
+    let cosmeticBusy = false;
     let activeSlot: CustomSlot = 'rim';
     let previewCareer: CareerMode = initialCareer;
     let previewOverride: Partial<VehicleCustomizationState> = {};
@@ -1000,7 +1020,7 @@ export class ModalManager {
         body.appendChild(bn);
       }
 
-      // Top Mode Tabs: GALERİ | ÖZELLEŞTİR | EMLAK | İŞLETME
+      // Top Mode Tabs: GALERİ | ÖZELLEŞTİR | EMLAK | İŞLETME | KOZMETİK
       const mainTabs = document.createElement('div');
       mainTabs.className = 'segmented-group garage-top-tabs';
       const tabsDef: Array<{ id: typeof activeTab; label: string }> = [
@@ -1008,6 +1028,7 @@ export class ModalManager {
         { id: 'garage', label: 'ÖZELLEŞTİR' },
         { id: 'property', label: 'EMLAK' },
         { id: 'business', label: 'İŞLETME' },
+        { id: 'cosmetics', label: 'KOZMETİK' },
       ];
       for (const td of tabsDef) {
         const btn = document.createElement('button');
@@ -1198,7 +1219,11 @@ export class ModalManager {
         partsGrid.className = 'garage-parts-grid';
 
         for (const part of CUSTOM_PARTS.filter((p) => p.slot === activeSlot)) {
-          const owned = part.price === 0 || cust.ownedIds.includes(part.id);
+          const isPremiumPart = Boolean(part.premiumPackId);
+          const owned = isPremiumPart
+            ? cust.ownedIds.includes(part.id) ||
+              Boolean(profile.monetization?.ownedCosmeticPacks.includes(part.premiumPackId!))
+            : part.price === 0 || cust.ownedIds.includes(part.id);
           const equipped = cust[slotInfo.field] === part.id;
           const isPreviewing = !equipped && effectivePreview[slotInfo.field] === part.id;
 
@@ -1241,6 +1266,17 @@ export class ModalManager {
           } else if (owned) {
             actBtn.className = 'comic-btn comic-btn--yellow garage-part-btn';
             actBtn.textContent = 'TAK';
+          } else if (isPremiumPart) {
+            actBtn.className = 'comic-btn garage-part-btn';
+            actBtn.style.background = '#fef3c7';
+            actBtn.textContent = '✨ KOZMETİK PAKET';
+            actBtn.addEventListener('click', (ev) => {
+              ev.stopPropagation();
+              sound.playClick();
+              activeTab = 'cosmetics';
+              previewOverride = {};
+              render();
+            });
           } else {
             const canBuy = profile.money >= part.price;
             actBtn.className = `comic-btn ${canBuy ? 'comic-btn--success' : ''} garage-part-btn`;
@@ -1263,6 +1299,197 @@ export class ModalManager {
           partsGrid.appendChild(card);
         }
         body.appendChild(partsGrid);
+      } else if (activeTab === 'cosmetics') {
+        // ==================== KOZMETİK VİTRİNİ (100% GÖRSEL · SANDBOX/TEST ALTYAPISI) ====================
+        const mon = hydrateMonetizationState(profile.monetization);
+        profile.monetization = mon;
+        const mCfg = getMonetizationConfig();
+
+        if (!cosmeticListings) {
+          void monetization.fetchCosmeticListings().then((list) => {
+            cosmeticListings = list;
+            if (activeTab === 'cosmetics' && dialog.open) render();
+          });
+        }
+
+        const modeBanner = document.createElement('div');
+        modeBanner.className = 'boss-summary-bar monetization-sandbox-bar';
+        modeBanner.innerHTML = `<span>${
+          mCfg.productionEnabled
+            ? '🛡️ Mağaza Doğrulaması Aktif · Sadece Kozmetik'
+            : '🧪 Test / Sandbox Altyapısı · Gerçek Ödeme Kapalı · Sadece Kozmetik'
+        }</span>`;
+        body.appendChild(modeBanner);
+
+        const introP = document.createElement('p');
+        introP.style.margin = '0';
+        introP.style.fontSize = '11.5px';
+        introP.style.fontWeight = '700';
+        introP.style.color = '#334155';
+        introP.textContent =
+          'Tüm paketler yalnızca görsel kozmetiktir. Hız, gelir, yakıt veya oynanış üstünlüğü (pay-to-win), abonelik ya da şans kutusu içermez. Ücretsiz çevrimdışı oyun her zaman tam açıktır.';
+        body.appendChild(introP);
+
+        const listingById = new Map((cosmeticListings ?? []).map((l) => [l.productId, l]));
+
+        for (const prod of PREMIUM_COSMETIC_PRODUCTS) {
+          const isOwned = mon.ownedCosmeticPacks.includes(prod.productId);
+          const isPending = mon.pendingPurchases.some((p) => p.productId === prod.productId);
+          const listing = listingById.get(prod.productId);
+          const priceLabel = listing?.localizedPrice
+            ? listing.localizedPrice
+            : mCfg.productionEnabled
+            ? 'Mağaza fiyatı yükleniyor...'
+            : 'Fiyat mağaza onayında (Sandbox)';
+
+          const card = document.createElement('div');
+          card.className = `boss-card monetization-card ${isOwned ? ownedCardCls : ''}`;
+          card.style.borderLeft = `5px solid ${prod.accentColor}`;
+
+          const head = document.createElement('div');
+          head.style.display = 'flex';
+          head.style.justifyContent = 'space-between';
+          head.style.alignItems = 'center';
+          head.style.gap = '6px';
+          head.innerHTML = `<strong style="font-size:14px;">✨ ${prod.titleTr}</strong>
+            <span class="monetization-badge" style="background:${prod.accentColor};">${prod.badgeTr}</span>`;
+
+          const desc = document.createElement('div');
+          desc.style.fontSize = '11.5px';
+          desc.style.fontWeight = '700';
+          desc.style.color = '#334155';
+          desc.textContent = prod.descriptionTr;
+
+          const ul = document.createElement('ul');
+          ul.className = 'monetization-list';
+          for (const h of prod.highlightsTr) {
+            const li = document.createElement('li');
+            li.textContent = h;
+            ul.appendChild(li);
+          }
+
+          const actionRow = document.createElement('div');
+          actionRow.style.display = 'flex';
+          actionRow.style.justifyContent = 'space-between';
+          actionRow.style.alignItems = 'center';
+          actionRow.style.gap = '8px';
+          actionRow.style.marginTop = '4px';
+
+          const priceSpan = document.createElement('span');
+          priceSpan.style.fontSize = '11.5px';
+          priceSpan.style.fontWeight = '800';
+          priceSpan.style.color = isOwned ? '#15803d' : isPending ? '#b45309' : '#1e293b';
+          priceSpan.textContent = isOwned
+            ? '✓ Hesabında Açık (Taksi & TAG)'
+            : isPending
+            ? '⏳ Mağaza Onayı Bekliyor'
+            : priceLabel;
+
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          if (isOwned) {
+            btn.className = 'comic-btn comic-btn--dark';
+            btn.style.padding = '6px 12px';
+            btn.style.fontSize = '12px';
+            btn.textContent = 'GARAJDA KULLAN';
+            btn.addEventListener('click', () => {
+              sound.playClick();
+              activeTab = 'garage';
+              render();
+            });
+          } else {
+            btn.className = `comic-btn ${isTag ? 'comic-btn--success' : 'comic-btn--yellow'}`;
+            btn.style.padding = '6px 12px';
+            btn.style.fontSize = '12px';
+            btn.textContent = isPending
+              ? 'ONAY BEKLİYOR'
+              : mCfg.productionEnabled
+              ? 'PAKETİ AÇ'
+              : 'SANDBOX TEST AÇ';
+            btn.disabled = cosmeticBusy || isPending;
+            btn.addEventListener('click', () => {
+              if (cosmeticBusy) return;
+              sound.playClick();
+              cosmeticBusy = true;
+              render();
+              void monetization.purchaseCosmeticPack(profile, prod.productId).then((res) => {
+                cosmeticBusy = false;
+                if (res.status === 'purchased') sound.playCash();
+                commitProfile(res.messageTr);
+                render();
+              });
+            });
+          }
+
+          actionRow.append(priceSpan, btn);
+          card.append(head, desc, ul, actionRow);
+          body.appendChild(card);
+        }
+
+        // Cosmetic Portrait Frame Selector (unlocked via premium_portraits_pack)
+        const frameBox = document.createElement('div');
+        frameBox.className = 'boss-card';
+        const frameTitle = document.createElement('div');
+        frameTitle.style.fontWeight = '900';
+        frameTitle.style.fontSize = '13px';
+        frameTitle.textContent = '🖼️ Profil Portre Çerçevesi (Kozmetik)';
+        const frameRow = document.createElement('div');
+        frameRow.className = 'garage-slot-pills';
+        for (const fr of PORTRAIT_FRAME_CATALOG) {
+          const unlocked = !fr.premiumPackId || mon.ownedCosmeticPacks.includes(fr.premiumPackId);
+          const active = mon.equippedPortraitFrame === fr.id;
+          const fb = document.createElement('button');
+          fb.type = 'button';
+          fb.className = `garage-slot-pill ${active ? 'is-active' : ''}`;
+          fb.style.borderColor = fr.previewBorder;
+          fb.textContent = `${unlocked ? '' : '🔒 '}${fr.labelTr}`;
+          fb.disabled = !unlocked;
+          fb.addEventListener('click', () => {
+            if (!unlocked) return;
+            sound.playClick();
+            mon.equippedPortraitFrame = fr.id as PortraitFrameId;
+            profile.monetization = mon;
+            commitProfile(`🖼️ Profil çerçevesi "${fr.labelTr}" olarak güncellendi.`);
+            render();
+          });
+          frameRow.appendChild(fb);
+        }
+        frameBox.append(frameTitle, frameRow);
+        body.appendChild(frameBox);
+
+        // Restore Purchases Button (Google Play & Apple App Store Requirement)
+        const restoreRow = document.createElement('div');
+        restoreRow.style.display = 'flex';
+        restoreRow.style.gap = '8px';
+        const restoreBtn = document.createElement('button');
+        restoreBtn.type = 'button';
+        restoreBtn.className = 'comic-btn comic-btn--dark';
+        restoreBtn.style.width = '100%';
+        restoreBtn.style.padding = '9px';
+        restoreBtn.style.fontSize = '13px';
+        restoreBtn.textContent = '🔄 SATIN ALIMLARI GERİ YÜKLE (GOOGLE PLAY / APP STORE)';
+        restoreBtn.disabled = cosmeticBusy;
+        restoreBtn.addEventListener('click', () => {
+          if (cosmeticBusy) return;
+          sound.playClick();
+          cosmeticBusy = true;
+          render();
+          void monetization.restoreCosmeticPurchases(profile).then((res) => {
+            cosmeticBusy = false;
+            commitProfile(res.messageTr);
+            render();
+          });
+        });
+        restoreRow.appendChild(restoreBtn);
+        body.appendChild(restoreRow);
+
+        // Privacy, Age-Appropriate Ads & Consent Preferences Card
+        body.appendChild(
+          this.buildConsentPreferencesCard(profile, () => {
+            commitProfile('🛡️ Gizlilik ve reklam tercihlerin kaydedildi.');
+            render();
+          })
+        );
       } else if (activeTab === 'property') {
         // ==================== EMLAK & KONUTLAR ====================
         const homeProp = boss.homePropertyId ? getPropertyById(boss.homePropertyId) : null;
@@ -2218,9 +2445,13 @@ export class ModalManager {
     fuelPct: number;
     money: number;
     isEmpty: boolean;
+    career?: CareerMode;
+    profile?: PlayerProfile;
     stationName?: string;
     pricePerPct?: number;
     onRefuel: (mode: 'partial_25' | 'partial_50' | 'full' | 'roadside_paid' | 'roadside_free') => void;
+    onRewardedFuel?: () => void;
+    onUpdateProfile?: (p: PlayerProfile) => void;
   }): void {
     const { dialog, body, footer } = this.fuelDlg;
     body.replaceChildren();
@@ -2316,6 +2547,23 @@ export class ModalManager {
     }
     body.appendChild(btnCol);
 
+    // Optional Rewarded Ad: +25% Fuel (Max 2/day, clearly disclosed, disabled offline/declined)
+    if (curFuel < 99 && opts.profile && opts.onRewardedFuel) {
+      body.appendChild(
+        this.buildRewardedAdBox({
+          profile: opts.profile,
+          career: opts.career ?? opts.profile.preferredCareer ?? 'taxi',
+          placement: 'fuel_restore_25',
+          rewardSummaryTr: 'Aktif aracına ücretsiz +%25 yakıt eklenir.',
+          onVerifiedReward: () => {
+            opts.onRewardedFuel!();
+            dialog.close();
+          },
+          onProfileUpdated: (p) => opts.onUpdateProfile?.(p),
+        })
+      );
+    }
+
     if (!opts.isEmpty) {
       const closeBtn = document.createElement('button');
       closeBtn.type = 'button';
@@ -2335,8 +2583,12 @@ export class ModalManager {
     vehicle: VehicleDef;
     cleanlinessPct: number;
     money: number;
+    career?: CareerMode;
+    profile?: PlayerProfile;
     wash?: CarWashDef | null;
     onWash: (mode: 'standard' | 'full') => void;
+    onRewardedWash?: () => void;
+    onUpdateProfile?: (p: PlayerProfile) => void;
   }): void {
     const { dialog, body, footer } = this.washDlg;
     body.replaceChildren();
@@ -2393,6 +2645,23 @@ export class ModalManager {
       }
     }
     body.appendChild(btnCol);
+
+    // Optional Rewarded Ad: Free Full Car Wash (Max 1/day, clearly disclosed)
+    if (cur < 98 && opts.profile && opts.onRewardedWash) {
+      body.appendChild(
+        this.buildRewardedAdBox({
+          profile: opts.profile,
+          career: opts.career ?? opts.profile.preferredCareer ?? 'taxi',
+          placement: 'free_car_wash',
+          rewardSummaryTr: 'Aktif aracın ücretsiz olarak %100 detaylı yıkanır.',
+          onVerifiedReward: () => {
+            opts.onRewardedWash!();
+            dialog.close();
+          },
+          onProfileUpdated: (p) => opts.onUpdateProfile?.(p),
+        })
+      );
+    }
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
@@ -3390,86 +3659,426 @@ export class ModalManager {
     this.show(dialog);
   }
 
-  openDayEnd(summary: DaySummaryReport, onRestart: () => void, onMenu: () => void): void {
+  openDayEnd(
+    summary: DaySummaryReport,
+    onRestart: () => void,
+    onMenu: () => void,
+    monetizationOpts?: {
+      profile: PlayerProfile;
+      onRewardedShiftBonus: (bonusAmount: number) => void;
+      onUpdateProfile: (p: PlayerProfile) => void;
+    }
+  ): void {
     const { dialog, body, footer, titleEl } = this.outcomeDlg;
     titleEl.textContent = 'VARDİYA SONU ÖZETİ';
-    body.replaceChildren();
-    footer.replaceChildren();
 
-    const exp = summary.expenses;
-    const totalOut = sumLedger(exp);
-    const shiftRatingStr =
-      summary.shiftAvgRating !== null
-        ? `★ ${summary.shiftAvgRating.toFixed(1)} (${summary.shiftRatingCount} yolcu)`
-        : '—';
-    body.innerHTML = `
-      <div class="settings-box" style="text-align:center;">
-        <div class="settings-box-title">${summary.rank}</div>
-        <div style="font-family:var(--font-display);font-size:38px;font-weight:900;color:${summary.netProfit >= 0 ? '#178a47' : '#c92a2a'};line-height:1;">
-          ${summary.netProfit >= 0 ? '+' : '-'}₺${Math.abs(summary.netProfit)} NET
+    const bonusAmount = Math.max(0, Math.round(summary.earned * 0.2));
+    let claimedShiftBonus = 0;
+
+    const renderSummary = () => {
+      body.replaceChildren();
+      footer.replaceChildren();
+
+      const exp = summary.expenses;
+      const totalOut = sumLedger(exp);
+      const effectiveEarned = summary.earned + claimedShiftBonus;
+      const effectiveNet = summary.netProfit + claimedShiftBonus;
+      const shiftRatingStr =
+        summary.shiftAvgRating !== null
+          ? `★ ${summary.shiftAvgRating.toFixed(1)} (${summary.shiftRatingCount} yolcu)`
+          : '—';
+      body.innerHTML = `
+        <div class="settings-box" style="text-align:center;">
+          <div class="settings-box-title">${summary.rank}</div>
+          <div style="font-family:var(--font-display);font-size:38px;font-weight:900;color:${effectiveNet >= 0 ? '#178a47' : '#c92a2a'};line-height:1;">
+            ${effectiveNet >= 0 ? '+' : '-'}₺${Math.abs(effectiveNet)} NET
+          </div>
+          <div style="font-size:13px;font-weight:800;margin-top:4px;">
+            Yolculuk: ${summary.trips} · Bahşiş: +₺${summary.tips} · ${summary.career === 'taxi' ? 'Sarı Taksi' : 'TAG'}
+          </div>
+          <div style="font-size:14px;font-weight:900;color:#d98200;margin-top:4px;">
+            ${this.renderStarBar(summary.overallRating)} Genel Puan: ${summary.overallRating.toFixed(1)}/5.0 · Vardiya: ${shiftRatingStr}
+          </div>
+          ${
+            claimedShiftBonus > 0
+              ? `<div style="font-size:12.5px;font-weight:900;color:#15803d;margin-top:4px;">✨ +%20 Ödüllü Vardiya Bonusu Eklendi: +₺${claimedShiftBonus}</div>`
+              : ''
+          }
+          ${
+            summary.lostItemsReturned > 0 || summary.specialRides > 0
+              ? `<div style="font-size:12px;font-weight:800;color:#5b21b6;margin-top:3px;">Özel Sefer: ${summary.specialRides} · Unutulan Eşya İadesi: ${summary.lostItemsReturned}</div>`
+              : ''
+          }
+          ${
+            summary.recentReviewNote
+              ? `<p style="margin:6px 0 0;font-size:11.5px;font-weight:700;color:#334155;">${summary.recentReviewNote}</p>`
+              : ''
+          }
         </div>
-        <div style="font-size:13px;font-weight:800;margin-top:4px;">
-          Yolculuk: ${summary.trips} · Bahşiş: +₺${summary.tips} · ${summary.career === 'taxi' ? 'Sarı Taksi' : 'TAG'}
+        <div class="settings-box">
+          <div class="ledger-row"><span>Brüt Gelir (Bahşiş Dahil)</span><span style="color:#168545;">+₺${effectiveEarned}</span></div>
+          <div class="ledger-row"><span>Müşteri Bahşişleri</span><span style="color:#168545;">+₺${summary.tips}</span></div>
+          <div class="ledger-row"><span>Yakıt</span><span style="color:#c92a2a;">-₺${exp.fuel}</span></div>
+          <div class="ledger-row"><span>Bakım / Hasar</span><span style="color:#c92a2a;">-₺${exp.maintenance}</span></div>
+          <div class="ledger-row"><span>Oto Yıkama</span><span style="color:#c92a2a;">-₺${exp.carWash ?? 0}</span></div>
+          <div class="ledger-row"><span>Plaka Kirası</span><span style="color:#c92a2a;">-₺${exp.plateRental}</span></div>
+          <div class="ledger-row"><span>Durak Aidatı</span><span style="color:#c92a2a;">-₺${exp.standFee}</span></div>
+          <div class="ledger-row"><span>Cezalar</span><span style="color:#c92a2a;">-₺${exp.fines}</span></div>
+          <div class="ledger-row"><span><strong>Toplam Gider</strong></span><span style="color:#c92a2a;"><strong>-₺${totalOut}</strong></span></div>
         </div>
-        <div style="font-size:14px;font-weight:900;color:#d98200;margin-top:4px;">
-          ${this.renderStarBar(summary.overallRating)} Genel Puan: ${summary.overallRating.toFixed(1)}/5.0 · Vardiya: ${shiftRatingStr}
-        </div>
-        ${
-          summary.lostItemsReturned > 0 || summary.specialRides > 0
-            ? `<div style="font-size:12px;font-weight:800;color:#5b21b6;margin-top:3px;">Özel Sefer: ${summary.specialRides} · Unutulan Eşya İadesi: ${summary.lostItemsReturned}</div>`
-            : ''
-        }
-        ${
-          summary.recentReviewNote
-            ? `<p style="margin:6px 0 0;font-size:11.5px;font-weight:700;color:#334155;">${summary.recentReviewNote}</p>`
-            : ''
-        }
-      </div>
-      <div class="settings-box">
-        <div class="ledger-row"><span>Brüt Gelir (Bahşiş Dahil)</span><span style="color:#168545;">+₺${summary.earned}</span></div>
-        <div class="ledger-row"><span>Müşteri Bahşişleri</span><span style="color:#168545;">+₺${summary.tips}</span></div>
-        <div class="ledger-row"><span>Yakıt</span><span style="color:#c92a2a;">-₺${exp.fuel}</span></div>
-        <div class="ledger-row"><span>Bakım / Hasar</span><span style="color:#c92a2a;">-₺${exp.maintenance}</span></div>
-        <div class="ledger-row"><span>Plaka Kirası</span><span style="color:#c92a2a;">-₺${exp.plateRental}</span></div>
-        <div class="ledger-row"><span>Durak Aidatı</span><span style="color:#c92a2a;">-₺${exp.standFee}</span></div>
-        <div class="ledger-row"><span>Cezalar</span><span style="color:#c92a2a;">-₺${exp.fines}</span></div>
-        <div class="ledger-row"><span><strong>Toplam Gider</strong></span><span style="color:#c92a2a;"><strong>-₺${totalOut}</strong></span></div>
-      </div>
-    `;
+      `;
 
-    const row = document.createElement('div');
-    row.style.display = 'grid';
-    row.style.gridTemplateColumns = '1fr 1fr';
-    row.style.gap = '8px';
+      // Optional Rewarded Ad: +20% Completed-Shift Bonus (Max 1/day & max 1 per shift!)
+      if (monetizationOpts && bonusAmount > 0 && claimedShiftBonus === 0) {
+        body.appendChild(
+          this.buildRewardedAdBox({
+            profile: monetizationOpts.profile,
+            career: summary.career,
+            placement: 'shift_bonus_20',
+            rewardSummaryTr: `Tamamlanan vardiya gelirine ücretsiz +₺${bonusAmount} (+%20) eklenir.`,
+            onVerifiedReward: () => {
+              claimedShiftBonus = bonusAmount;
+              monetizationOpts.onRewardedShiftBonus(bonusAmount);
+              renderSummary();
+            },
+            onProfileUpdated: (p) => monetizationOpts.onUpdateProfile(p),
+          })
+        );
+      }
 
-    const menuBtn = document.createElement('button');
-    menuBtn.type = 'button';
-    menuBtn.className = 'comic-btn';
-    menuBtn.style.padding = '10px';
-    menuBtn.style.fontSize = '19px';
-    menuBtn.textContent = 'ANA MENÜ';
-    menuBtn.addEventListener('click', () => {
-      sound.playClick();
-      dialog.close();
-      onMenu();
-    });
+      const row = document.createElement('div');
+      row.style.display = 'grid';
+      row.style.gridTemplateColumns = '1fr 1fr';
+      row.style.gap = '8px';
 
-    const againBtn = document.createElement('button');
-    againBtn.type = 'button';
-    againBtn.className = 'comic-btn comic-btn--yellow';
-    againBtn.style.padding = '10px';
-    againBtn.style.fontSize = '19px';
-    againBtn.textContent = 'YENİ MESAİ';
-    againBtn.addEventListener('click', () => {
-      sound.playClick();
-      dialog.close();
-      onRestart();
-    });
+      const menuBtn = document.createElement('button');
+      menuBtn.type = 'button';
+      menuBtn.className = 'comic-btn';
+      menuBtn.style.padding = '10px';
+      menuBtn.style.fontSize = '19px';
+      menuBtn.textContent = 'ANA MENÜ';
+      menuBtn.addEventListener('click', () => {
+        sound.playClick();
+        dialog.close();
+        onMenu();
+      });
 
-    row.append(menuBtn, againBtn);
-    footer.appendChild(row);
+      const againBtn = document.createElement('button');
+      againBtn.type = 'button';
+      againBtn.className = `comic-btn ${summary.career === 'tag' ? 'comic-btn--success' : 'comic-btn--yellow'}`;
+      againBtn.style.padding = '10px';
+      againBtn.style.fontSize = '19px';
+      againBtn.textContent = 'YENİ MESAİ';
+      againBtn.addEventListener('click', () => {
+        sound.playClick();
+        dialog.close();
+        onRestart();
+      });
 
+      row.append(menuBtn, againBtn);
+      footer.appendChild(row);
+    };
+
+    renderSummary();
     this.show(dialog);
+  }
+
+  // ==================== MONETIZATION CONSENT & REWARDED AD HELPERS ====================
+
+  private buildConsentPreferencesCard(profile: PlayerProfile, onSaved: () => void): HTMLElement {
+    const mon = hydrateMonetizationState(profile.monetization);
+    profile.monetization = mon;
+
+    const card = document.createElement('div');
+    card.className = 'boss-card';
+
+    let draftAge: AgeBracket =
+      mon.consent.ageBracket !== 'unknown'
+        ? mon.consent.ageBracket
+        : (profile.driverAge ?? 36) >= 18
+        ? 'adult_18_plus'
+        : 'teen_13_17';
+
+    const renderConsent = () => {
+      card.replaceChildren();
+      const title = document.createElement('div');
+      title.style.fontWeight = '900';
+      title.style.fontSize = '13px';
+      title.textContent = '🛡️ Gizlilik, Yaş & İsteğe Bağlı Ödüllü Reklam Tercihi';
+
+      const statusMap: Record<ConsentStatus, string> = {
+        unknown: 'Onay Bekleniyor (Reklam SDK başlatılmadı)',
+        accepted_non_personalized: 'Kişiselleştirilmemiş Ödüllü Reklam (Aktif)',
+        accepted_personalized: 'Kişiselleştirilmiş Ödüllü Reklam (18+ Aktif)',
+        declined: 'Reklamlar Kapalı (SDK başlatılmaz · Tamamen Ücretsiz)',
+      };
+      const curLine = document.createElement('div');
+      curLine.style.fontSize = '11.5px';
+      curLine.style.fontWeight = '800';
+      curLine.style.color = '#1e293b';
+      curLine.textContent = `Durum: ${statusMap[mon.consent.status]}`;
+
+      const info = document.createElement('p');
+      info.style.margin = '2px 0';
+      info.style.fontSize = '11px';
+      info.style.fontWeight = '600';
+      info.style.color = '#475569';
+      info.textContent =
+        'Banner veya zorunlu geçiş reklamı yoktur. Reklam SDK yalnızca onay verirsen başlatılır; 18 yaş altı kullanıcılar için kişiselleştirilmiş reklam asla kullanılmaz.';
+
+      const ageRow = document.createElement('div');
+      ageRow.className = 'garage-slot-pills';
+      const ageOpts: Array<{ id: AgeBracket; label: string }> = [
+        { id: 'adult_18_plus', label: '18+ Yetişkin' },
+        { id: 'teen_13_17', label: '13-17 Genç' },
+        { id: 'under_13', label: '13 Yaş Altı' },
+      ];
+      for (const ao of ageOpts) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = `garage-slot-pill ${draftAge === ao.id ? 'is-active' : ''}`;
+        b.textContent = ao.label;
+        b.addEventListener('click', () => {
+          sound.playClick();
+          draftAge = ao.id;
+          renderConsent();
+        });
+        ageRow.appendChild(b);
+      }
+
+      const btnRow = document.createElement('div');
+      btnRow.style.display = 'flex';
+      btnRow.style.flexDirection = 'column';
+      btnRow.style.gap = '6px';
+      btnRow.style.marginTop = '4px';
+
+      const apply = (st: ConsentStatus) => {
+        sound.playClick();
+        monetization.setConsent(profile, st, draftAge);
+        saveProfile(profile);
+        onSaved();
+      };
+
+      const npaBtn = document.createElement('button');
+      npaBtn.type = 'button';
+      npaBtn.className = 'comic-btn comic-btn--success';
+      npaBtn.style.padding = '7px 10px';
+      npaBtn.style.fontSize = '12px';
+      npaBtn.textContent = 'KİŞİSELLEŞTİRİLMEMİŞ REKLAMLARI ONAYLA (ÖNERİLEN)';
+      npaBtn.addEventListener('click', () => apply('accepted_non_personalized'));
+      btnRow.appendChild(npaBtn);
+
+      if (!isMinorAgeBracket(draftAge)) {
+        const paBtn = document.createElement('button');
+        paBtn.type = 'button';
+        paBtn.className = 'comic-btn';
+        paBtn.style.padding = '7px 10px';
+        paBtn.style.fontSize = '12px';
+        paBtn.textContent = 'KİŞİSELLEŞTİRİLMİŞ REKLAMLARI ONAYLA (18+)';
+        paBtn.addEventListener('click', () => apply('accepted_personalized'));
+        btnRow.appendChild(paBtn);
+      }
+
+      const decBtn = document.createElement('button');
+      decBtn.type = 'button';
+      decBtn.className = 'comic-btn comic-btn--dark';
+      decBtn.style.padding = '7px 10px';
+      decBtn.style.fontSize = '12px';
+      decBtn.textContent = 'REKLAMLARI REDDET (ÜCRETSİZ ÇEVRİMDIŞI DEVAM)';
+      decBtn.addEventListener('click', () => apply('declined'));
+      btnRow.appendChild(decBtn);
+
+      card.append(title, curLine, info, ageRow, btnRow);
+    };
+
+    renderConsent();
+    return card;
+  }
+
+  private buildRewardedAdBox(opts: {
+    profile: PlayerProfile;
+    career: CareerMode;
+    placement: RewardedAdPlacement;
+    rewardSummaryTr: string;
+    onVerifiedReward: () => void;
+    onProfileUpdated: (p: PlayerProfile) => void;
+  }): HTMLElement {
+    const policy = REWARDED_PLACEMENTS[opts.placement];
+    const box = document.createElement('div');
+    box.className = `boss-card rewarded-ad-box ${opts.career === 'tag' ? 'is-tag-accent' : 'is-taxi-accent'}`;
+
+    let confirming = false;
+    let loading = false;
+    let showConsentInline = false;
+    let statusMsg = '';
+
+    const renderBox = () => {
+      box.replaceChildren();
+      const mon = hydrateMonetizationState(opts.profile.monetization);
+      opts.profile.monetization = mon;
+      const quota = getDailyRewardRemaining(mon, opts.placement);
+      const online = monetization.isOnline();
+      const hasConsent = canInitializeAdSdk(mon.consent);
+      const isDeclined = mon.consent.status === 'declined';
+      const isProd = getMonetizationConfig().productionEnabled;
+
+      const head = document.createElement('div');
+      head.style.display = 'flex';
+      head.style.justifyContent = 'space-between';
+      head.style.alignItems = 'center';
+      head.style.gap = '6px';
+      head.innerHTML = `<strong style="font-size:13px;">🎬 ${policy.titleTr}</strong>
+        <span class="monetization-badge" style="background:${opts.career === 'tag' ? '#15803d' : '#b45309'};">
+          Kalan: ${quota.remaining}/${quota.limit}
+        </span>`;
+
+      const disc = document.createElement('p');
+      disc.style.margin = '2px 0';
+      disc.style.fontSize = '11px';
+      disc.style.fontWeight = '700';
+      disc.style.color = '#334155';
+      disc.textContent = `${policy.disclosureTr} ${isProd ? '' : '(Test/Sandbox reklam birimi)'}`;
+
+      box.append(head, disc);
+
+      if (statusMsg) {
+        const st = document.createElement('div');
+        st.className = 'boss-banner';
+        st.style.fontSize = '11.5px';
+        st.textContent = statusMsg;
+        box.appendChild(st);
+      }
+
+      if (showConsentInline) {
+        box.appendChild(
+          this.buildConsentPreferencesCard(opts.profile, () => {
+            showConsentInline = false;
+            opts.onProfileUpdated(opts.profile);
+            renderBox();
+          })
+        );
+        return;
+      }
+
+      if (quota.remaining <= 0) {
+        const lim = document.createElement('div');
+        lim.style.fontSize = '11.5px';
+        lim.style.fontWeight = '800';
+        lim.style.color = '#64748b';
+        lim.textContent = `Günlük hakkın doldu (${quota.used}/${quota.limit}). Yarın tekrar kullanılabilir.`;
+        box.appendChild(lim);
+        return;
+      }
+
+      if (!online) {
+        const off = document.createElement('div');
+        off.style.fontSize = '11.5px';
+        off.style.fontWeight = '800';
+        off.style.color = '#64748b';
+        off.textContent = '📡 Çevrimdışı mod — ödüllü reklamlar için internet gerekir. Ücretsiz oyun kesintisiz devam eder.';
+        box.appendChild(off);
+        return;
+      }
+
+      if (!hasConsent) {
+        const cBtn = document.createElement('button');
+        cBtn.type = 'button';
+        cBtn.className = 'comic-btn';
+        cBtn.style.padding = '8px 10px';
+        cBtn.style.fontSize = '12px';
+        cBtn.textContent = isDeclined
+          ? '🛡️ REKLAM TERCİHİNİ GÜNCELLE (ŞU AN KAPALI)'
+          : '🛡️ ÖNCE GİZLİLİK & YAŞ ONAYI VER';
+        cBtn.addEventListener('click', () => {
+          sound.playClick();
+          showConsentInline = true;
+          renderBox();
+        });
+        box.appendChild(cBtn);
+        return;
+      }
+
+      if (confirming) {
+        const confNote = document.createElement('div');
+        confNote.style.fontSize = '11.5px';
+        confNote.style.fontWeight = '800';
+        confNote.style.color = '#0f172a';
+        confNote.textContent = `Açık Ödül Bildirimi: ${opts.rewardSummaryTr} Devam etmek istiyor musun?`;
+
+        const row = document.createElement('div');
+        row.style.display = 'grid';
+        row.style.gridTemplateColumns = '1fr 1fr';
+        row.style.gap = '6px';
+
+        const cancelBtn = document.createElement('button');
+        cancelBtn.type = 'button';
+        cancelBtn.className = 'comic-btn';
+        cancelBtn.style.padding = '7px';
+        cancelBtn.style.fontSize = '12px';
+        cancelBtn.textContent = 'VAZGEÇ';
+        cancelBtn.disabled = loading;
+        cancelBtn.addEventListener('click', () => {
+          sound.playClick();
+          confirming = false;
+          renderBox();
+        });
+
+        const goBtn = document.createElement('button');
+        goBtn.type = 'button';
+        goBtn.className = `comic-btn ${opts.career === 'tag' ? 'comic-btn--success' : 'comic-btn--yellow'}`;
+        goBtn.style.padding = '7px';
+        goBtn.style.fontSize = '12px';
+        goBtn.textContent = loading ? 'YÜKLENİYOR...' : isProd ? 'REKLAMI İZLE' : 'TEST REKLAMI İZLE';
+        goBtn.disabled = loading;
+        goBtn.addEventListener('click', () => {
+          if (loading) return;
+          sound.playClick();
+          loading = true;
+          statusMsg = '';
+          renderBox();
+          void monetization
+            .requestRewardedAd(
+              opts.profile,
+              opts.placement,
+              { isDriving: false, isDialogueOpen: false },
+              () => {
+                saveProfile(opts.profile);
+                opts.onProfileUpdated(opts.profile);
+                opts.onVerifiedReward();
+              }
+            )
+            .then((res) => {
+              loading = false;
+              confirming = false;
+              statusMsg = res.messageTr;
+              saveProfile(opts.profile);
+              opts.onProfileUpdated(opts.profile);
+              renderBox();
+            });
+        });
+
+        row.append(cancelBtn, goBtn);
+        box.append(confNote, row);
+        return;
+      }
+
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = `comic-btn ${opts.career === 'tag' ? 'comic-btn--success' : 'comic-btn--yellow'}`;
+      openBtn.style.padding = '8px 10px';
+      openBtn.style.fontSize = '12.5px';
+      openBtn.textContent = `🎬 ${policy.shortLabelTr}`;
+      openBtn.addEventListener('click', () => {
+        sound.playClick();
+        confirming = true;
+        statusMsg = '';
+        renderBox();
+      });
+      box.appendChild(openBtn);
+    };
+
+    renderBox();
+    return box;
   }
 
   // ==================== 10. HESAP BAĞLAMA & BULUT YEDEKLEME (OFFLINE-FIRST) ====================

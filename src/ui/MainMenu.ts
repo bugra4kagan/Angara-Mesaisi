@@ -241,6 +241,11 @@ export class MainMenu {
       'happy',
       'Sürücü portresi'
     );
+    const frameId = profile.monetization?.equippedPortraitFrame ?? 'none';
+    this.avatarEl.classList.remove('portrait-frame-frame_gold_crest', 'portrait-frame-frame_vip_emerald', 'portrait-frame-frame_ankara_sunset');
+    if (frameId !== 'none') {
+      this.avatarEl.classList.add(`portrait-frame-${frameId}`);
+    }
 
     const sh = profile.savedShift;
     this.root.classList.toggle('has-saved-shift', Boolean(sh));
