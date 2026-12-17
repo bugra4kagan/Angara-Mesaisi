@@ -38,6 +38,7 @@ export function createEmptyLedger(): ExpenseLedger {
     fuel: 0,
     maintenance: 0,
     carWash: 0,
+    homeRent: 0,
     plateRental: 0,
     standFee: 0,
     fines: 0,
@@ -49,6 +50,7 @@ export function sumLedger(ledger: ExpenseLedger): number {
     (ledger.fuel ?? 0) +
     (ledger.maintenance ?? 0) +
     (ledger.carWash ?? 0) +
+    (ledger.homeRent ?? 0) +
     (ledger.plateRental ?? 0) +
     (ledger.standFee ?? 0) +
     (ledger.fines ?? 0)

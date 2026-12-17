@@ -1821,7 +1821,7 @@ export class ModalManager {
 
         const revBox = document.createElement('div');
         revBox.className = 'boss-summary-bar';
-        revBox.innerHTML = `<span>📊 Aktif 2 Saatlik Filo Neti: <strong style="color:#15803d;">+₺${settlementPreview.net}</strong> (Brüt ₺${settlementPreview.gross} · Maaş -₺${settlementPreview.salaries} · Bakım -₺${settlementPreview.maintenance})</span>
+        revBox.innerHTML = `<span>📊 Sefer tamamlandığında 2 saatlik filo neti: <strong style="color:#15803d;">+₺${settlementPreview.net}</strong> (Brüt ₺${settlementPreview.gross} · Maaş -₺${settlementPreview.salaries} · Bakım -₺${settlementPreview.maintenance})</span>
           <span>Toplam Filo Geliri: ₺${Math.round(boss.businessTotalNet).toLocaleString('tr-TR')}</span>`;
         bizCard.appendChild(revBox);
 
@@ -3451,13 +3451,13 @@ export class ModalManager {
         ? '₺0 (TAG Muaf)'
         : exp.plateRental > 0
         ? `-₺${exp.plateRental}`
-        : '₺0 (Vardiya başı ₺65)';
+        : '₺0';
     const standText =
       params.career === 'tag'
         ? '₺0 (TAG Muaf)'
         : exp.standFee > 0
         ? `-₺${exp.standFee}`
-        : '₺0 (Durak payı ₺30)';
+        : '₺0';
 
     const ratingCard = document.createElement('div');
     ratingCard.className = 'settings-box';
@@ -3509,6 +3509,7 @@ export class ModalManager {
       <div class="ledger-row"><span>Yakıt Gideri</span><span style="color:#c92a2a;">-₺${exp.fuel}</span></div>
       <div class="ledger-row"><span>Araç Bakım &amp; Hasar</span><span style="color:#c92a2a;">-₺${exp.maintenance}</span></div>
       <div class="ledger-row"><span>Oto Yıkama Gideri</span><span style="color:#c92a2a;">-₺${exp.carWash ?? 0}</span></div>
+      <div class="ledger-row"><span>Ev Kirası</span><span style="color:#c92a2a;">-₺${exp.homeRent ?? 0}</span></div>
       <div class="ledger-row"><span>Plaka Kirası (Sadece Taksi)</span><span style="color:${params.career === 'tag' ? '#168545' : '#c92a2a'};">${plateText}</span></div>
       <div class="ledger-row"><span>Durak Aidatı (Sadece Taksi)</span><span style="color:${params.career === 'tag' ? '#168545' : '#c92a2a'};">${standText}</span></div>
       <div class="ledger-row"><span>Radar / Durak Cezaları</span><span style="color:#c92a2a;">-₺${exp.fines}</span></div>
@@ -3803,6 +3804,7 @@ export class ModalManager {
           <div class="ledger-row"><span>Yakıt</span><span style="color:#c92a2a;">-₺${exp.fuel}</span></div>
           <div class="ledger-row"><span>Bakım / Hasar</span><span style="color:#c92a2a;">-₺${exp.maintenance}</span></div>
           <div class="ledger-row"><span>Oto Yıkama</span><span style="color:#c92a2a;">-₺${exp.carWash ?? 0}</span></div>
+          <div class="ledger-row"><span>Ev Kirası</span><span style="color:#c92a2a;">-₺${exp.homeRent ?? 0}</span></div>
           <div class="ledger-row"><span>Plaka Kirası</span><span style="color:#c92a2a;">-₺${exp.plateRental}</span></div>
           <div class="ledger-row"><span>Durak Aidatı</span><span style="color:#c92a2a;">-₺${exp.standFee}</span></div>
           <div class="ledger-row"><span>Cezalar</span><span style="color:#c92a2a;">-₺${exp.fines}</span></div>

@@ -157,7 +157,10 @@ import {
 } from '../systems/dialogueEngine';
 import { POLICE_OFFICER_PORTRAIT } from '../art/portraits';
 import { sound } from '../systems/audio';
-import { computeRealisticRideTip } from '../systems/economy';
+import {
+  affordableOperatingFee, capTaxiMeter, computeRealisticRideTip, settleTaxiMeter, taxiMeterIncrement,
+  TAXI_PLATE_FEES, TAXI_STAND_FEE,
+} from '../systems/economy';
 import { createEmptyLedger, saveProfile, sumLedger, switchCareerProfile } from '../systems/storage';
 import { analyzeGpsProgress } from '../systems/gpsNavigation';
 
@@ -423,6 +426,9 @@ export class GameSimulation {
   private lastPlateRentalHour = 5;
   private lastStandFeeHour = 5;
   private lastBusinessHour = 9;
+  private fleetRideCompleted = false;
+  private careerTripCompleted = false;
+  private shiftCompleted = false;
   private lastMaintenanceDist = 0;
   private ridesSinceDispute = 3;
   private lastPoliceAssistSec = -300;
@@ -499,7 +505,7 @@ export class GameSimulation {
   private lastMinimapPush = 0;
   private lastPassengerSpawn = 0;
   private lastTagOfferTime = 0;
-  private nextFamiliarDriverIdx = 0;
+
   private lastStandGreetSec = -99;
   private nextRivalCheckSec = 26;
   private nextEventSec = 42;
@@ -619,6 +625,8 @@ export class GameSimulation {
       sessionTips: this.sessionTips,
       sessionExpenses: { ...this.sessionExpenses },
       tripsCompleted: this.tripsCompleted,
+      careerTripCompleted: this.careerTripCompleted,
+      fleetRideCompleted: this.fleetRideCompleted,
       sessionRatingSum: this.sessionRatingSum,
       sessionRatingCount: this.sessionRatingCount,
       sessionLostItemsReturned: this.sessionLostItemsReturned,
@@ -793,6 +801,8 @@ export class GameSimulation {
     this.sessionTips = saved.sessionTips ?? 0;
     this.sessionExpenses = { ...createEmptyLedger(), ...saved.sessionExpenses };
     this.tripsCompleted = saved.tripsCompleted;
+    this.careerTripCompleted = saved.careerTripCompleted ?? saved.tripsCompleted > 0;
+    this.fleetRideCompleted = saved.fleetRideCompleted ?? false;
     this.sessionRatingSum = saved.sessionRatingSum ?? 0;
     this.sessionRatingCount = saved.sessionRatingCount ?? 0;
     this.sessionLostItemsReturned = saved.sessionLostItemsReturned ?? 0;
@@ -1011,6 +1021,7 @@ export class GameSimulation {
   }
 
   private recordExpense(kind: keyof ExpenseLedger, amount: number, label: string, color = '#ffcf70'): void {
+    if (kind === 'fines') amount = affordableOperatingFee(this.profile.money, amount);
     if (amount <= 0) return;
     this.profile.money -= amount;
     this.sessionExpenses[kind] = (this.sessionExpenses[kind] ?? 0) + amount;
@@ -1257,6 +1268,9 @@ export class GameSimulation {
     this.sessionTips = 0;
     this.sessionExpenses = createEmptyLedger();
     this.tripsCompleted = 0;
+    this.fleetRideCompleted = false;
+    this.careerTripCompleted = false;
+    this.shiftCompleted = false;
     this.sessionRatingSum = 0;
     this.sessionRatingCount = 0;
     this.sessionLostItemsReturned = 0;
@@ -1269,8 +1283,8 @@ export class GameSimulation {
     this.ridesSinceLostItem = 0;
     this.ridesSinceNegotiation = 1;
     this.refreshTagDemandZones(true);
-    this.lastPlateRentalHour = 5;
-    this.lastStandFeeHour = 5;
+    this.lastPlateRentalHour = Math.floor(this.timeMinutes / 60);
+    this.lastStandFeeHour = this.lastPlateRentalHour;
     this.lastBusinessHour = Math.floor(this.timeMinutes / 60);
     this.lastMaintenanceDist = 0;
     this.fuelDistanceAccum = 0;
@@ -1386,6 +1400,8 @@ export class GameSimulation {
     if (this.career === newCareer) return;
     this.persistShiftSnapshot();
     this.profile = switchCareerProfile(this.profile, newCareer);
+    this.fleetRideCompleted = false;
+    this.careerTripCompleted = false;
     this.career = newCareer;
 
     this.activeRide = null;
@@ -1907,25 +1923,20 @@ export class GameSimulation {
   }
 
   private findNearbyConversableColleague(): { id: string; name: string; title: string; isStandManager?: boolean } | null {
-    if (Math.abs(this.playerSpeed) > 2.4 || this.dialogueActive) return null;
+    if (Math.abs(this.playerSpeed) > 1.2 || this.dialogueActive) return null;
 
-    // 1. Niyazi Abi's 06 Başkent Taksi Durağı is strictly Taxi-career exclusive!
+    const roster = this.career === 'taxi' ? FAMILIAR_DRIVERS : FAMILIAR_TAG_DRIVERS;
+    let best: { id: string; name: string; title: string; isStandManager?: boolean } | null = null;
+    let bestD = 20;
     if (this.career === 'taxi') {
-      const standLm = ANKARA_LANDMARKS.find((l) => l.model === 'taxi_stand');
-      if (standLm && Math.hypot(this.playerX - standLm.x, this.playerZ - standLm.z) <= 24) {
-        return {
-          id: NIYAZI_ABI.id,
-          name: NIYAZI_ABI.name,
-          title: NIYAZI_ABI.title,
-          isStandManager: true,
-        };
+      const stand = ANKARA_LANDMARKS.find((landmark) => landmark.model === 'taxi_stand');
+      const distance = stand ? Math.hypot(this.playerX - stand.x, this.playerZ - stand.z) : Infinity;
+      if (distance <= 24) {
+        bestD = distance;
+        best = { id: NIYAZI_ABI.id, name: NIYAZI_ABI.name, title: NIYAZI_ABI.title, isStandManager: true };
       }
     }
 
-    // 2. Check nearby career-matched friendly drivers (Taxi drivers ONLY in Taxi mode; TAG drivers ONLY in TAG mode!)
-    const roster = this.career === 'taxi' ? FAMILIAR_DRIVERS : FAMILIAR_TAG_DRIVERS;
-    let best: FamiliarDriverDef | null = null;
-    let bestD = 18.5;
     for (let i = 0; i < this.trafficCars.length; i++) {
       const car = this.trafficCars[i];
       if (!car.familiarDriverId) continue;
@@ -1933,19 +1944,22 @@ export class GameSimulation {
       if (d < bestD) {
         const def = roster.find((f) => f.id === car.familiarDriverId);
         if (def) {
-          best = def;
+          best = { id: def.id, name: def.name, title: def.title };
           bestD = d;
         }
       }
     }
-    if (best) {
-      return { id: best.id, name: best.name, title: best.title };
-    }
-    return null;
+    return best;
   }
 
-  openFamiliarDriverDialogue(targetId: string): void {
-    if (this.dialogueActive) return;
+  openNearbyColleagueDialogue(): void {
+    const colleague = this.findNearbyConversableColleague();
+    if (colleague) this.openFamiliarDriverDialogue(colleague.id);
+  }
+
+  private openFamiliarDriverDialogue(targetId: string): void {
+    this.clearInputs();
+    this.playerSpeed = 0;
     const isNiyazi = this.career === 'taxi' && targetId === NIYAZI_ABI.id;
     const roster = this.career === 'taxi' ? FAMILIAR_DRIVERS : FAMILIAR_TAG_DRIVERS;
     const fam = isNiyazi ? null : roster.find((f) => f.id === targetId);
@@ -3021,9 +3035,9 @@ export class GameSimulation {
       });
     }
 
-    // Minimap base geometry is cached offscreen (<0.15ms blit), so smooth 60Hz (30Hz on Low) interpolation is virtually free!
+    // Map overlays update separately from the camera and 3D animation.
     const gfxTier = this.renderer.getGraphicsQuality();
-    const minimapInterval = gfxTier === 'low' ? 33 : 16;
+    const minimapInterval = gfxTier === 'low' ? 50 : 32;
     if (!simFrozen && nowMs - this.lastMinimapPush >= minimapInterval) {
       this.lastMinimapPush = nowMs;
       this.callbacks.onMinimapTick?.(this.elapsedSec);
@@ -3050,8 +3064,7 @@ export class GameSimulation {
     }
     if (this.timeMinutes >= 1440) {
       this.timeMinutes -= 1440;
-      this.lastPlateRentalHour = 0;
-      this.lastStandFeeHour = 0;
+
     }
     this.checkTimeAndExpenseEvents(prevTime, this.timeMinutes);
 
@@ -3843,20 +3856,17 @@ export class GameSimulation {
     let policeCount = this.trafficCars.filter((c) => c.isPolice).length;
     let familiarCount = this.trafficCars.filter((c) => Boolean(c.familiarDriverId)).length;
     const desiredPolice = desiredCount >= 20 ? 3 : 2;
-    const desiredFamiliar = Math.min(2, Math.max(1, desiredCount - 2));
+    const roster = this.career === 'tag' ? FAMILIAR_TAG_DRIVERS : FAMILIAR_DRIVERS;
     const npcBodyCycle: Array<'sedan' | 'hatchback' | 'suv' | 'minibus' | 'van'> = [
       'sedan', 'hatchback', 'suv', 'sedan', 'minibus', 'van', 'suv', 'hatchback',
     ];
     while (this.trafficCars.length < desiredCount) {
       const isPolice = policeCount < desiredPolice;
       if (isPolice) policeCount++;
-      const makeFamiliar = !isPolice && familiarCount < desiredFamiliar;
+      const makeFamiliar = !isPolice && familiarCount < roster.length;
       let famDef: FamiliarDriverDef | undefined;
       if (makeFamiliar) {
-        familiarCount++;
-        const roster = this.career === 'tag' ? FAMILIAR_TAG_DRIVERS : FAMILIAR_DRIVERS;
-        famDef = roster[this.nextFamiliarDriverIdx % roster.length];
-        this.nextFamiliarDriverIdx++;
+        famDef = roster[familiarCount++];
       }
       const isTaxi = (Boolean(famDef) && this.career === 'taxi') || (!isPolice && !famDef && Math.random() < 0.14);
       const bodyStyle: 'sedan' | 'hatchback' | 'suv' | 'minibus' | 'van' =
@@ -3908,6 +3918,7 @@ export class GameSimulation {
   }
 
   private updateTraffic(dt: number): void {
+    const weatherSpdMult = getWeatherCityEffect(this.weather).trafficSpeedMult;
     for (const car of this.trafficCars) {
       // Recycle distant cars smoothly outside visible range so Ankara stays lively without popping!
       const pDist = Math.hypot(this.playerX - car.x, this.playerZ - car.z);
@@ -3975,21 +3986,20 @@ export class GameSimulation {
           if (other.id === car.id) continue;
           const odx = other.x - car.x;
           const odz = other.z - car.z;
-          const odist = Math.hypot(odx, odz);
-          if (odist > 26.0) continue;
+          const distanceSquared = odx * odx + odz * odz;
+          if (distanceSquared > 26 ** 2) continue;
 
           const forwardDot = odx * fwdX + odz * fwdZ;
           const sideDot = Math.abs(odx * fwdZ - odz * fwdX);
-          const headingAlign = fwdX * Math.sin(other.angle) + fwdZ * Math.cos(other.angle);
 
           // Same-lane car ahead: wider, calmer following buffer so vehicles never bunch!
-          if (forwardDot > 0.4 && sideDot < 3.6 && headingAlign > -0.25) {
+          if (forwardDot > 0.4 && sideDot < 3.6 && Math.cos(other.angle - car.angle) > -0.25) {
             if (forwardDot < minAheadGap) minAheadGap = forwardDot;
           } else if (
             // Converging car at an intersection: let the car already inside the junction clear first!
             forwardDot > 1.2 &&
             sideDot < 5.0 &&
-            odist < 12.5 &&
+            distanceSquared < 12.5 ** 2 &&
             distToNode > stopMin &&
             car.stuckTimer < 2.4 &&
             other.speed > 1.5
@@ -4032,7 +4042,6 @@ export class GameSimulation {
       }
 
       // 4. Natural progressive target speed with weather caution (snow/fog) & generous spacing
-      const weatherSpdMult = getWeatherCityEffect(this.weather).trafficSpeedMult;
       let targetSpd = car.maxSpeed * car.yieldBoost * weatherSpdMult;
       if (redLightStop) {
         targetSpd = 0;
@@ -4042,7 +4051,9 @@ export class GameSimulation {
       }
 
       // Fast deadlock & intersection-clear guard: never allow cars to stagnate or block intersections!
-      if (!redLightStop && !blockedByPlayer && car.speed < 1.1 && targetSpd < 1.4) {
+      const waitingToTalk = Boolean(car.familiarDriverId) && pDist < 20 && Math.abs(this.playerSpeed) <= 1.2;
+      if (waitingToTalk) targetSpd = 0;
+      if (!waitingToTalk && !redLightStop && !blockedByPlayer && car.speed < 1.1 && targetSpd < 1.4) {
         car.stuckTimer += dt;
         if (car.stuckTimer > 4.2) {
           const eid = this.pickNearbyOsmEdge(115, 240);
@@ -4873,9 +4884,9 @@ export class GameSimulation {
     }
 
     if (ride.career === 'taxi') {
-      const distTick = Math.abs(this.playerSpeed) * dt * 0.56;
-      const timeTick = dt * (this.isRushHour() ? 1.18 : 0.6);
-      ride.meterFare += distTick + timeTick;
+      const km = worldDistToKm(Math.abs(this.playerSpeed) * dt);
+      // Stationary time can add a small surcharge, bounded at ride settlement.
+      ride.meterFare = capTaxiMeter(ride.estimatedFare, ride.meterFare + taxiMeterIncrement(km, dt, this.isRushHour()));
     }
 
     if (Math.abs(this.playerSpeed) < 1.2 && ride.archetype.patience < 0.9) {
@@ -5750,7 +5761,7 @@ export class GameSimulation {
       : ride.negotiation?.status === 'agreed' && ride.negotiation.agreedFare
       ? ride.negotiation.agreedFare
       : ride.career === 'taxi'
-      ? Math.max(ride.estimatedFare * 0.8, Math.round(ride.meterFare))
+      ? settleTaxiMeter(ride.estimatedFare, ride.meterFare)
       : ride.fixedFare;
 
     // Realistic optional tipping across BOTH Taxi & TAG (~45% no tip, mostly 2–10%, rare generous cap <= 20%)!
@@ -5797,6 +5808,8 @@ export class GameSimulation {
     this.sessionEarned += totalPay;
     this.sessionTips += tip;
     this.tripsCompleted++;
+    this.fleetRideCompleted = true;
+    this.careerTripCompleted = true;
     this.ridesSinceNegotiation++;
     if (isLostItemReturn) {
       this.sessionLostItemsReturned++;
@@ -6383,31 +6396,32 @@ export class GameSimulation {
 
     const boss = this.getBossState();
 
-    // Rebalanced Taxi recurring fees (-50% plate rental & stand fee; eliminated by owning 06 T License or Private Station!)
-    if (this.career === 'taxi') {
+    // Start charging recurring Taxi fees after the first completed trip of this career.
+    if (this.career === 'taxi' && this.careerTripCompleted) {
       const hrDiffPlate = curHr >= this.lastPlateRentalHour ? curHr - this.lastPlateRentalHour : curHr + 24 - this.lastPlateRentalHour;
       if (hrDiffPlate >= 3) {
         this.lastPlateRentalHour = curHr;
         if (!boss.ownsTaxiLicense) {
-          const plateFee = this.difficulty === 'easy' ? 25 : this.difficulty === 'hard' ? 40 : 32;
+          const plateFee = affordableOperatingFee(this.profile.money, TAXI_PLATE_FEES[this.difficulty]);
           this.recordExpense('plateRental', plateFee, 'Plaka Kirası', '#ff926b');
-          this.callbacks.onToast(`Taksi Vardiya Plaka Kirası ödendi (-₺${plateFee}).`, 'gold');
+          if (plateFee > 0) this.callbacks.onToast(`Taksi Vardiya Plaka Kirası ödendi (-₺${plateFee}).`, 'gold');
         }
       }
       const hrDiffStand = curHr >= this.lastStandFeeHour ? curHr - this.lastStandFeeHour : curHr + 24 - this.lastStandFeeHour;
       if (hrDiffStand >= 4) {
         this.lastStandFeeHour = curHr;
         if (boss.businessLevel < 1) {
-          const standFee = 15;
+          const standFee = affordableOperatingFee(this.profile.money, TAXI_STAND_FEE);
           this.recordExpense('standFee', standFee, 'Durak Aidatı', '#ffad6b');
-          this.callbacks.onToast(`Niyazi Abi Durak Aidatı tahsil edildi (-₺${standFee}).`, 'dark');
+          if (standFee > 0) this.callbacks.onToast(`Niyazi Abi Durak Aidatı tahsil edildi (-₺${standFee}).`, 'dark');
         }
       }
     }
 
-    // Active-shift-only NPC fleet settlement every 2 in-game shift hours (anti-inflation bounded payout!)
+    // A fleet settlement requires a new completed trip and two in-game hours.
     const hrDiffBiz = curHr >= this.lastBusinessHour ? curHr - this.lastBusinessHour : curHr + 24 - this.lastBusinessHour;
-    if (hrDiffBiz >= 2) {
+    if (hrDiffBiz >= 2 && this.fleetRideCompleted) {
+      this.fleetRideCompleted = false;
       this.lastBusinessHour = curHr;
       const settlement = computeBusinessShiftSettlement(
         this.career,
@@ -6420,13 +6434,10 @@ export class GameSimulation {
         this.profile.totalEarned += settlement.net;
         this.sessionEarned += settlement.net;
         boss.businessTotalNet += settlement.net;
-        const perDriverShare = Math.round(settlement.net / settlement.activeDrivers);
-        for (const drv of boss.hiredDrivers) {
-          if (drv.assignedVehicleId !== this.getActiveVehicle().id) {
-            drv.totalEarned += perDriverShare;
-          }
+        for (const driver of boss.hiredDrivers) {
+          driver.totalEarned += settlement.netByDriver.get(driver) ?? 0;
         }
-        saveProfile(this.profile);
+        this.persistShiftSnapshot();
         this.callbacks.onProfileChanged(this.profile);
         const bizLabel = this.career === 'taxi' ? 'Durak Filosu' : 'Şirket Filosu';
         this.callbacks.onToast(
@@ -6535,10 +6546,12 @@ export class GameSimulation {
   }
 
   private finishQuickDay(): void {
+    if (this.shiftCompleted) return;
+    this.shiftCompleted = true;
     this.paused = true;
     const boss = this.getBossState();
     const homeProp = boss.homePropertyId ? getPropertyById(boss.homePropertyId) : undefined;
-    if (homeProp && Math.hypot(this.playerX - homeProp.x, this.playerZ - homeProp.z) <= 90) {
+    if (this.careerTripCompleted && homeProp && Math.hypot(this.playerX - homeProp.x, this.playerZ - homeProp.z) <= 90) {
       this.profile.money += 40;
       this.profile.totalEarned += 40;
       this.sessionEarned += 40;
@@ -6547,7 +6560,7 @@ export class GameSimulation {
     if (boss.rentedPropertyId && !boss.ownedPropertyIds.includes(boss.rentedPropertyId)) {
       const rentProp = getPropertyById(boss.rentedPropertyId);
       if (rentProp && rentProp.rentPerShift !== null && this.profile.money >= rentProp.rentPerShift) {
-        this.profile.money -= rentProp.rentPerShift;
+        this.recordExpense('homeRent', rentProp.rentPerShift, 'Ev Kirası');
         this.callbacks.onToast(`🏠 Vardiya ev kirası ödendi (-₺${rentProp.rentPerShift}).`, 'dark');
       }
     }
@@ -6667,7 +6680,7 @@ export class GameSimulation {
       headlightFlashing: this.getHeadlightFlashIntensity() > 0.05,
       speedKmh: Math.round(Math.abs(this.playerSpeed) * 2.55),
       nearbyPassenger: this.career === 'taxi' && !this.activeRide ? this.findNearestWaitingPassenger(13.5) : null,
-      nearbyFamiliarDriver: !this.activeRide ? this.findNearbyConversableColleague() : null,
+      nearbyFamiliarDriver: this.findNearbyConversableColleague(),
       incomingRadioCall: this.incomingRadioCall ? { ...this.incomingRadioCall } : null,
       pendingTagOffersCount: this.tagOffers.length,
       tagDemandLabel: this.getTagDemandLabel(),

@@ -1,3 +1,4 @@
+import { CROSSWALK_HALF_DEPTH, CROSSWALK_STRIPE_WIDTH, findCrosswalk } from './roadMarkings';
 import * as THREE from 'three';
 import {
   ANKARA_LANDMARKS,
@@ -1137,6 +1138,24 @@ const NPC_MIRROR_GEO = new THREE.BoxGeometry(0.22, 0.14, 0.16);
 const NPC_WHEEL_GEO = new THREE.CylinderGeometry(0.35, 0.35, 0.24, 10).rotateZ(Math.PI / 2);
 const NPC_HUB_GEO = new THREE.CylinderGeometry(0.2, 0.2, 0.26, 10).rotateZ(Math.PI / 2);
 
+const SHARED_VEHICLE_MATERIALS = new Set<THREE.Material>([INK_MAT, OUTLINE_MAT, NPC_BUMPER_MAT, NPC_RIM_DEFAULT_MAT]);
+const SHARED_VEHICLE_GEOMETRIES = new Set<THREE.BufferGeometry>([NPC_MIRROR_GEO, NPC_WHEEL_GEO, NPC_HUB_GEO]);
+
+function disposeVehicleMesh(group: THREE.Group): void {
+  const materials = new Set<THREE.Material>();
+  const geometries = new Set<THREE.BufferGeometry>();
+  group.traverse((child) => {
+    if (child instanceof THREE.Mesh) geometries.add(child.geometry);
+    if (child instanceof THREE.Mesh || child instanceof THREE.Sprite) {
+      for (const material of Array.isArray(child.material) ? child.material : [child.material]) {
+        materials.add(material);
+      }
+    }
+  });
+  for (const geometry of geometries) if (!SHARED_VEHICLE_GEOMETRIES.has(geometry)) geometry.dispose();
+  for (const material of materials) if (!SHARED_VEHICLE_MATERIALS.has(material)) material.dispose();
+}
+
 function createOutlinedVehicleMesh(
   bodyColor: string,
   accentColor: string,
@@ -1492,6 +1511,10 @@ export class CityRenderer {
   private readonly tmpVecB = new THREE.Vector3();
   private readonly tmpBgColor = new THREE.Color();
   private readonly tmpTrafficIds = new Set<number>();
+  private readonly tmpPedestrianIds = new Set<number>();
+  private readonly stationBounds: Array<{ group: THREE.Object3D; box: THREE.Box3 }> = [];
+  private readonly stationFrustum = new THREE.Frustum();
+  private readonly stationViewProjection = new THREE.Matrix4();
   private readonly tmpPassengerUids = new Set<string>();
 
   constructor(container: HTMLElement, initialQuality?: GraphicsQualityTier) {
@@ -2402,6 +2425,11 @@ export class CityRenderer {
     }
 
     this.scene.add(this.serviceStationsGroup);
+    this.serviceStationsGroup.updateWorldMatrix(true, true);
+    this.stationBounds.length = 0;
+    for (const group of this.serviceStationsGroup.children) {
+      this.stationBounds.push({ group, box: new THREE.Box3().setFromObject(group).expandByScalar(2) });
+    }
 
     // Pooled temporary roadwork props (max 2 active: 3 lightweight cones + striped barrier + warning sign)
     const coneGeo = new THREE.ConeGeometry(0.38, 1.05, 6);
@@ -3609,114 +3637,47 @@ export class CityRenderer {
         const endV = getMarkingEndInfo(e.v, degV, -tx, -tz);
         const clearSpan = e.length - endU.baseTrim - endV.baseTrim;
 
-        // Atomic crosswalk helper: verifies ALL bars are clear of crossing streets before emitting any bar!
-        const tryAddCrosswalk = (centerDist: number, stopTowardEnd: 1 | -1): boolean => {
-          if (centerDist < endU.baseTrim + 1.3 || centerDist > e.length - endV.baseTrim - 1.3) return false;
-          const cx = e.ax + tx * centerDist;
-          const cz = e.az + tz * centerDist;
-          if (isPointInsideOtherRoad(cx, cz, e, 0.85)) return false;
-
-          const barSpan = Math.max(4.4, e.width - 2.3);
-          const barCount = Math.max(4, Math.min(7, Math.round(barSpan / 1.45)));
-          const barHalfLen = 1.05;
-          const barHalfW = 0.32;
-          const p0x = e.ax + tx * (centerDist - barHalfLen);
-          const p0z = e.az + tz * (centerDist - barHalfLen);
-          const p1x = e.ax + tx * (centerDist + barHalfLen);
-          const p1z = e.az + tz * (centerDist + barHalfLen);
-
-          const validLats: number[] = [];
-          for (let b = 0; b < barCount; b++) {
-            const lat = barCount === 1 ? 0 : -barSpan * 0.5 + (b / (barCount - 1)) * barSpan;
-            const mx = cx + rx * lat;
-            const mz = cz + rz * lat;
-            if (
-              isPointInsideOtherRoad(mx, mz, e, 0.45) ||
-              isPointInsideOtherRoad(p0x + rx * lat, p0z + rz * lat, e, 0.35) ||
-              isPointInsideOtherRoad(p1x + rx * lat, p1z + rz * lat, e, 0.35)
-            ) {
-              continue;
-            }
-            validLats.push(lat);
-          }
-          // Reject fragmented crosswalks rather than drawing broken floating bars
-          if (validLats.length < Math.ceil(barCount * 0.8)) return false;
-
-          for (let k = 0; k < validLats.length; k++) {
-            const lat = validLats[k];
-            const bx0l = p0x + rx * (lat - barHalfW);
-            const bz0l = p0z + rz * (lat - barHalfW);
-            const bx0r = p0x + rx * (lat + barHalfW);
-            const bz0r = p0z + rz * (lat + barHalfW);
-            const bx1r = p1x + rx * (lat + barHalfW);
-            const bz1r = p1z + rz * (lat + barHalfW);
-            const bx1l = p1x + rx * (lat - barHalfW);
-            const bz1l = p1z + rz * (lat - barHalfW);
-            whiteLineBatch.addQuad(
-              bx0l, getAnkaraElevation(bx0l, bz0l) + Y_MARKING, bz0l, 0, 0,
-              bx0r, getAnkaraElevation(bx0r, bz0r) + Y_MARKING, bz0r, 1, 0,
-              bx1r, getAnkaraElevation(bx1r, bz1r) + Y_MARKING, bz1r, 1, 1,
-              bx1l, getAnkaraElevation(bx1l, bz1l) + Y_MARKING, bz1l, 0, 1
-            );
-          }
-
-          // Subtle crisp Turkish stop bar on right-hand approach lane (sağ şerit) for arterial/collector avenues
-          if (e.clsCode >= 2 && clearSpan >= 13.5) {
-            const stopDist = centerDist + stopTowardEnd * 1.95;
-            const spx = e.ax + tx * stopDist;
-            const spz = e.az + tz * stopDist;
-            // Approaching u travels along -T (right-hand = -R); approaching v travels along +T (right-hand = +R)
-            const sideSign = -stopTowardEnd;
-            const latA = sideSign * 0.35;
-            const latB = sideSign * (e.width * 0.44);
-            const latMin = Math.min(latA, latB);
-            const latMax = Math.max(latA, latB);
-            const midStopX = spx + rx * ((latMin + latMax) * 0.5);
-            const midStopZ = spz + rz * ((latMin + latMax) * 0.5);
-            if (!isPointInsideOtherRoad(midStopX, midStopZ, e, 0.5)) {
-              const s0x = spx - tx * 0.2;
-              const s0z = spz - tz * 0.2;
-              const s1x = spx + tx * 0.2;
-              const s1z = spz + tz * 0.2;
-              const q0x = s0x + rx * latMin;
-              const q0z = s0z + rz * latMin;
-              const q1x = s0x + rx * latMax;
-              const q1z = s0z + rz * latMax;
-              const q2x = s1x + rx * latMax;
-              const q2z = s1z + rz * latMax;
-              const q3x = s1x + rx * latMin;
-              const q3z = s1z + rz * latMin;
-              whiteLineBatch.addQuad(
-                q0x, getAnkaraElevation(q0x, q0z) + Y_MARKING, q0z, 0, 0,
-                q1x, getAnkaraElevation(q1x, q1z) + Y_MARKING, q1z, 1, 0,
-                q2x, getAnkaraElevation(q2x, q2z) + Y_MARKING, q2z, 1, 1,
-                q3x, getAnkaraElevation(q3x, q3z) + Y_MARKING, q3z, 0, 1
-              );
-            }
+        const paintBand = (from: number, to: number, left: number, right: number): void => {
+          this.pushExactStrip(
+            whiteLineBatch,
+            e.ax + tx * from + rx * left, e.az + tz * from + rz * left,
+            e.ax + tx * from + rx * right, e.az + tz * from + rz * right,
+            e.ax + tx * to + rx * left, e.az + tz * to + rz * left,
+            e.ax + tx * to + rx * right, e.az + tz * to + rz * right,
+            Y_MARKING, 8,
+          );
+        };
+        const corners = [[as0.lx, as0.lz], [as0.rx, as0.rz], [as1.rx, as1.rz], [as1.lx, as1.lz]];
+        const isOnAsphalt = (x: number, z: number): boolean => {
+          for (let i = 0; i < 4; i++) {
+            const [ax, az] = corners[i];
+            const [bx, bz] = corners[(i + 1) % 4];
+            if ((bx - ax) * (z - az) - (bz - az) * (x - ax) > 0.01) return false;
           }
           return true;
         };
-
-        // Prevent double-stacked crosswalks on short city blocks:
-        // Require >= 16u clear span for crosswalks at BOTH ends, or >= 10u for ONE end!
-        let hasCrosswalkU = false;
-        let hasCrosswalkV = false;
-        if (clearSpan >= 16.0) {
-          if (endU.wantsCrosswalk) hasCrosswalkU = tryAddCrosswalk(endU.baseTrim + 1.85, 1);
-          if (endV.wantsCrosswalk) hasCrosswalkV = tryAddCrosswalk(e.length - endV.baseTrim - 1.85, -1);
-        } else if (clearSpan >= 10.0) {
-          const prioU = endU.wantsCrosswalk ? (OSM_NODE_MAX_CLS[e.u] || 0) : -1;
-          const prioV = endV.wantsCrosswalk ? (OSM_NODE_MAX_CLS[e.v] || 0) : -1;
-          if (prioU >= prioV && endU.wantsCrosswalk) {
-            hasCrosswalkU = tryAddCrosswalk(endU.baseTrim + 1.85, 1);
-          } else if (endV.wantsCrosswalk) {
-            hasCrosswalkV = tryAddCrosswalk(e.length - endV.baseTrim - 1.85, -1);
+        const start = endU.baseTrim;
+        const end = e.length - endV.baseTrim;
+        const preferU = endU.wantsCrosswalk &&
+          (!endV.wantsCrosswalk || OSM_NODE_MAX_CLS[e.u] >= OSM_NODE_MAX_CLS[e.v]);
+        const crossU = clearSpan >= 10 && endU.wantsCrosswalk && (preferU || clearSpan >= 16)
+          ? findCrosswalk(e, start, end, 1, isOnAsphalt) : null;
+        const crossV = clearSpan >= 10 && endV.wantsCrosswalk && (!crossU || clearSpan >= 16)
+          ? findCrosswalk(e, crossU?.inner ?? start, end, -1, isOnAsphalt) : null;
+        const fallbackU = !crossU && !crossV && !preferU && clearSpan >= 10 && endU.wantsCrosswalk
+          ? findCrosswalk(e, start, end, 1, isOnAsphalt) : null;
+        for (const cross of [crossU ?? fallbackU, crossV]) {
+          if (!cross) continue;
+          for (let i = 0; i < cross.stripeCount; i++) {
+            const left = -cross.stripeLimit + i * cross.pitch;
+            paintBand(cross.center - CROSSWALK_HALF_DEPTH, cross.center + CROSSWALK_HALF_DEPTH,
+              left, left + CROSSWALK_STRIPE_WIDTH);
           }
+          const stop = cross.stopLine;
+          if (stop && e.clsCode >= 2) paintBand(stop.from, stop.to, stop.left, stop.right);
         }
-
-        // Stop dashed lane lines cleanly BEFORE crosswalks (>= 2.1u buffer) and BEFORE intersections (>= 2.2u buffer)!
-        const lineStart = endU.baseTrim + (hasCrosswalkU ? 4.95 : endU.isJunction ? 2.2 : 0);
-        const lineEnd = e.length - endV.baseTrim - (hasCrosswalkV ? 4.95 : endV.isJunction ? 2.2 : 0);
+        const lineStart = (crossU ?? fallbackU)?.inner ?? start + (endU.isJunction ? 2.2 : 0);
+        const lineEnd = crossV?.inner ?? end - (endV.isJunction ? 2.2 : 0);
         const usableLen = lineEnd - lineStart;
 
         const isSegmentClear = (d0: number, d1: number, lat: number, pad: number): boolean => {
@@ -4156,7 +4117,10 @@ export class CityRenderer {
     const plateKey = customPlate ? `${customPlate.text}|${customPlate.accentHex}` : vehicle.plate;
     const key = `${vehicle.id}|${career}|${custKey}|${plateKey}`;
     if (this.playerVehicleKey === key && this.playerCarMesh) return;
-    if (this.playerCarMesh) this.playerGroup.remove(this.playerCarMesh);
+    if (this.playerCarMesh) {
+      this.playerGroup.remove(this.playerCarMesh);
+      disposeVehicleMesh(this.playerCarMesh);
+    }
     this.playerCarMesh = createOutlinedVehicleMesh(
       vehicle.color,
       vehicle.accentColor,
@@ -4473,13 +4437,15 @@ export class CityRenderer {
       if (!activeIds.has(id)) {
         this.scene.remove(mesh);
         this.trafficMeshes.delete(id);
+        disposeVehicleMesh(mesh);
       }
     }
   }
 
   private syncPedestrians(peds: PedestrianRenderState[]): void {
     if (peds.length === 0 && this.pedMeshes.size === 0) return;
-    const active = new Set<number>();
+    const active = this.tmpPedestrianIds;
+    active.clear();
     for (const p of peds) {
       active.add(p.id);
       let mesh = this.pedMeshes.get(p.id);
@@ -4498,6 +4464,8 @@ export class CityRenderer {
       if (!active.has(id)) {
         this.scene.remove(mesh);
         this.pedMeshes.delete(id);
+        mesh.geometry.dispose();
+        (mesh.material as THREE.Material).dispose();
       }
     }
   }
@@ -5068,6 +5036,10 @@ export class CityRenderer {
     this.camera.position.copy(this.currentCamPos);
     this.camera.lookAt(this.currentLookAt);
 
+    this.camera.updateMatrixWorld();
+    this.stationViewProjection.multiplyMatrices(this.camera.projectionMatrix, this.camera.matrixWorldInverse);
+    this.stationFrustum.setFromProjectionMatrix(this.stationViewProjection);
+    for (const station of this.stationBounds) station.group.visible = this.stationFrustum.intersectsBox(station.box);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -5133,6 +5105,14 @@ export class CityRenderer {
   dispose(): void {
     for (const ch of this.loadedChunks.values()) this.disposeChunk(ch);
     this.loadedChunks.clear();
+    if (this.playerCarMesh) disposeVehicleMesh(this.playerCarMesh);
+    for (const mesh of this.trafficMeshes.values()) disposeVehicleMesh(mesh);
+    this.trafficMeshes.clear();
+    for (const mesh of this.pedMeshes.values()) {
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    }
+    this.pedMeshes.clear();
     this.renderer.dispose();
   }
 }

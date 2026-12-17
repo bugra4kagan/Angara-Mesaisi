@@ -1137,6 +1137,7 @@ export interface BusinessShiftSettlement {
   maintenance: number;
   net: number;
   activeDrivers: number;
+  netByDriver: ReadonlyMap<HiredNpcDriver, number>;
 }
 
 /**
@@ -1150,12 +1151,15 @@ export function computeBusinessShiftSettlement(
   unlockedVehicles: string[],
   activeVehicleId: string
 ): BusinessShiftSettlement {
+  const netByDriver = new Map<HiredNpcDriver, number>();
   if (boss.businessLevel <= 0 || boss.hiredDrivers.length === 0) {
-    return { gross: 0, salaries: 0, maintenance: 0, net: 0, activeDrivers: 0 };
+    return { gross: 0, salaries: 0, maintenance: 0, net: 0, activeDrivers: 0, netByDriver };
   }
   const tier = getBusinessTiers(career)[Math.min(3, boss.businessLevel)] ?? getBusinessTiers(career)[0];
   const tierMult = 1 + tier.fareBonusPct / 100;
-  const ownedSet = new Set(unlockedVehicles);
+  const availableVehicles = new Set(unlockedVehicles.filter((id) => id.startsWith(`${career}_`)));
+  availableVehicles.delete(activeVehicleId);
+  const assignedDrivers = new Set<string>();
 
   let gross = 0;
   let salaries = 0;
@@ -1165,7 +1169,8 @@ export function computeBusinessShiftSettlement(
   for (const drv of boss.hiredDrivers) {
     if (activeDrivers >= tier.driverCapacity) break;
     // Driver needs a valid owned vehicle that isn't currently being driven by the player!
-    if (!ownedSet.has(drv.assignedVehicleId) || drv.assignedVehicleId === activeVehicleId) continue;
+    if (drv.career !== career || assignedDrivers.has(drv.id) || !availableVehicles.delete(drv.assignedVehicleId)) continue;
+    assignedDrivers.add(drv.id);
     const veh = getVehicleById(drv.assignedVehicleId);
     const clsMeta = VEHICLE_CLASS_META[veh.vehicleClass ?? 'economy'];
 
@@ -1173,9 +1178,11 @@ export function computeBusinessShiftSettlement(
     const drvGross = Math.round(165 * clsMeta.fareMultiplier * drv.skill * tierMult);
     const drvSalary = Math.round(drv.shiftSalary * 0.72);
     const drvMaint = Math.round((veh.maintenancePerKm ?? 6) * 4.5);
-    // Guarantee sane bounded net payout per driver per 2h tick (35..175 TL) — never exploitable!
+    // Keep fleet margins bounded and skip dispatches that cannot cover operating costs.
     const rawNet = drvGross - drvSalary - drvMaint;
-    const boundedNet = Math.max(25, Math.min(175, rawNet));
+    if (rawNet <= 0) continue;
+    const boundedNet = Math.min(100, rawNet);
+    netByDriver.set(drv, boundedNet);
     const adjustedGross = boundedNet + drvSalary + drvMaint;
 
     gross += adjustedGross;
@@ -1190,6 +1197,7 @@ export function computeBusinessShiftSettlement(
     maintenance,
     net: gross - salaries - maintenance,
     activeDrivers,
+    netByDriver,
   };
 }
 

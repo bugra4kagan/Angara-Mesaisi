@@ -138,9 +138,22 @@ function bootstrap(): void {
     },
   });
 
+  let ownedMapMarkers: MapPropertyMarker[] = [];
+  let mapOwnedIds: string[] = [];
+  let mapHomeId: string | null = null;
+  let mapRentalId: string | null = null;
   const getOwnedPropertiesForMap = (): MapPropertyMarker[] => {
     const career = lastSessionConfig.career;
-    const boss = hydrateBossState(career, profile.boss ?? profile.careers?.[career]?.boss);
+    const boss = profile.boss ?? profile.careers?.[career]?.boss;
+    if (!boss) return ownedMapMarkers.length ? [] : ownedMapMarkers;
+    const { ownedPropertyIds, homePropertyId, rentedPropertyId } = boss;
+    if (homePropertyId === mapHomeId && rentedPropertyId === mapRentalId &&
+        ownedPropertyIds.length === mapOwnedIds.length && ownedPropertyIds.every((id, i) => id === mapOwnedIds[i])) {
+      return ownedMapMarkers;
+    }
+    mapHomeId = homePropertyId;
+    mapRentalId = rentedPropertyId;
+    mapOwnedIds = [...ownedPropertyIds];
     const out: MapPropertyMarker[] = [];
     for (const id of boss.ownedPropertyIds) {
       const p = getPropertyById(id);
@@ -150,7 +163,8 @@ function bootstrap(): void {
       const rp = getPropertyById(boss.rentedPropertyId);
       if (rp) out.push({ id: rp.id, name: rp.name, x: rp.x, z: rp.z, isHome: boss.homePropertyId === rp.id, isRented: true });
     }
-    return out;
+    ownedMapMarkers = out;
+    return ownedMapMarkers;
   };
 
   const openFullMap = () => {
@@ -377,6 +391,9 @@ function bootstrap(): void {
     onOpenInRideChat: () => {
       if (!inGame) return;
       sim.openInRideDialogue();
+    },
+    onOpenColleagueChat: () => {
+      if (inGame) sim.openNearbyColleagueDialogue();
     },
     onNitroTrigger: () => {
       if (!inGame || dialogueModal.isOpen()) return;

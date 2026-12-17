@@ -206,6 +206,7 @@ export interface ExpenseLedger {
   fuel: number;
   maintenance: number;
   carWash?: number;
+  homeRent?: number;
   plateRental: number; // Taxi only
   standFee: number; // Taxi only
   fines: number;
@@ -416,6 +417,8 @@ export interface SavedShiftSnapshot {
   sessionTips?: number;
   sessionExpenses: ExpenseLedger;
   tripsCompleted: number;
+  careerTripCompleted?: boolean;
+  fleetRideCompleted?: boolean;
   sessionRatingSum?: number;
   sessionRatingCount?: number;
   sessionLostItemsReturned?: number;

@@ -1554,6 +1554,8 @@ export function getComicTextureLibrary(): ComicTextureLibrary {
   const urbanGroundTile = createUrbanGroundTexture();
   const policeCarTop = createPoliceCarTopTexture();
 
+  let lastWallGlow = -1;
+  let lastRoofSnow = -1;
   cachedLibrary = {
     buildingSets,
     roadAsphalt,
@@ -1640,12 +1642,16 @@ export function getComicTextureLibrary(): ComicTextureLibrary {
     },
     setNightFactor(nightFactor: number): void {
       const intensity = Math.max(0.08, Math.min(1.15, nightFactor * 1.15));
+      if (lastWallGlow === intensity) return;
+      lastWallGlow = intensity;
       for (const s of buildingSets) {
         s.wall.emissiveIntensity = intensity;
       }
     },
     setSnowFactor(snowFactor: number): void {
       const clamped = Math.max(0, Math.min(1, snowFactor));
+      if (lastRoofSnow === clamped) return;
+      lastRoofSnow = clamped;
       const flatR = 1.0;
       const flatG = 1.0;
       const flatB = 1.0;

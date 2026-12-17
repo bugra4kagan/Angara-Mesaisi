@@ -27,6 +27,7 @@ export interface HudCallbacks {
   onPrimaryTopAction: () => void;
   onHornOrHail: () => void;
   onOpenInRideChat: () => void;
+  onOpenColleagueChat: () => void;
   onNitroTrigger: () => void;
   onAcceptRadioCall: () => void;
   onRejectRadioCall: () => void;
@@ -116,6 +117,8 @@ export class HudView {
   private hornFlashBtn: HTMLButtonElement;
   private hornFlashCdFill: HTMLElement;
   private konusBtn: HTMLButtonElement;
+  private colleagueBtn: HTMLButtonElement;
+  private colleagueName: HTMLSpanElement;
   private repairBtn: HTMLButtonElement;
   private nitroBtn: HTMLButtonElement;
   private nitroLabelEl: HTMLElement;
@@ -459,6 +462,17 @@ export class HudView {
       sound.playClick();
       callbacks.onOpenInRideChat();
     });
+    this.colleagueBtn = document.createElement('button');
+    this.colleagueBtn.type = 'button';
+    this.colleagueBtn.className = 'konus-btn is-hidden';
+    this.colleagueBtn.innerHTML = renderPixelIconHtml('chat', 22);
+    this.colleagueName = document.createElement('span');
+    this.colleagueBtn.append(this.colleagueName);
+    isolateHudTouch(this.colleagueBtn);
+    this.colleagueBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      callbacks.onOpenColleagueChat();
+    });
     this.repairBtn = document.createElement('button');
     this.repairBtn.type = 'button';
     this.repairBtn.className = 'konus-btn is-hidden';
@@ -478,7 +492,7 @@ export class HudView {
         callbacks.onOpenRepairShop?.();
       }
     });
-    bottomLeft.append(this.konusBtn, this.repairBtn);
+    bottomLeft.append(this.colleagueBtn, this.konusBtn, this.repairBtn);
 
     // Incoming Taxi Stand Radio Dispatch Card
     this.radioCard = document.createElement('div');
@@ -828,11 +842,13 @@ export class HudView {
     this.hornFlashCdFill.style.width = `${readyPct}%`;
 
     const isCarrying = Boolean(snap.activeRide && snap.activeRide.phase === 'carrying');
-    const famNear = !isCarrying ? snap.nearbyFamiliarDriver ?? null : null;
-    this.konusBtn.classList.toggle('is-hidden', !isCarrying && !famNear);
-    const konusLabel = this.konusBtn.querySelector('span');
-    if (konusLabel) {
-      konusLabel.textContent = famNear ? `${famNear.name.toLocaleUpperCase('tr-TR')} İLE KONUŞ` : 'KONUŞ';
+    const colleague = snap.nearbyFamiliarDriver;
+    this.konusBtn.classList.toggle('is-hidden', !isCarrying);
+    this.colleagueBtn.classList.toggle('is-hidden', !colleague);
+    if (colleague && this.colleagueBtn.dataset.driver !== colleague.id) {
+      this.colleagueBtn.dataset.driver = colleague.id;
+      this.colleagueName.textContent = `KONUŞ · ${colleague.name}`;
+      this.colleagueBtn.setAttribute('aria-label', `${colleague.name} ile konuş`);
     }
 
     const nitroPct = Math.max(0, Math.min(100, Math.round(snap.nitroCharge)));

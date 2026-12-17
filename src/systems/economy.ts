@@ -124,3 +124,24 @@ export function computeRealisticRideTip(input: TipCalculationInput): TipCalculat
     tier,
   };
 }
+
+/** Taxi still uses a meter, with a bounded delay surcharge and a quoted fare range. */
+export function taxiMeterIncrement(kilometers: number, elapsedSeconds: number, rushHour: boolean): number {
+  return kilometers * 57 + elapsedSeconds * (rushHour ? 0.22 : 0.13);
+}
+
+export function capTaxiMeter(quotedFare: number, meterFare: number): number {
+  return Math.min(quotedFare * 1.25, meterFare);
+}
+
+export function settleTaxiMeter(quotedFare: number, meterFare: number): number {
+  return Math.round(Math.max(quotedFare * 0.8, capTaxiMeter(quotedFare, meterFare)));
+}
+
+export const TAXI_PLATE_FEES = { easy: 25, medium: 32, hard: 40 } as const;
+export const TAXI_STAND_FEE = 15;
+
+/** Recurring operating fees cannot put cash below zero. */
+export function affordableOperatingFee(balance: number, fee: number): number {
+  return Math.min(fee, Math.max(0, balance));
+}
