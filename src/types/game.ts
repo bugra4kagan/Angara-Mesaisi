@@ -275,6 +275,11 @@ export interface RepairShopDef {
   district: DistrictId;
   x: number;
   z: number;
+  /** Orientation angle (radians) so local +Z faces the access road */
+  rot?: number;
+  /** Road-connected drive-in service apron center for GPS & interaction */
+  entryX?: number;
+  entryZ?: number;
   discountPct: number;
   description: string;
 }
@@ -285,7 +290,12 @@ export interface FuelStationDef {
   district: DistrictId;
   x: number;
   z: number;
-  pricePerPct: number; // TL per 1% tank filled (~0.55..0.72 TL)
+  /** Orientation angle (radians) so local +Z faces the access road */
+  rot?: number;
+  /** Road-connected forecourt pump bay center for GPS & refueling zone */
+  entryX?: number;
+  entryZ?: number;
+  pricePerPct: number; // TL per 1% tank filled (~0.54..0.66 TL)
   description: string;
 }
 
@@ -295,6 +305,11 @@ export interface CarWashDef {
   district: DistrictId;
   x: number;
   z: number;
+  /** Orientation angle (radians) so local +Z faces the access road */
+  rot?: number;
+  /** Road-connected wash bay entrance center for GPS & interaction */
+  entryX?: number;
+  entryZ?: number;
   standardPrice: number;
   fullPrice: number;
   description: string;

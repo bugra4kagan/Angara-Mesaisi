@@ -2460,26 +2460,62 @@ export class ModalManager {
     const curFuel = Math.round(opts.fuelPct);
     const price = opts.pricePerPct ?? FUEL_STATIONS[0].pricePerPct;
     const prof = getVehicleFuelProfile(opts.vehicle);
+    const curLiters = Math.round(((curFuel / 100) * prof.tankLiters) * 10) / 10;
+    const sampleQuote = computeRefuelQuote(opts.vehicle, Math.min(curFuel, 50), 'partial_25', price);
+    const pricePerLiterStr = sampleQuote.pricePerLiter.toFixed(2);
     const stationLabel = opts.isEmpty
       ? 'Ankara Yol Yardım · Mobil Yakıt'
       : opts.stationName || FUEL_STATIONS[0].name;
 
     const card = document.createElement('div');
     card.className = 'boss-card';
-    card.innerHTML = `<div style="font-weight:900;font-size:15px;">⛽ ${stationLabel}</div>
-      <div style="font-size:12px;font-weight:700;color:#334155;">
-        Araç: <strong>${opts.vehicle.name}</strong> (${prof.tankLiters}L · ${prof.perKmPct.toFixed(1)}%/km)
+    card.style.borderLeft = '5px solid #dc2626';
+    card.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+        <strong style="font-size:15px;">⛽ ${stationLabel}</strong>
+        <span class="monetization-badge" style="background:#dc2626;">ANGARA PETROL</span>
+      </div>
+      <div style="font-size:12px;font-weight:700;color:#334155;margin-top:2px;">
+        Araç: <strong>${opts.vehicle.name}</strong> · Depo Kapasitesi: <strong>${prof.tankLiters} L</strong>
       </div>
       <div style="font-size:12px;font-weight:800;color:#1e293b;margin-top:3px;">
-        Mevcut Yakıt: <strong style="color:${curFuel <= 15 ? '#dc2626' : '#15803d'};">%${curFuel}</strong> · Kasa: <strong>₺${Math.round(opts.money)}</strong>
+        Mevcut Yakıt: <strong style="color:${curFuel <= 15 ? '#dc2626' : '#15803d'};">%${curFuel} (${curLiters}/${prof.tankLiters} L)</strong>
       </div>
-      <p style="margin:4px 0 0;font-size:12px;font-weight:600;color:#475569;">
-        ${
-          opts.isEmpty
-            ? 'Yakıt tamamen bittiği için araç güvenle durduruldu. Mobil yakıt takviyesi veya ücretsiz acil destek ile yola devam edebilirsin.'
-            : 'Kısmi dolum yapabilir veya depoyu tamamen doldurabilirsin.'
-        }
-      </p>`;
+      <div style="font-size:12px;font-weight:800;color:#1e293b;margin-top:2px;">
+        Litre Fiyatı: <strong style="color:#b45309;">₺${pricePerLiterStr} / L</strong> · Kasa: <strong>₺${Math.round(opts.money)}</strong>
+      </div>`;
+
+    // Animated Fuel Gauge & Progress Indicator
+    const gaugeWrap = document.createElement('div');
+    gaugeWrap.style.marginTop = '8px';
+    const gaugeLabel = document.createElement('div');
+    gaugeLabel.style.fontSize = '11.5px';
+    gaugeLabel.style.fontWeight = '800';
+    gaugeLabel.style.color = '#334155';
+    gaugeLabel.style.marginBottom = '4px';
+    gaugeLabel.textContent = opts.isEmpty
+      ? 'Depo boş — yol yardım veya ücretsiz acil destek ile devam edebilirsin.'
+      : curFuel >= 99
+      ? '✅ Depo tamamen dolu (%100).'
+      : 'Dolum seçeneği seçtiğinde yakıt pompası anında devreye girer.';
+
+    const gaugeTrack = document.createElement('div');
+    gaugeTrack.style.height = '14px';
+    gaugeTrack.style.borderRadius = '8px';
+    gaugeTrack.style.border = '2px solid #141218';
+    gaugeTrack.style.background = '#e2e8f0';
+    gaugeTrack.style.overflow = 'hidden';
+
+    const gaugeFill = document.createElement('div');
+    gaugeFill.style.height = '100%';
+    gaugeFill.style.width = `${Math.max(0, Math.min(100, curFuel))}%`;
+    gaugeFill.style.background =
+      curFuel <= 15
+        ? 'linear-gradient(90deg, #ef4444, #f97316)'
+        : 'linear-gradient(90deg, #16a34a, #22c55e)';
+    gaugeFill.style.transition = 'width 0.12s linear';
+    gaugeTrack.appendChild(gaugeFill);
+    gaugeWrap.append(gaugeLabel, gaugeTrack);
+    card.appendChild(gaugeWrap);
     body.appendChild(card);
 
     const btnCol = document.createElement('div');
@@ -2487,30 +2523,66 @@ export class ModalManager {
     btnCol.style.flexDirection = 'column';
     btnCol.style.gap = '8px';
 
+    let isFilling = false;
+    const allActionBtns: HTMLButtonElement[] = [];
+
+    const runAnimatedRefuel = (
+      mode: 'partial_25' | 'partial_50' | 'full' | 'roadside_paid' | 'roadside_free',
+      targetFuel: number,
+      litersAdded: number,
+      cost: number
+    ) => {
+      if (isFilling) return;
+      isFilling = true;
+      allActionBtns.forEach((b) => {
+        b.disabled = true;
+      });
+      sound.playClick();
+      const startFuel = curFuel;
+      const startTime = performance.now();
+      const durationMs = 680;
+      gaugeFill.style.background = 'linear-gradient(90deg, #f59e0b, #22c55e)';
+
+      const step = (now: number) => {
+        const p = Math.min(1, (now - startTime) / durationMs);
+        const shown = Math.round(startFuel + (targetFuel - startFuel) * p);
+        gaugeFill.style.width = `${shown}%`;
+        gaugeLabel.style.color = '#15803d';
+        gaugeLabel.textContent = `⛽ Yakıt dolduruluyor... %${shown} (+${litersAdded.toFixed(1)} L${cost > 0 ? ` · ₺${cost}` : ' · Ücretsiz'})`;
+        if (p < 1) {
+          requestAnimationFrame(step);
+        } else {
+          opts.onRefuel(mode);
+          dialog.close();
+        }
+      };
+      requestAnimationFrame(step);
+    };
+
     if (opts.isEmpty) {
       const qPaid = computeRefuelQuote(opts.vehicle, curFuel, 'roadside_paid', price);
       const canPaid = opts.money >= qPaid.cost;
       const paidBtn = document.createElement('button');
       paidBtn.type = 'button';
       paidBtn.className = `comic-btn ${canPaid ? 'comic-btn--yellow' : ''}`;
-      paidBtn.textContent = `⛽ MOBİL YAKIT TAKVİYESİ (+%${ROADSIDE_FUEL_PAID_PCT}) · ₺${qPaid.cost}`;
+      paidBtn.textContent = `⛽ MOBİL YAKIT TAKVİYESİ (+%${ROADSIDE_FUEL_PAID_PCT} · +${qPaid.litersAdded.toFixed(1)} L) · ₺${qPaid.cost}`;
       paidBtn.disabled = !canPaid;
       paidBtn.addEventListener('click', () => {
         if (!canPaid) return;
-        opts.onRefuel('roadside_paid');
-        dialog.close();
+        runAnimatedRefuel('roadside_paid', qPaid.targetFuel, qPaid.litersAdded, qPaid.cost);
       });
+      allActionBtns.push(paidBtn);
       btnCol.appendChild(paidBtn);
 
       const freeBtn = document.createElement('button');
       freeBtn.type = 'button';
       freeBtn.className = 'comic-btn comic-btn--dark';
-      freeBtn.textContent = `🚚 ÜCRETSİZ ACİL YAKIT DESTEĞİ (+%${ROADSIDE_FUEL_FREE_PCT} · ₺0)`;
+      const qFree = computeRefuelQuote(opts.vehicle, curFuel, 'roadside_free', price);
+      freeBtn.textContent = `🚚 ÜCRETSİZ ACİL YAKIT DESTEĞİ (+%${ROADSIDE_FUEL_FREE_PCT} · +${qFree.litersAdded.toFixed(1)} L · ₺0)`;
       freeBtn.addEventListener('click', () => {
-        sound.playClick();
-        opts.onRefuel('roadside_free');
-        dialog.close();
+        runAnimatedRefuel('roadside_free', qFree.targetFuel, qFree.litersAdded, 0);
       });
+      allActionBtns.push(freeBtn);
       btnCol.appendChild(freeBtn);
     } else if (curFuel < 99) {
       const q25 = computeRefuelQuote(opts.vehicle, curFuel, 'partial_25', price);
@@ -2519,31 +2591,36 @@ export class ModalManager {
 
       const addFuelBtn = (
         label: string,
-        cost: number,
+        quote: ReturnType<typeof computeRefuelQuote>,
         mode: 'partial_25' | 'partial_50' | 'full',
         variant: string
       ) => {
         const b = document.createElement('button');
         b.type = 'button';
-        const can = opts.money >= cost;
+        const can = opts.money >= quote.cost;
         b.className = `comic-btn ${can ? variant : ''}`;
-        b.textContent = `${label} · ₺${cost}`;
+        b.textContent = can
+          ? `${label} (+${quote.litersAdded.toFixed(1)} L) · Toplam ₺${quote.cost}`
+          : `${label} · ₺${quote.cost} (Yetersiz Bakiye)`;
         b.disabled = !can;
         b.addEventListener('click', () => {
           if (!can) return;
-          opts.onRefuel(mode);
-          dialog.close();
+          runAnimatedRefuel(mode, quote.targetFuel, quote.litersAdded, quote.cost);
         });
+        allActionBtns.push(b);
         btnCol.appendChild(b);
       };
 
-      addFuelBtn(`DEPOYU DOLDUR (%100)`, qFull.cost, 'full', 'comic-btn--success');
-      if (curFuel <= 60) {
-        addFuelBtn(`YARIM DOLUM (+%${Math.round(q50.addedPct)} → %${Math.round(q50.targetFuel)})`, q50.cost, 'partial_50', 'comic-btn--yellow');
+      addFuelBtn(`DEPOYU DOLDUR (%100)`, qFull, 'full', 'comic-btn--success');
+      if (curFuel <= 75) {
+        addFuelBtn(`+%50 DOLUM (→ %${Math.round(q50.targetFuel)})`, q50, 'partial_50', 'comic-btn--yellow');
       }
-      if (curFuel <= 80) {
-        addFuelBtn(`KISMİ DOLUM (+%${Math.round(q25.addedPct)} → %${Math.round(q25.targetFuel)})`, q25.cost, 'partial_25', '');
-      }
+      addFuelBtn(`+%25 DOLUM (→ %${Math.round(q25.targetFuel)})`, q25, 'partial_25', '');
+    } else {
+      const fullNote = document.createElement('div');
+      fullNote.className = 'boss-banner';
+      fullNote.textContent = `✅ ${opts.vehicle.name} deposu zaten %100 dolu (${prof.tankLiters}/${prof.tankLiters} L).`;
+      btnCol.appendChild(fullNote);
     }
     body.appendChild(btnCol);
 
@@ -2643,6 +2720,11 @@ export class ModalManager {
         });
         btnCol.appendChild(stdBtn);
       }
+    } else {
+      const cleanNote = document.createElement('div');
+      cleanNote.className = 'boss-banner';
+      cleanNote.textContent = `✨ ${opts.vehicle.name} zaten pırıl pırıl (%${cur}).`;
+      btnCol.appendChild(cleanNote);
     }
     body.appendChild(btnCol);
 

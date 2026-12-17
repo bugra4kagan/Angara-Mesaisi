@@ -1211,10 +1211,10 @@ export class GameSimulation {
   navigateToNearestService(kind: 'fuel' | 'wash' | 'repair'): void {
     const list =
       kind === 'fuel'
-        ? FUEL_STATIONS.map((f) => ({ label: `⛽ ${f.name}`, x: f.x, z: f.z, district: f.district }))
+        ? FUEL_STATIONS.map((f) => ({ label: `⛽ ${f.name}`, x: f.entryX ?? f.x, z: f.entryZ ?? f.z, district: f.district }))
         : kind === 'wash'
-        ? CAR_WASHES.map((w) => ({ label: `🚿 ${w.name}`, x: w.x, z: w.z, district: w.district }))
-        : REPAIR_SHOPS.map((s) => ({ label: `🔧 ${s.name}`, x: s.x, z: s.z, district: s.district }));
+        ? CAR_WASHES.map((w) => ({ label: `🚿 ${w.name}`, x: w.entryX ?? w.x, z: w.entryZ ?? w.z, district: w.district }))
+        : REPAIR_SHOPS.map((s) => ({ label: `🔧 ${s.name}`, x: s.entryX ?? s.x, z: s.entryZ ?? s.z, district: s.district }));
     let best = list[0];
     let bestD = Infinity;
     for (const item of list) {
@@ -6618,9 +6618,24 @@ export class GameSimulation {
     const curFuel = getVehicleFuel(bossHud, activeVehHud.id);
     const curMaint = getVehicleMaintenance(bossHud, activeVehHud.id);
     const curClean = getVehicleCleanliness(bossHud, activeVehHud.id);
-    const nearShop = REPAIR_SHOPS.find((s) => Math.hypot(this.playerX - s.x, this.playerZ - s.z) <= 52) ?? null;
-    const nearFuel = FUEL_STATIONS.find((s) => Math.hypot(this.playerX - s.x, this.playerZ - s.z) <= 46) ?? null;
-    const nearWash = CAR_WASHES.find((s) => Math.hypot(this.playerX - s.x, this.playerZ - s.z) <= 46) ?? null;
+    const nearShop =
+      REPAIR_SHOPS.find(
+        (s) =>
+          Math.hypot(this.playerX - (s.entryX ?? s.x), this.playerZ - (s.entryZ ?? s.z)) <= 15.5 ||
+          Math.hypot(this.playerX - s.x, this.playerZ - s.z) <= 14.5
+      ) ?? null;
+    const nearFuel =
+      FUEL_STATIONS.find(
+        (s) =>
+          Math.hypot(this.playerX - (s.entryX ?? s.x), this.playerZ - (s.entryZ ?? s.z)) <= 16.5 ||
+          Math.hypot(this.playerX - s.x, this.playerZ - s.z) <= 15.5
+      ) ?? null;
+    const nearWash =
+      CAR_WASHES.find(
+        (s) =>
+          Math.hypot(this.playerX - (s.entryX ?? s.x), this.playerZ - (s.entryZ ?? s.z)) <= 14.5 ||
+          Math.hypot(this.playerX - s.x, this.playerZ - s.z) <= 13.5
+      ) ?? null;
     const estRepair = computeRepairCost(activeVehHud, curDamage, 'full', nearShop?.discountPct ?? 0).cost;
 
     const snap: GameHudSnapshot = {

@@ -39,6 +39,7 @@ import {
 } from '../types/game';
 import { getCustomPart } from '../data/customization';
 import { CAR_WASHES, FUEL_STATIONS } from '../data/livingCity';
+import { REPAIR_SHOPS } from '../data/bossProgression';
 import { LandmarkRenderHandle, buildLandmarkModel } from './LandmarkModels';
 
 export interface TrafficCarRenderState {
@@ -1478,6 +1479,8 @@ export class CityRenderer {
   private playerPaintTargets: Array<{ mat: THREE.MeshLambertMaterial; baseHex: number }> = [];
   private lastAppliedCleanliness = -1;
   private serviceStationsGroup!: THREE.Group;
+  private serviceNightGlowMats: THREE.MeshLambertMaterial[] = [];
+  private serviceGroundLightMats: THREE.MeshBasicMaterial[] = [];
   private roadworkPool: THREE.Group[] = [];
   private debugCollisionEnabled = false;
   private debugCollisionGroup: THREE.Group | null = null;
@@ -1871,61 +1874,533 @@ export class CityRenderer {
     this.resize(container.clientWidth || 390, container.clientHeight || 780);
   }
 
+  private createStationSignTexture(
+    w: number,
+    h: number,
+    bgHex: string,
+    stripeHex: string,
+    title: string,
+    subtitle?: string
+  ): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = bgHex;
+    ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = stripeHex;
+    ctx.fillRect(0, h - Math.round(h * 0.2), w, Math.round(h * 0.2));
+    ctx.strokeStyle = '#141720';
+    ctx.lineWidth = Math.max(4, Math.round(h * 0.07));
+    ctx.strokeRect(2, 2, w - 4, h - 4);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    if (subtitle) {
+      ctx.font = `900 ${Math.round(h * 0.42)}px "Barlow Condensed", "Arial Black", sans-serif`;
+      ctx.fillText(title, w / 2, h * 0.36);
+      ctx.fillStyle = '#fef08a';
+      ctx.font = `800 ${Math.round(h * 0.22)}px "Barlow Condensed", Arial, sans-serif`;
+      ctx.fillText(subtitle, w / 2, h * 0.7);
+    } else {
+      ctx.font = `900 ${Math.round(h * 0.54)}px "Barlow Condensed", "Arial Black", sans-serif`;
+      ctx.fillText(title, w / 2, h * 0.44);
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 2;
+    return tex;
+  }
+
+  private createPetrolTotemTexture(): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 160;
+    c.height = 384;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#14213d';
+    ctx.fillRect(0, 0, 160, 384);
+    // Top red ANGARA PETROL brand header
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(6, 6, 148, 118);
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(6, 114, 148, 12);
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.font = '900 32px "Barlow Condensed", "Arial Black", sans-serif';
+    ctx.fillText('ANGARA', 80, 48);
+    ctx.fillStyle = '#fef08a';
+    ctx.font = '900 36px "Barlow Condensed", "Arial Black", sans-serif';
+    ctx.fillText('PETROL', 80, 92);
+    // Digital price board rows
+    const rows = [
+      { label: '95 OKTAN', price: '42.90', col: '#4ade80' },
+      { label: 'MOTORİN', price: '41.50', col: '#fbbf24' },
+      { label: 'OTOGAZ', price: '24.80', col: '#38bdf8' },
+    ];
+    rows.forEach((r, idx) => {
+      const y = 144 + idx * 66;
+      ctx.fillStyle = '#090d16';
+      ctx.fillRect(14, y, 132, 52);
+      ctx.strokeStyle = '#334155';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(14, y, 132, 52);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.font = '800 14px Arial, sans-serif';
+      ctx.fillText(r.label, 80, y + 16);
+      ctx.fillStyle = r.col;
+      ctx.font = '900 22px monospace';
+      ctx.fillText(`${r.price} ₺`, 80, y + 40);
+    });
+    // 7/24 MARKET footer
+    ctx.fillStyle = '#facc15';
+    ctx.fillRect(14, 344, 132, 28);
+    ctx.fillStyle = '#141720';
+    ctx.font = '900 17px "Barlow Condensed", Arial, sans-serif';
+    ctx.fillText('7/24 AÇIK · MARKET', 80, 364);
+    ctx.strokeStyle = '#0f121a';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(3, 3, 154, 378);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 2;
+    return tex;
+  }
+
   private buildLivingCityProps(): void {
     this.serviceStationsGroup = new THREE.Group();
-    const poleGeo = new THREE.CylinderGeometry(0.22, 0.26, 4.4, 6);
-    const canopyGeo = new THREE.BoxGeometry(5.8, 0.55, 3.6);
-    const ringGeo = new THREE.RingGeometry(2.6, 3.35, 18);
-    ringGeo.rotateX(-Math.PI / 2);
+    this.serviceNightGlowMats = [];
+    this.serviceGroundLightMats = [];
 
-    const fuelCanopyMat = new THREE.MeshLambertMaterial({ color: '#dc2626' });
-    const fuelTrimMat = new THREE.MeshLambertMaterial({ color: '#facc15' });
-    const fuelRingMat = new THREE.MeshBasicMaterial({
-      color: '#ef4444',
+    // Shared comic-book materials for ALL 13 service stations (minimal GPU memory & draw overhead)
+    const forecourtMat = new THREE.MeshLambertMaterial({ color: '#cbd5e1' });
+    const apronMat = new THREE.MeshLambertMaterial({ color: '#3b4559' });
+    const islandCurbMat = new THREE.MeshLambertMaterial({ color: '#94a3b8' });
+    const steelNavyMat = new THREE.MeshLambertMaterial({ color: '#1e293b' });
+    const safetyYellowMat = new THREE.MeshLambertMaterial({ color: '#facc15' });
+    const petrolRedMat = new THREE.MeshLambertMaterial({ color: '#dc2626' });
+    const canopyCeilingMat = new THREE.MeshLambertMaterial({ color: '#f8fafc' });
+    const shopWallMat = new THREE.MeshLambertMaterial({ color: '#f1e7d2' });
+    const shopRoofMat = new THREE.MeshLambertMaterial({ color: '#475569' });
+    const hoseMat = new THREE.MeshLambertMaterial({ color: '#181c26' });
+    const chromeMat = new THREE.MeshLambertMaterial({ color: '#e2e8f0' });
+
+    const ledStripMat = new THREE.MeshLambertMaterial({
+      color: '#fffbeb',
+      emissive: '#fef08a',
+      emissiveIntensity: 0.75,
+    });
+    const shopWindowGlowMat = new THREE.MeshLambertMaterial({
+      color: '#fde68a',
+      emissive: '#fbbf24',
+      emissiveIntensity: 0.55,
+    });
+    const pumpScreenMat = new THREE.MeshLambertMaterial({
+      color: '#bbf7d0',
+      emissive: '#4ade80',
+      emissiveIntensity: 0.7,
+    });
+    const petrolFasciaMat = new THREE.MeshLambertMaterial({
+      map: this.createStationSignTexture(512, 96, '#dc2626', '#facc15', 'ANGARA PETROL'),
+      emissive: '#7f1d1d',
+      emissiveIntensity: 0.38,
+    });
+    const petrolTotemMat = new THREE.MeshLambertMaterial({
+      map: this.createPetrolTotemTexture(),
+      emissive: '#1e293b',
+      emissiveIntensity: 0.45,
+    });
+    const marketSignMat = new THREE.MeshLambertMaterial({
+      map: this.createStationSignTexture(256, 64, '#14213d', '#facc15', 'ANGARA MARKET', '7/24 AÇIK'),
+      emissive: '#1e3a8a',
+      emissiveIntensity: 0.35,
+    });
+    const washSignMat = new THREE.MeshLambertMaterial({
+      map: this.createStationSignTexture(384, 80, '#0284c7', '#bae6fd', 'OTO YIKAMA', 'KÖPÜKLÜ · DETAYLI'),
+      emissive: '#0369a1',
+      emissiveIntensity: 0.4,
+    });
+    const repairSignMat = new THREE.MeshLambertMaterial({
+      map: this.createStationSignTexture(384, 80, '#ea580c', '#fde047', 'OTO SERVİS', 'BAKIM · ONARIM'),
+      emissive: '#9a3412',
+      emissiveIntensity: 0.38,
+    });
+    const petrolTopSignMat = new THREE.MeshLambertMaterial({
+      map: this.createStationSignTexture(512, 192, '#dc2626', '#facc15', 'ANGARA PETROL', '⛽ 7/24 AKARYAKIT'),
+      emissive: '#991b1b',
+      emissiveIntensity: 0.42,
+    });
+    const washTopSignMat = new THREE.MeshLambertMaterial({
+      map: this.createStationSignTexture(384, 160, '#0284c7', '#bae6fd', 'OTO YIKAMA', '🚿 KÖPÜKLÜ · DETAYLI'),
+      emissive: '#0369a1',
+      emissiveIntensity: 0.42,
+    });
+    const repairTopSignMat = new THREE.MeshLambertMaterial({
+      map: this.createStationSignTexture(384, 160, '#ea580c', '#fde047', 'OTO SERVİS', '🔧 BAKIM & ONARIM'),
+      emissive: '#9a3412',
+      emissiveIntensity: 0.4,
+    });
+    const pumpBayGroundMat = new THREE.MeshBasicMaterial({
+      map: this.createStationSignTexture(256, 128, '#fef08a', '#dc2626', '⛽ YAKIT', 'DUR & DOLDUR'),
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.9,
+      depthWrite: false,
+    });
+    this.serviceNightGlowMats.push(
+      ledStripMat,
+      shopWindowGlowMat,
+      pumpScreenMat,
+      petrolFasciaMat,
+      petrolTotemMat,
+      marketSignMat,
+      washSignMat,
+      repairSignMat,
+      petrolTopSignMat,
+      washTopSignMat,
+      repairTopSignMat
+    );
+
+    const fuelZoneMat = new THREE.MeshBasicMaterial({
+      color: '#facc15',
+      transparent: true,
+      opacity: 0.52,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
-    const washCanopyMat = new THREE.MeshLambertMaterial({ color: '#0284c7' });
-    const washTrimMat = new THREE.MeshLambertMaterial({ color: '#e0f2fe' });
-    const washRingMat = new THREE.MeshBasicMaterial({
+    const fuelZoneOutlineMat = new THREE.MeshBasicMaterial({
+      color: '#dc2626',
+      transparent: true,
+      opacity: 0.78,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const washZoneMat = new THREE.MeshBasicMaterial({
       color: '#38bdf8',
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.52,
       side: THREE.DoubleSide,
       depthWrite: false,
     });
+    const repairZoneMat = new THREE.MeshBasicMaterial({
+      color: '#fb923c',
+      transparent: true,
+      opacity: 0.52,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const nightLightPoolMat = new THREE.MeshBasicMaterial({
+      color: '#fef08a',
+      transparent: true,
+      opacity: 0.08,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    this.serviceGroundLightMats.push(nightLightPoolMat);
 
+    // Shared geometries (sized & layered so canopy, pumps, hoses, signage & market are ALL readable in 2.5D!)
+    const padGeo = new THREE.BoxGeometry(22.0, 0.14, 16.4);
+    const apronGeo = new THREE.BoxGeometry(19.6, 0.12, 6.2);
+    const canopyMainGeo = new THREE.BoxGeometry(13.4, 0.84, 5.2);
+    const canopyOutlineGeo = new THREE.BoxGeometry(13.72, 0.98, 5.52);
+    const canopyTrimGeo = new THREE.BoxGeometry(13.56, 0.22, 5.36);
+    const fasciaSignGeo = new THREE.PlaneGeometry(11.6, 0.76);
+    const topCanopySignGeo = new THREE.PlaneGeometry(12.6, 4.5);
+    topCanopySignGeo.rotateX(-Math.PI / 2);
+    const columnGeo = new THREE.BoxGeometry(0.56, 4.9, 0.56);
+    const colBaseGeo = new THREE.BoxGeometry(0.86, 0.95, 0.86);
+    const ledStripGeo = new THREE.BoxGeometry(10.6, 0.08, 0.36);
+    const islandGeo = new THREE.BoxGeometry(10.2, 0.26, 1.6);
+    const pumpBodyGeo = new THREE.BoxGeometry(1.15, 2.05, 0.78);
+    const pumpOutGeo = new THREE.BoxGeometry(1.28, 2.16, 0.9);
+    const pumpCapGeo = new THREE.BoxGeometry(1.26, 0.24, 0.88);
+    const pumpScreenGeo = new THREE.BoxGeometry(0.76, 0.46, 0.82);
+    const pumpHoseGeo = new THREE.TorusGeometry(0.4, 0.055, 5, 10, Math.PI * 1.15);
+    const shopBodyGeo = new THREE.BoxGeometry(11.4, 3.7, 4.2);
+    const shopOutGeo = new THREE.BoxGeometry(11.72, 3.88, 4.52);
+    const shopBandGeo = new THREE.BoxGeometry(11.58, 0.5, 4.38);
+    const shopWinGeo = new THREE.BoxGeometry(2.8, 1.75, 0.12);
+    const shopDoorGeo = new THREE.BoxGeometry(1.65, 2.35, 0.14);
+    const shopAwningGeo = new THREE.BoxGeometry(11.8, 0.22, 1.15);
+    const marketSignGeo = new THREE.BoxGeometry(4.8, 1.05, 0.22);
+    const marketTopSignGeo = new THREE.PlaneGeometry(8.8, 2.4);
+    marketTopSignGeo.rotateX(-Math.PI / 2);
+    const totemPostGeo = new THREE.BoxGeometry(0.24, 7.6, 0.24);
+    const totemBoardGeo = new THREE.BoxGeometry(2.3, 5.4, 0.34);
+    const totemOutGeo = new THREE.BoxGeometry(2.48, 5.58, 0.46);
+    const arrowGeo = new THREE.PlaneGeometry(1.3, 2.4);
+    arrowGeo.rotateX(-Math.PI / 2);
+    const lightPoolGeo = new THREE.CircleGeometry(8.5, 20);
+    lightPoolGeo.rotateX(-Math.PI / 2);
+
+    // 1. ALL 6 REDESIGNED 3D ANGARA PETROL STATIONS
     for (const fs of FUEL_STATIONS) {
       const grp = new THREE.Group();
       const elev = getAnkaraElevation(fs.x, fs.z);
-      grp.position.set(fs.x, elev + 0.06, fs.z);
-      const pole = new THREE.Mesh(poleGeo, fuelTrimMat);
-      pole.position.set(0, 2.2, 0);
-      const roof = new THREE.Mesh(canopyGeo, fuelCanopyMat);
-      roof.position.set(0, 4.45, 0);
-      const ring = new THREE.Mesh(ringGeo, fuelRingMat);
-      ring.position.set(0, 0.08, 0);
-      grp.add(pole, roof, ring);
+      grp.position.set(fs.x, elev + 0.05, fs.z);
+      grp.rotation.y = fs.rot ?? 0;
+
+      // Dedicated paved concrete forecourt + asphalt entrance/exit apron flush with road (+Z)
+      const pad = new THREE.Mesh(padGeo, forecourtMat);
+      pad.position.set(0, 0.07, -0.4);
+      const apron = new THREE.Mesh(apronGeo, apronMat);
+      apron.position.set(0, 0.05, 8.8);
+      grp.add(pad, apron);
+
+      // Painted entrance/exit guide markings + clearly marked pump refueling bay zone (at z = +5.2, open sky!)
+      const arrowIn = new THREE.Mesh(arrowGeo, safetyYellowMat);
+      arrowIn.position.set(6.8, 0.16, 7.8);
+      const arrowOut = new THREE.Mesh(arrowGeo, chromeMat);
+      arrowOut.position.set(-6.8, 0.16, 7.8);
+      const zoneOuter = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 3.8).rotateX(-Math.PI / 2), fuelZoneOutlineMat);
+      zoneOuter.position.set(0, 0.155, 5.2);
+      const zoneInner = new THREE.Mesh(new THREE.PlaneGeometry(6.5, 3.2).rotateX(-Math.PI / 2), pumpBayGroundMat);
+      zoneInner.position.set(0, 0.164, 5.2);
+      const lightPool = new THREE.Mesh(lightPoolGeo, nightLightPoolMat);
+      lightPool.position.set(0, 0.17, 2.4);
+      grp.add(arrowIn, arrowOut, zoneOuter, zoneInner, lightPool);
+
+      // Proper illuminated canopy supported by 4 sturdy columns (centered at z = +0.5)
+      const canopyZ = 0.5;
+      const canopyY = 4.95;
+      const canopyOut = new THREE.Mesh(canopyOutlineGeo, OUTLINE_MAT);
+      canopyOut.position.set(0, canopyY, canopyZ);
+      const canopy = new THREE.Mesh(canopyMainGeo, petrolRedMat);
+      canopy.position.set(0, canopyY, canopyZ);
+      const canopyTrim = new THREE.Mesh(canopyTrimGeo, safetyYellowMat);
+      canopyTrim.position.set(0, canopyY - 0.36, canopyZ);
+      const topSign = new THREE.Mesh(topCanopySignGeo, petrolTopSignMat);
+      topSign.position.set(0, canopyY + 0.44, canopyZ);
+      const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(12.6, 4.6).rotateX(Math.PI / 2), canopyCeilingMat);
+      ceiling.position.set(0, canopyY - 0.44, canopyZ);
+      grp.add(canopyOut, canopy, canopyTrim, topSign, ceiling);
+
+      // Illuminated ANGARA PETROL fascia signs on front & back of canopy
+      const fFront = new THREE.Mesh(fasciaSignGeo, petrolFasciaMat);
+      fFront.position.set(0, canopyY + 0.04, canopyZ + 2.63);
+      const fBack = new THREE.Mesh(fasciaSignGeo, petrolFasciaMat);
+      fBack.position.set(0, canopyY + 0.04, canopyZ - 2.63);
+      fBack.rotation.y = Math.PI;
+      grp.add(fFront, fBack);
+
+      // Nighttime under-canopy LED light strips
+      for (const lz of [-1.2, 1.2]) {
+        const strip = new THREE.Mesh(ledStripGeo, ledStripMat);
+        strip.position.set(0, canopyY - 0.46, canopyZ + lz);
+        grp.add(strip);
+      }
+
+      // 4 sturdy steel columns with yellow/navy safety bases
+      for (const sx of [-4.8, 4.8]) {
+        for (const sz of [-1.4, 1.4]) {
+          const col = new THREE.Mesh(columnGeo, steelNavyMat);
+          col.position.set(sx, 2.45, canopyZ + sz);
+          const cBase = new THREE.Mesh(colBaseGeo, safetyYellowMat);
+          cBase.position.set(sx, 0.52, canopyZ + sz);
+          grp.add(col, cBase);
+        }
+      }
+
+      // Concrete pump island + 3 detailed fuel pumps placed right at canopy front edge (z = +2.85) so pumps & hoses are clearly visible!
+      const pumpZ = 2.85;
+      const island = new THREE.Mesh(islandGeo, islandCurbMat);
+      island.position.set(0, 0.24, pumpZ);
+      grp.add(island);
+
+      for (const px of [-3.3, 0, 3.3]) {
+        const pOut = new THREE.Mesh(pumpOutGeo, OUTLINE_MAT);
+        pOut.position.set(px, 1.32, pumpZ);
+        const pBody = new THREE.Mesh(pumpBodyGeo, px === 0 ? petrolRedMat : steelNavyMat);
+        pBody.position.set(px, 1.32, pumpZ);
+        const pCap = new THREE.Mesh(pumpCapGeo, safetyYellowMat);
+        pCap.position.set(px, 2.42, pumpZ);
+        const pScr = new THREE.Mesh(pumpScreenGeo, pumpScreenMat);
+        pScr.position.set(px, 1.72, pumpZ);
+        const hose = new THREE.Mesh(pumpHoseGeo, hoseMat);
+        hose.position.set(px + 0.62, 1.36, pumpZ);
+        hose.rotation.z = -Math.PI * 0.55;
+        grp.add(pOut, pBody, pCap, pScr, hose);
+      }
+
+      // Small convenience store building (ANGARA MARKET) at the rear of the forecourt (z = -6.0)
+      const shopZ = -6.0;
+      const shopOut = new THREE.Mesh(shopOutGeo, OUTLINE_MAT);
+      shopOut.position.set(0, 1.98, shopZ);
+      const shopBody = new THREE.Mesh(shopBodyGeo, shopWallMat);
+      shopBody.position.set(0, 1.98, shopZ);
+      const shopBand = new THREE.Mesh(shopBandGeo, petrolRedMat);
+      shopBand.position.set(0, 3.58, shopZ);
+      const shopRoof = new THREE.Mesh(new THREE.BoxGeometry(11.1, 0.16, 3.9), shopRoofMat);
+      shopRoof.position.set(0, 3.88, shopZ);
+      const shopTopSign = new THREE.Mesh(marketTopSignGeo, marketSignMat);
+      shopTopSign.position.set(0, 3.99, shopZ);
+      const shopAwning = new THREE.Mesh(shopAwningGeo, safetyYellowMat);
+      shopAwning.position.set(0, 2.95, shopZ + 2.45);
+      const winL = new THREE.Mesh(shopWinGeo, shopWindowGlowMat);
+      winL.position.set(-3.3, 1.62, shopZ + 2.12);
+      const winR = new THREE.Mesh(shopWinGeo, shopWindowGlowMat);
+      winR.position.set(3.3, 1.62, shopZ + 2.12);
+      const door = new THREE.Mesh(shopDoorGeo, steelNavyMat);
+      door.position.set(0, 1.32, shopZ + 2.12);
+      const doorGlass = new THREE.Mesh(new THREE.BoxGeometry(1.18, 1.75, 0.16), shopWindowGlowMat);
+      doorGlass.position.set(0, 1.45, shopZ + 2.12);
+      const mSign = new THREE.Mesh(marketSignGeo, marketSignMat);
+      mSign.position.set(0, 4.35, shopZ + 1.85);
+      grp.add(shopOut, shopBody, shopBand, shopRoof, shopTopSign, shopAwning, winL, winR, door, doorGlass, mSign);
+
+      // Tall illuminated roadside ANGARA PETROL totem sign at corner near road entrance
+      const totX = 9.2;
+      const totZ = 6.2;
+      const postL = new THREE.Mesh(totemPostGeo, steelNavyMat);
+      postL.position.set(totX - 0.85, 3.8, totZ);
+      const postR = new THREE.Mesh(totemPostGeo, steelNavyMat);
+      postR.position.set(totX + 0.85, 3.8, totZ);
+      const tOut = new THREE.Mesh(totemOutGeo, OUTLINE_MAT);
+      tOut.position.set(totX, 4.95, totZ);
+      const tBoard = new THREE.Mesh(totemBoardGeo, petrolTotemMat);
+      tBoard.position.set(totX, 4.95, totZ);
+      grp.add(postL, postR, tOut, tBoard);
+
       this.serviceStationsGroup.add(grp);
     }
+
+    // 2. ALL 4 REDESIGNED 3D CAR WASHES (BAŞKENT OTO YIKAMA)
+    const washBlueMat = new THREE.MeshLambertMaterial({ color: '#0284c7' });
+    const washLightMat = new THREE.MeshLambertMaterial({ color: '#e0f2fe' });
+    const washBrushMat = new THREE.MeshLambertMaterial({ color: '#38bdf8' });
+    const washGlassMat = new THREE.MeshLambertMaterial({
+      color: '#bae6fd',
+      transparent: true,
+      opacity: 0.45,
+    });
+    const washPadGeo = new THREE.BoxGeometry(15.2, 0.14, 12.8);
+    const washApronGeo = new THREE.BoxGeometry(13.0, 0.12, 4.8);
+    const washRoofGeo = new THREE.BoxGeometry(8.8, 0.78, 7.6);
+    const washRoofOutGeo = new THREE.BoxGeometry(9.08, 0.9, 7.88);
+    const washTopSignGeo = new THREE.PlaneGeometry(8.0, 4.4);
+    washTopSignGeo.rotateX(-Math.PI / 2);
+    const washRollerGeo = new THREE.CylinderGeometry(0.46, 0.46, 5.2, 10);
+    washRollerGeo.rotateZ(Math.PI / 2);
 
     for (const cw of CAR_WASHES) {
       const grp = new THREE.Group();
       const elev = getAnkaraElevation(cw.x, cw.z);
-      grp.position.set(cw.x, elev + 0.06, cw.z);
-      const poleL = new THREE.Mesh(poleGeo, washTrimMat);
-      poleL.position.set(-2.3, 2.1, 0);
-      const poleR = new THREE.Mesh(poleGeo, washTrimMat);
-      poleR.position.set(2.3, 2.1, 0);
-      const roof = new THREE.Mesh(canopyGeo, washCanopyMat);
-      roof.position.set(0, 4.2, 0);
-      const ring = new THREE.Mesh(ringGeo, washRingMat);
-      ring.position.set(0, 0.08, 0);
-      grp.add(poleL, poleR, roof, ring);
+      grp.position.set(cw.x, elev + 0.05, cw.z);
+      grp.rotation.y = cw.rot ?? 0;
+
+      const pad = new THREE.Mesh(washPadGeo, forecourtMat);
+      pad.position.set(0, 0.07, -0.3);
+      const apron = new THREE.Mesh(washApronGeo, apronMat);
+      apron.position.set(0, 0.05, 6.8);
+      const wZone = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 3.8).rotateX(-Math.PI / 2), washZoneMat);
+      wZone.position.set(0, 0.16, 3.8);
+      const wPool = new THREE.Mesh(lightPoolGeo, nightLightPoolMat);
+      wPool.scale.set(0.68, 1, 0.68);
+      wPool.position.set(0, 0.17, 1.5);
+      grp.add(pad, apron, wZone, wPool);
+
+      // Drive-through arched wash bay with 4 columns, glass splash walls & foam brush roller
+      const bayZ = -0.8;
+      const roofOut = new THREE.Mesh(washRoofOutGeo, OUTLINE_MAT);
+      roofOut.position.set(0, 4.45, bayZ);
+      const roof = new THREE.Mesh(washRoofGeo, washBlueMat);
+      roof.position.set(0, 4.45, bayZ);
+      const wTopSign = new THREE.Mesh(washTopSignGeo, washTopSignMat);
+      wTopSign.position.set(0, 4.86, bayZ);
+      const signF = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 0.72), washSignMat);
+      signF.position.set(0, 4.48, bayZ + 3.84);
+      const signB = new THREE.Mesh(new THREE.PlaneGeometry(7.4, 0.72), washSignMat);
+      signB.position.set(0, 4.48, bayZ - 3.84);
+      signB.rotation.y = Math.PI;
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.08, 0.34), ledStripMat);
+      strip.position.set(0, 4.02, bayZ);
+      const roller = new THREE.Mesh(washRollerGeo, washBrushMat);
+      roller.position.set(0, 3.25, bayZ);
+      grp.add(roofOut, roof, wTopSign, signF, signB, strip, roller);
+
+      for (const sx of [-3.6, 3.6]) {
+        for (const sz of [-2.9, 2.9]) {
+          const col = new THREE.Mesh(columnGeo, washLightMat);
+          col.scale.set(0.82, 0.88, 0.82);
+          col.position.set(sx, 2.2, bayZ + sz);
+          grp.add(col);
+        }
+        const glass = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.7, 5.4), washGlassMat);
+        glass.position.set(sx, 1.75, bayZ);
+        grp.add(glass);
+      }
+
+      // Small cashier booth on the left side
+      const boothOut = new THREE.Mesh(new THREE.BoxGeometry(2.9, 2.95, 3.3), OUTLINE_MAT);
+      boothOut.position.set(-5.6, 1.55, -2.6);
+      const booth = new THREE.Mesh(new THREE.BoxGeometry(2.7, 2.8, 3.1), washLightMat);
+      booth.position.set(-5.6, 1.55, -2.6);
+      const bWin = new THREE.Mesh(new THREE.BoxGeometry(1.7, 1.2, 0.14), shopWindowGlowMat);
+      bWin.position.set(-5.6, 1.7, -1.03);
+      grp.add(boothOut, booth, bWin);
+
       this.serviceStationsGroup.add(grp);
     }
+
+    // 3. ALL 3 REDESIGNED 3D REPAIR SHOPS (ANGARA OTO SERVİS / OSTİM SANAYİ)
+    const repairOrangeMat = new THREE.MeshLambertMaterial({ color: '#ea580c' });
+    const repairDoorMat = new THREE.MeshLambertMaterial({ color: '#334155' });
+    const repairPadGeo = new THREE.BoxGeometry(16.6, 0.14, 13.4);
+    const repairApronGeo = new THREE.BoxGeometry(14.0, 0.12, 5.0);
+    const garageBodyGeo = new THREE.BoxGeometry(12.2, 4.3, 5.8);
+    const garageOutGeo = new THREE.BoxGeometry(12.5, 4.46, 6.1);
+    const repairTopSignGeo = new THREE.PlaneGeometry(10.6, 4.2);
+    repairTopSignGeo.rotateX(-Math.PI / 2);
+    const bayDoorGeo = new THREE.BoxGeometry(4.2, 3.1, 0.16);
+    const bollardGeo = new THREE.CylinderGeometry(0.18, 0.2, 0.95, 7);
+
+    for (const rs of REPAIR_SHOPS) {
+      const grp = new THREE.Group();
+      const elev = getAnkaraElevation(rs.x, rs.z);
+      grp.position.set(rs.x, elev + 0.05, rs.z);
+      grp.rotation.y = rs.rot ?? 0;
+
+      const pad = new THREE.Mesh(repairPadGeo, forecourtMat);
+      pad.position.set(0, 0.07, -0.3);
+      const apron = new THREE.Mesh(repairApronGeo, apronMat);
+      apron.position.set(0, 0.05, 7.2);
+      const rZone = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 3.8).rotateX(-Math.PI / 2), repairZoneMat);
+      rZone.position.set(0, 0.16, 3.6);
+      const rPool = new THREE.Mesh(lightPoolGeo, nightLightPoolMat);
+      rPool.scale.set(0.72, 1, 0.72);
+      rPool.position.set(0, 0.17, 2.2);
+      grp.add(pad, apron, rZone, rPool);
+
+      const gZ = -2.8;
+      const gOut = new THREE.Mesh(garageOutGeo, OUTLINE_MAT);
+      gOut.position.set(0, 2.25, gZ);
+      const gBody = new THREE.Mesh(garageBodyGeo, shopWallMat);
+      gBody.position.set(0, 2.25, gZ);
+      const gBand = new THREE.Mesh(new THREE.BoxGeometry(12.36, 0.62, 5.96), repairOrangeMat);
+      gBand.position.set(0, 4.05, gZ);
+      const gTopSign = new THREE.Mesh(repairTopSignGeo, repairTopSignMat);
+      gTopSign.position.set(0, 4.43, gZ);
+      const gSign = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.25, 0.28), repairSignMat);
+      gSign.position.set(0, 4.95, gZ + 2.65);
+      const bayLight = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.12, 0.28), ledStripMat);
+      bayLight.position.set(0, 3.52, gZ + 3.04);
+      grp.add(gOut, gBody, gBand, gTopSign, gSign, bayLight);
+
+      for (const bx of [-2.9, 2.9]) {
+        const door = new THREE.Mesh(bayDoorGeo, repairDoorMat);
+        door.position.set(bx, 1.65, gZ + 2.92);
+        const header = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.24, 0.22), safetyYellowMat);
+        header.position.set(bx, 3.25, gZ + 2.95);
+        grp.add(door, header);
+      }
+
+      for (const bx of [-5.8, 0, 5.8]) {
+        const bol = new THREE.Mesh(bollardGeo, safetyYellowMat);
+        bol.position.set(bx, 0.55, gZ + 3.55);
+        grp.add(bol);
+      }
+
+      this.serviceStationsGroup.add(grp);
+    }
+
     this.scene.add(this.serviceStationsGroup);
 
     // Pooled temporary roadwork props (max 2 active: 3 lightweight cones + striped barrier + warning sign)
@@ -3908,6 +4383,14 @@ export class CityRenderer {
 
     this.textures.setNightFactor(nightFactor);
     LAMP_BULB_MAT.emissiveIntensity = Math.max(0.18, nightFactor * 1.4);
+    const stationGlow = Math.max(0.32, 0.36 + nightFactor * 0.95);
+    for (let i = 0; i < this.serviceNightGlowMats.length; i++) {
+      this.serviceNightGlowMats[i].emissiveIntensity = stationGlow;
+    }
+    const poolOpacity = Math.max(0.05, Math.min(0.38, 0.04 + nightFactor * 0.45));
+    for (let i = 0; i < this.serviceGroundLightMats.length; i++) {
+      this.serviceGroundLightMats[i].opacity = poolOpacity;
+    }
     const beamOpacity = Math.max(0.08, Math.min(0.75, nightFactor * 0.82));
     if (this.playerCarMesh) {
       let b = this.playerCarMesh.userData.headlightBeam as THREE.Mesh | null | undefined;

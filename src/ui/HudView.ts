@@ -916,26 +916,42 @@ export class HudView {
     const healthIcon = dmg >= 70 ? '🔧' : dmg >= 35 || maint <= 35 ? '⚠️' : '💚';
     this.vehicleStatusBtn.textContent = `${healthIcon}%${health}`;
 
-    // Contextual 1-tap service action chip (Fuel Station > Car Wash > Repair Shop / High Damage)
-    if (snap.nearFuelStation && fuel < 98) {
+    // Contextual 1-tap service action chip (shows prominent action when vehicle stops inside marked station zone!)
+    const isStoppedAtService = snap.speedKmh <= 5;
+    if (snap.nearFuelStation) {
       this.activeServiceMode = 'fuel';
-      this.repairBtn.style.background = '#dc2626';
       this.repairBtn.classList.remove('is-hidden');
-      this.repairBtn.textContent = `⛽ YAKIT AL (%${fuel})`;
-    } else if (snap.nearCarWash && clean < 95) {
+      this.repairBtn.style.background = isStoppedAtService ? '#dc2626' : '#7f1d1d';
+      this.repairBtn.style.borderColor = '#facc15';
+      this.repairBtn.disabled = !isStoppedAtService;
+      this.repairBtn.textContent = isStoppedAtService
+        ? `⛽ YAKIT AL (%${fuel})`
+        : '⛽ YAKIT ALMAK İÇİN DUR';
+    } else if (snap.nearCarWash) {
       this.activeServiceMode = 'wash';
-      this.repairBtn.style.background = '#0284c7';
       this.repairBtn.classList.remove('is-hidden');
-      this.repairBtn.textContent = `🚿 OTO YIKAMA (%${clean})`;
-    } else if ((snap.nearRepairShop && (dmg > 0 || maint < 92)) || dmg >= 70) {
+      this.repairBtn.style.background = isStoppedAtService ? '#0284c7' : '#0c4a6e';
+      this.repairBtn.style.borderColor = '#bae6fd';
+      this.repairBtn.disabled = !isStoppedAtService;
+      this.repairBtn.textContent = isStoppedAtService
+        ? `🚿 OTO YIKAMA (%${clean})`
+        : '🚿 YIKAMA İÇİN DUR';
+    } else if (snap.nearRepairShop || dmg >= 70) {
       this.activeServiceMode = 'repair';
-      this.repairBtn.style.background = '#ea580c';
       this.repairBtn.classList.remove('is-hidden');
+      this.repairBtn.style.borderColor = '#141218';
+      const canOpenRepair = !snap.nearRepairShop || isStoppedAtService || dmg >= 70;
+      this.repairBtn.style.background = canOpenRepair ? '#ea580c' : '#7c2d12';
+      this.repairBtn.disabled = !canOpenRepair;
       this.repairBtn.textContent = snap.nearRepairShop
-        ? `🔧 ${snap.nearRepairShop.discountPct > 0 ? 'OSTİM -%' + snap.nearRepairShop.discountPct : 'SERVİS'} (B:%${maint})`
+        ? isStoppedAtService
+          ? `🔧 ${snap.nearRepairShop.discountPct > 0 ? 'OSTİM -%' + snap.nearRepairShop.discountPct : 'OTO SERVİS'} (B:%${maint})`
+          : '🔧 SERVİS İÇİN DUR'
         : `🔧 HASAR %${dmg}`;
     } else {
       this.activeServiceMode = 'repair';
+      this.repairBtn.disabled = false;
+      this.repairBtn.style.borderColor = '#141218';
       this.repairBtn.classList.add('is-hidden');
     }
 

@@ -1,5 +1,7 @@
 import osmBundleRaw from './ankaraOsmMap.json';
 import { DistrictDef, DistrictId, LandmarkDef, LandmarkModelId, NavRoutePoint } from '../types/game';
+import { CAR_WASHES, FUEL_STATIONS } from './livingCity';
+import { REPAIR_SHOPS } from './bossProgression';
 
 interface RawOsmBundle {
   meta: {
@@ -2261,6 +2263,25 @@ function isClearOfExistingBuildings(
   return true;
 }
 
+// Service station exclusion zones (6 Angara Petrol stations, 4 Car Washes, 3 Repair Shops):
+// Guarantees ZERO OSM/infill buildings or street props ever intrude onto forecourts, pumps, or entrances!
+const SERVICE_EXCLUSION_LOTS: Array<{ x: number; z: number; r: number }> = [
+  ...FUEL_STATIONS.map((f) => ({ x: f.x, z: f.z, r: 16.5 })),
+  ...CAR_WASHES.map((w) => ({ x: w.x, z: w.z, r: 13.0 })),
+  ...REPAIR_SHOPS.map((s) => ({ x: s.x, z: s.z, r: 14.0 })),
+];
+
+export function isInsideServiceStationLot(x: number, z: number, pad = 0): boolean {
+  for (let i = 0; i < SERVICE_EXCLUSION_LOTS.length; i++) {
+    const lot = SERVICE_EXCLUSION_LOTS[i];
+    const r = lot.r + pad;
+    const dx = x - lot.x;
+    const dz = z - lot.z;
+    if (dx * dx + dz * dz < r * r) return true;
+  }
+  return false;
+}
+
 function isBuildingFootprintClear(
   x: number,
   z: number,
@@ -2272,6 +2293,7 @@ function isBuildingFootprintClear(
 ): boolean {
   const diagRad = Math.hypot(w, d) * 0.48;
   if (isInsideAnyLandmarkFootprint(x, z, diagRad + 2.4)) return false;
+  if (isInsideServiceStationLot(x, z, diagRad + 1.4)) return false;
   if (checkParks && isPointInAnyPark(x, z, diagRad * 0.55)) return false;
   if (isNearAnyRoadEdge(x, z, Math.min(w, d) * 0.5 + roadPad)) return false;
 
@@ -2297,6 +2319,7 @@ function isBuildingFootprintClear(
     const cz = z + sx * hw * sinR + sz * hd * cosR;
     if (isNearAnyRoadEdge(cx, cz, roadPad)) return false;
     if (isInsideAnyLandmarkFootprint(cx, cz, 2.4)) return false;
+    if (isInsideServiceStationLot(cx, cz, 1.4)) return false;
     if (checkParks && isPointInAnyPark(cx, cz, 1.4)) return false;
   }
   if (!isClearOfExistingBuildings(x, z, diagRad, 0.55, w, d, rot)) return false;
@@ -2411,6 +2434,7 @@ function canPlaceStreetProp(x: number, z: number, clearFromRoadEdge: number): bo
     if (Math.hypot(x - nn.x, z - nn.z) < hubClear) return false;
   }
   if (!isClearOfExistingBuildings(x, z, 1.3, 0.4)) return false;
+  if (isInsideServiceStationLot(x, z, 1.2)) return false;
   return true;
 }
 

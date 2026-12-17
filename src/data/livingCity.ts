@@ -10,72 +10,93 @@ import {
 } from '../types/game';
 import { VEHICLE_CLASS_META } from './vehicles';
 
-// ==================== 1. ANKARA FUEL STATIONS (COMPACT MAP DISTRICTS) ====================
+// ==================== 1. ANKARA FUEL STATIONS (ANGARA PETROL · VERIFIED ROADSIDE LOTS) ====================
 export const FUEL_STATIONS: FuelStationDef[] = [
   {
     id: 'fuel_sihhiye_merkez',
-    name: 'Sıhhiye Başkent Akaryakıt',
+    name: 'Sıhhiye Angara Petrol',
     district: 'sihhiye',
-    x: -22,
-    z: -245,
+    x: 3.1,
+    z: -244.6,
+    rot: 3.014,
+    entryX: 3.8,
+    entryZ: -250.2,
     pricePerPct: 0.62,
-    description: 'Kızılay–Ulus hattında 7/24 açık hızlı yakıt istasyonu.',
+    description: 'Celal Bayar Bulvarı üzerinde 7/24 açık hızlı yakıt istasyonu ve market.',
   },
   {
     id: 'fuel_cankaya_bulvar',
-    name: 'Çankaya Atatürk Bulvarı Petrol',
+    name: 'Çankaya Angara Petrol',
     district: 'cankaya',
-    x: 108,
-    z: 620,
+    x: 149.6,
+    z: 627.8,
+    rot: -1.503,
+    entryX: 143.9,
+    entryZ: 628.2,
     pricePerPct: 0.66,
-    description: 'Tunalı ve Çankaya güzergâhında tam servis akaryakıt noktası.',
+    description: 'Atatürk Bulvarı üzerinde Tunalı ve Çankaya güzergâhında tam servis istasyon.',
   },
   {
     id: 'fuel_ostim_sanayi',
-    name: 'OSTİM Sanayi Ekonomik Petrol',
+    name: 'OSTİM Sanayi Angara Petrol',
     district: 'ostim',
-    x: -600,
-    z: -335,
+    x: -631.8,
+    z: -326.9,
+    rot: 2.035,
+    entryX: -626.7,
+    entryZ: -329.5,
     pricePerPct: 0.54,
-    description: 'Sanayi bölgesinin en uygun fiyatlı yakıt istasyonu.',
+    description: 'Mareşal Fevzi Çakmak Caddesi üzerinde sanayinin en ekonomik istasyonu.',
   },
   {
     id: 'fuel_asti_konya_yolu',
-    name: 'AŞTİ Konya Yolu İstasyonu',
+    name: 'AŞTİ Angara Petrol',
     district: 'asti',
-    x: -445,
-    z: 270,
+    x: -424.6,
+    z: 173.3,
+    rot: -3.095,
+    entryX: -424.9,
+    entryZ: 167.6,
     pricePerPct: 0.6,
-    description: 'Otogar ve Bahçelievler çıkışında geniş pompalı istasyon.',
+    description: 'İsmet İnönü Bulvarı üzerinde otogar ve Bahçelievler çıkışında geniş pompalı istasyon.',
   },
   {
     id: 'fuel_dikmen_vadi',
-    name: 'Dikmen Caddesi Yakıt Noktası',
+    name: 'Dikmen Vadi Angara Petrol',
     district: 'dikmen',
-    x: -210,
-    z: 790,
+    x: -233.9,
+    z: 827.2,
+    rot: 2.74,
+    entryX: -231.7,
+    entryZ: 821.9,
     pricePerPct: 0.61,
-    description: 'Dikmen yokuşu öncesi hızlı dolum ve basınç kontrolü.',
+    description: 'Mesnevi Caddesi üzerinde Dikmen yokuşu öncesi hızlı dolum ve market.',
   },
   {
     id: 'fuel_esenboga_yolu',
-    name: 'Esenboğa Protokol Yolu Petrol',
+    name: 'Esenboğa Yolu Angara Petrol',
     district: 'esenboga',
-    x: 240,
-    z: -745,
+    x: 262.1,
+    z: -761.1,
+    rot: -0.022,
+    entryX: 262.0,
+    entryZ: -755.4,
     pricePerPct: 0.64,
-    description: 'Havalimanı seferleri öncesi ve sonrası 24 saat açık yakıt istasyonu.',
+    description: 'Hacı Bayram Bulvarı üzerinde havalimanı hattı 7/24 açık yakıt istasyonu.',
   },
 ];
 
-// ==================== 2. ANKARA CAR WASHES ====================
+// ==================== 2. ANKARA CAR WASHES (VERIFIED ROADSIDE LOTS) ====================
 export const CAR_WASHES: CarWashDef[] = [
   {
     id: 'wash_kizilay_bahceli',
     name: 'Bahçeli Köpüklü Oto Yıkama',
     district: 'bahcelievler',
-    x: -365,
-    z: 145,
+    x: -367.7,
+    z: 178.8,
+    rot: 2.856,
+    entryX: -366.5,
+    entryZ: 174.8,
     standardPrice: 28,
     fullPrice: 48,
     description: 'Hızlı dış yıkama ve iç süpürme; yağmur çamuruna kesin çözüm.',
@@ -84,31 +105,40 @@ export const CAR_WASHES: CarWashDef[] = [
     id: 'wash_cankaya_detail',
     name: 'Çankaya Parlak Oto Kuaför',
     district: 'cankaya',
-    x: 165,
-    z: 560,
+    x: 176.5,
+    z: 548.2,
+    rot: -1.658,
+    entryX: 172.4,
+    entryZ: 547.8,
     standardPrice: 32,
     fullPrice: 54,
-    description: 'VIP ve kurumsal yolcular için mis kokulu detaylı temizlik.',
+    description: 'Tunalı Hilmi üzerinde VIP ve kurumsal yolcular için mis kokulu detaylı temizlik.',
   },
   {
     id: 'wash_ostim_tazyik',
     name: 'OSTİM Ekonomik Oto Yıkama',
     district: 'ostim',
-    x: -575,
-    z: -415,
+    x: -587.1,
+    z: -436.5,
+    rot: 0.404,
+    entryX: -585.5,
+    entryZ: -432.6,
     standardPrice: 22,
     fullPrice: 38,
-    description: 'Sanayi tarifesiyle uygun fiyatlı tazyikli yıkama ve iç temizlik.',
+    description: 'Dögol Caddesi üzerinde sanayi tarifesiyle uygun fiyatlı tazyikli yıkama.',
   },
   {
     id: 'wash_ulus_gar',
     name: 'Ulus & Gar Hızlı Yıkama',
     district: 'ulus',
-    x: -45,
-    z: -465,
+    x: -37.3,
+    z: -476.8,
+    rot: -0.076,
+    entryX: -37.6,
+    entryZ: -472.6,
     standardPrice: 26,
     fullPrice: 44,
-    description: 'Tarihi merkez ve Gar çevresinde 5 dakikada pırıl pırıl araç.',
+    description: 'Talatpaşa Bulvarı üzerinde tarihi merkez ve Gar çevresinde 5 dakikada pırıl pırıl araç.',
   },
 ];
 
@@ -221,30 +251,39 @@ export function computeRefuelQuote(
   currentFuelPct: number,
   mode: 'partial_25' | 'partial_50' | 'full' | 'roadside_paid' | 'roadside_free',
   stationPricePerPct = 0.62
-): { addedPct: number; targetFuel: number; cost: number } {
+): { addedPct: number; targetFuel: number; cost: number; litersAdded: number; tankLiters: number; pricePerLiter: number } {
   const cur = clampPercent(currentFuelPct, 100);
-  const tankScale = Math.max(0.9, Math.min(1.45, getVehicleFuelProfile(vehicle).tankLiters / 48));
+  const tankLiters = getVehicleFuelProfile(vehicle).tankLiters;
+  const tankScale = Math.max(0.9, Math.min(1.45, tankLiters / 48));
+  const pricePerLiter = Math.round(((stationPricePerPct * tankScale * 100) / tankLiters) * 100) / 100;
 
   if (mode === 'roadside_free') {
     const target = Math.max(cur, ROADSIDE_FUEL_FREE_PCT);
-    return { addedPct: Math.max(0, Math.round((target - cur) * 10) / 10), targetFuel: target, cost: 0 };
+    const addedPct = Math.max(0, Math.round((target - cur) * 10) / 10);
+    const litersAdded = Math.round(((addedPct / 100) * tankLiters) * 10) / 10;
+    return { addedPct, targetFuel: target, cost: 0, litersAdded, tankLiters, pricePerLiter: 0 };
   }
   if (mode === 'roadside_paid') {
     const added = Math.min(100 - cur, ROADSIDE_FUEL_PAID_PCT);
     const target = Math.min(100, Math.round((cur + added) * 10) / 10);
     const cost = Math.max(24, Math.round(added * 0.92 * tankScale + 12));
-    return { addedPct: Math.round(added * 10) / 10, targetFuel: target, cost };
+    const litersAdded = Math.round(((added / 100) * tankLiters) * 10) / 10;
+    const mobilePerLiter = litersAdded > 0 ? Math.round((cost / litersAdded) * 100) / 100 : pricePerLiter;
+    return { addedPct: Math.round(added * 10) / 10, targetFuel: target, cost, litersAdded, tankLiters, pricePerLiter: mobilePerLiter };
   }
 
   const missing = Math.max(0, 100 - cur);
-  if (missing <= 0.5) return { addedPct: 0, targetFuel: 100, cost: 0 };
+  if (missing <= 0.5) {
+    return { addedPct: 0, targetFuel: 100, cost: 0, litersAdded: 0, tankLiters, pricePerLiter };
+  }
 
   const desiredAdd = mode === 'partial_25' ? 25 : mode === 'partial_50' ? 50 : missing;
   const addedPct = Math.min(missing, desiredAdd);
   const targetFuel = Math.min(100, Math.round((cur + addedPct) * 10) / 10);
+  const litersAdded = Math.round(((addedPct / 100) * tankLiters) * 10) / 10;
   // Balanced pricing: full starter tank ~₺58–₺65; partial +25% ~₺15–₺18
   const cost = Math.max(8, Math.round(addedPct * stationPricePerPct * tankScale));
-  return { addedPct: Math.round(addedPct * 10) / 10, targetFuel, cost };
+  return { addedPct: Math.round(addedPct * 10) / 10, targetFuel, cost, litersAdded, tankLiters, pricePerLiter };
 }
 
 // ==================== 5. MECHANICAL MAINTENANCE WEAR & SERVICE QUOTE ====================
