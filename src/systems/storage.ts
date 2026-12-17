@@ -36,6 +36,7 @@ export function createEmptyLedger(): ExpenseLedger {
   return {
     fuel: 0,
     maintenance: 0,
+    carWash: 0,
     plateRental: 0,
     standFee: 0,
     fines: 0,
@@ -43,7 +44,14 @@ export function createEmptyLedger(): ExpenseLedger {
 }
 
 export function sumLedger(ledger: ExpenseLedger): number {
-  return ledger.fuel + ledger.maintenance + ledger.plateRental + ledger.standFee + ledger.fines;
+  return (
+    (ledger.fuel ?? 0) +
+    (ledger.maintenance ?? 0) +
+    (ledger.carWash ?? 0) +
+    (ledger.plateRental ?? 0) +
+    (ledger.standFee ?? 0) +
+    (ledger.fines ?? 0)
+  );
 }
 
 export function createDefaultCareerSlot(career: CareerMode): CareerSlotData {
@@ -564,8 +572,30 @@ export function loadSaveEnvelope(): SaveEnvelope {
 export function hydrateExternalProfile(rawProfile: Partial<PlayerProfile>): PlayerProfile {
   const defaults = createDefaultProfile();
   const preferred: CareerMode = rawProfile.preferredCareer === 'tag' ? 'tag' : 'taxi';
-  const taxiSlot = hydrateCareerSlot('taxi', rawProfile.careers?.taxi);
-  const tagSlot = hydrateCareerSlot('tag', rawProfile.careers?.tag);
+  const legacyFallback = (career: CareerMode): Partial<CareerSlotData> | undefined => {
+    if (rawProfile.careers?.[career]) return rawProfile.careers[career];
+    if (career !== preferred) return undefined;
+    return {
+      money: rawProfile.money,
+      totalEarned: rawProfile.totalEarned,
+      totalExpenses: rawProfile.totalExpenses,
+      trips: career === 'taxi' ? rawProfile.taxiTrips : rawProfile.tagTrips,
+      xp: rawProfile.xp,
+      reputation: career === 'taxi' ? rawProfile.taxiReputation : rawProfile.tagReputation,
+      unlockedVehicles: rawProfile.unlockedVehicles,
+      activeVehicle: career === 'taxi' ? rawProfile.activeTaxiVehicle : rawProfile.activeTagVehicle,
+      discoveredDistricts: rawProfile.discoveredDistricts,
+      discoveredLandmarks: rawProfile.discoveredLandmarks,
+      conversationMemory: rawProfile.conversationMemory,
+      storyProgress: rawProfile.storyProgress,
+      customization: rawProfile.customization,
+      boss: rawProfile.boss,
+      savedShift: rawProfile.savedShift ?? null,
+      highScores: rawProfile.highScores,
+    };
+  };
+  const taxiSlot = hydrateCareerSlot('taxi', legacyFallback('taxi'));
+  const tagSlot = hydrateCareerSlot('tag', legacyFallback('tag'));
   const merged: PlayerProfile = {
     ...defaults,
     username:
@@ -745,6 +775,9 @@ function mergeBossStates(
     claimedMilestones: Array.from(new Set([...a.claimedMilestones, ...b.claimedMilestones])),
     customPlates: { ...b.customPlates, ...a.customPlates },
     vehicleDamage: { ...b.vehicleDamage, ...a.vehicleDamage },
+    vehicleFuel: { ...(b.vehicleFuel ?? {}), ...(a.vehicleFuel ?? {}) },
+    vehicleMaintenance: { ...(b.vehicleMaintenance ?? {}), ...(a.vehicleMaintenance ?? {}) },
+    vehicleCleanliness: { ...(b.vehicleCleanliness ?? {}), ...(a.vehicleCleanliness ?? {}) },
     lifetimeAccidents: Math.max(a.lifetimeAccidents, b.lifetimeAccidents),
     vehicleAccidents: mergedVehAcc,
   });

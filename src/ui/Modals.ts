@@ -36,7 +36,19 @@ import {
 } from '../data/bossProgression';
 import { DaySummaryReport } from '../engine/GameSimulation';
 import {
+  CAR_WASHES,
+  FUEL_STATIONS,
+  ROADSIDE_FUEL_FREE_PCT,
+  ROADSIDE_FUEL_PAID_PCT,
+  computeCarWashQuote,
+  computeMaintenanceServiceQuote,
+  computeRefuelQuote,
+  getMaintenancePerformanceImpact,
+  getVehicleFuelProfile,
+} from '../data/livingCity';
+import {
   AuthProviderId,
+  CarWashDef,
   CareerMode,
   CustomPlateTier,
   Difficulty,
@@ -281,6 +293,8 @@ export class ModalManager {
   private accountDlg = createDialogShell('HESAP & BULUT YEDEK');
   private repairDlg = createDialogShell('OSTİM SERVİS & YOL YARDIM');
   private conditionDlg = createDialogShell('ARAÇ DURUMU & BAKIM');
+  private fuelDlg = createDialogShell('AKARYAKIT & YOL YARDIM');
+  private washDlg = createDialogShell('ANKARA OTO YIKAMA');
 
   private onDialogStateChange?: (openCount: number) => void;
 
@@ -300,6 +314,8 @@ export class ModalManager {
       this.accountDlg.dialog,
       this.repairDlg.dialog,
       this.conditionDlg.dialog,
+      this.fuelDlg.dialog,
+      this.washDlg.dialog,
     ];
     for (const d of all) {
       d.addEventListener('close', () => {
@@ -2032,15 +2048,17 @@ export class ModalManager {
     this.show(dialog);
   }
 
-  // ==================== 2b. OSTİM TAMİRHANE & ACİL YOL YARDIM ====================
+  // ==================== 2b. OSTİM TAMİRHANE, BAKIM & ACİL YOL YARDIM ====================
   openRepairShopModal(opts: {
     vehicle: VehicleDef;
     damagePct: number;
+    maintenancePct?: number;
     money: number;
     isBreakdown: boolean;
     shopName?: string;
     discountPct?: number;
     onRepair: (mode: 'partial' | 'full' | 'emergency') => void;
+    onMaintain?: (mode: 'partial' | 'full') => void;
   }): void {
     const { dialog, body, footer } = this.repairDlg;
     body.replaceChildren();
@@ -2048,23 +2066,28 @@ export class ModalManager {
 
     const discount = opts.discountPct ?? (opts.isBreakdown ? 0 : REPAIR_SHOPS[0].discountPct);
     const shopLabel = opts.shopName || (opts.isBreakdown ? 'Ankara Yol Yardım & OSTİM Çekici' : REPAIR_SHOPS[0].name);
+    const maintPct = Math.round(opts.maintenancePct ?? 100);
     const qPartial = computeRepairCost(opts.vehicle, opts.damagePct, 'partial', discount);
     const qFull = computeRepairCost(opts.vehicle, opts.damagePct, 'full', discount);
+    const mPartial = computeMaintenanceServiceQuote(opts.vehicle, maintPct, 'partial', discount);
+    const mFull = computeMaintenanceServiceQuote(opts.vehicle, maintPct, 'full', discount);
 
     const card = document.createElement('div');
     card.className = 'boss-card';
     card.innerHTML = `<div style="font-weight:900;font-size:15px;">🔧 ${shopLabel}</div>
       <div style="font-size:12px;font-weight:700;color:#334155;">
-        Araç: <strong>${opts.vehicle.name}</strong> · Güncel Hasar: <strong style="color:${
+        Araç: <strong>${opts.vehicle.name}</strong> · Hasar: <strong style="color:${
       opts.damagePct >= 70 ? '#b91c1c' : '#b45309'
-    };">%${Math.round(opts.damagePct)}</strong> · Kasa: <strong>₺${Math.round(opts.money)}</strong>
+    };">%${Math.round(opts.damagePct)}</strong> · Bakım: <strong style="color:${
+      maintPct <= 35 ? '#b45309' : '#15803d'
+    };">%${maintPct}</strong> · Kasa: <strong>₺${Math.round(opts.money)}</strong>
         ${discount > 0 ? ` · <span style="color:#15803d;">OSTİM/Servis -%${discount} İndirim!</span>` : ''}
       </div>
       <p style="margin:4px 0 0;font-size:12px;font-weight:600;color:#475569;">
         ${
           opts.isBreakdown
             ? 'Araç hasarı %100 seviyesine ulaştığı için güvenlik amacıyla durduruldu. Aşağıdaki onarım seçeneklerinden birini seçerek mesaiye güvenle devam edebilirsin.'
-            : 'Ustalarımız aracını hızla elden geçirip tekrar yola hazır hale getirebilir.'
+            : 'Kaporta hasarı onarımı ile periyodik mekanik bakım ayrı ayrı veya birlikte yapılabilir.'
         }
       </p>`;
     body.appendChild(card);
@@ -2079,7 +2102,7 @@ export class ModalManager {
       fullBtn.type = 'button';
       const canFull = opts.money >= qFull.cost;
       fullBtn.className = `comic-btn ${canFull ? 'comic-btn--success' : ''}`;
-      fullBtn.textContent = `TAM ONARIM (%0 Hasar) · ₺${qFull.cost}`;
+      fullBtn.textContent = `TAM HASAR ONARIMI (%0 Hasar) · ₺${qFull.cost}`;
       fullBtn.disabled = !canFull;
       fullBtn.addEventListener('click', () => {
         if (!canFull) return;
@@ -2093,7 +2116,7 @@ export class ModalManager {
         partBtn.type = 'button';
         const canPart = opts.money >= qPartial.cost;
         partBtn.className = `comic-btn ${canPart ? 'comic-btn--yellow' : ''}`;
-        partBtn.textContent = `KISMİ ONARIM (%${Math.round(qPartial.targetDamage)} Hasar) · ₺${qPartial.cost}`;
+        partBtn.textContent = `KISMİ HASAR ONARIMI (%${Math.round(qPartial.targetDamage)} Hasar) · ₺${qPartial.cost}`;
         partBtn.disabled = !canPart;
         partBtn.addEventListener('click', () => {
           if (!canPart) return;
@@ -2116,6 +2139,36 @@ export class ModalManager {
         btnCol.appendChild(emergBtn);
       }
     }
+
+    if (!opts.isBreakdown && opts.onMaintain && maintPct < 98) {
+      const mFullBtn = document.createElement('button');
+      mFullBtn.type = 'button';
+      const canMFull = opts.money >= mFull.cost;
+      mFullBtn.className = `comic-btn ${canMFull ? 'comic-btn--success' : ''}`;
+      mFullBtn.textContent = `🛠️ TAM PERİYODİK BAKIM (%100) · ₺${mFull.cost}`;
+      mFullBtn.disabled = !canMFull;
+      mFullBtn.addEventListener('click', () => {
+        if (!canMFull) return;
+        opts.onMaintain?.('full');
+        dialog.close();
+      });
+      btnCol.appendChild(mFullBtn);
+
+      if (maintPct < 75) {
+        const mPartBtn = document.createElement('button');
+        mPartBtn.type = 'button';
+        const canMPart = opts.money >= mPartial.cost;
+        mPartBtn.className = `comic-btn ${canMPart ? 'comic-btn--yellow' : ''}`;
+        mPartBtn.textContent = `🛠️ KISMİ BAKIM (%${Math.round(mPartial.targetMaintenance)}) · ₺${mPartial.cost}`;
+        mPartBtn.disabled = !canMPart;
+        mPartBtn.addEventListener('click', () => {
+          if (!canMPart) return;
+          opts.onMaintain?.('partial');
+          dialog.close();
+        });
+        btnCol.appendChild(mPartBtn);
+      }
+    }
     body.appendChild(btnCol);
 
     if (!opts.isBreakdown) {
@@ -2133,19 +2186,222 @@ export class ModalManager {
     this.show(dialog);
   }
 
-  // ==================== 2c. ARAÇ DURUMU & KAZA GEÇMİŞİ PANELİ ====================
+  // ==================== 2b-ii. AKARYAKIT İSTASYONU & BOŞ DEPO YOL YARDIM ====================
+  openFuelStationModal(opts: {
+    vehicle: VehicleDef;
+    fuelPct: number;
+    money: number;
+    isEmpty: boolean;
+    stationName?: string;
+    pricePerPct?: number;
+    onRefuel: (mode: 'partial_25' | 'partial_50' | 'full' | 'roadside_paid' | 'roadside_free') => void;
+  }): void {
+    const { dialog, body, footer } = this.fuelDlg;
+    body.replaceChildren();
+    footer.replaceChildren();
+
+    const curFuel = Math.round(opts.fuelPct);
+    const price = opts.pricePerPct ?? FUEL_STATIONS[0].pricePerPct;
+    const prof = getVehicleFuelProfile(opts.vehicle);
+    const stationLabel = opts.isEmpty
+      ? 'Ankara Yol Yardım · Mobil Yakıt'
+      : opts.stationName || FUEL_STATIONS[0].name;
+
+    const card = document.createElement('div');
+    card.className = 'boss-card';
+    card.innerHTML = `<div style="font-weight:900;font-size:15px;">⛽ ${stationLabel}</div>
+      <div style="font-size:12px;font-weight:700;color:#334155;">
+        Araç: <strong>${opts.vehicle.name}</strong> (${prof.tankLiters}L · ${prof.perKmPct.toFixed(1)}%/km)
+      </div>
+      <div style="font-size:12px;font-weight:800;color:#1e293b;margin-top:3px;">
+        Mevcut Yakıt: <strong style="color:${curFuel <= 15 ? '#dc2626' : '#15803d'};">%${curFuel}</strong> · Kasa: <strong>₺${Math.round(opts.money)}</strong>
+      </div>
+      <p style="margin:4px 0 0;font-size:12px;font-weight:600;color:#475569;">
+        ${
+          opts.isEmpty
+            ? 'Yakıt tamamen bittiği için araç güvenle durduruldu. Mobil yakıt takviyesi veya ücretsiz acil destek ile yola devam edebilirsin.'
+            : 'Kısmi dolum yapabilir veya depoyu tamamen doldurabilirsin.'
+        }
+      </p>`;
+    body.appendChild(card);
+
+    const btnCol = document.createElement('div');
+    btnCol.style.display = 'flex';
+    btnCol.style.flexDirection = 'column';
+    btnCol.style.gap = '8px';
+
+    if (opts.isEmpty) {
+      const qPaid = computeRefuelQuote(opts.vehicle, curFuel, 'roadside_paid', price);
+      const canPaid = opts.money >= qPaid.cost;
+      const paidBtn = document.createElement('button');
+      paidBtn.type = 'button';
+      paidBtn.className = `comic-btn ${canPaid ? 'comic-btn--yellow' : ''}`;
+      paidBtn.textContent = `⛽ MOBİL YAKIT TAKVİYESİ (+%${ROADSIDE_FUEL_PAID_PCT}) · ₺${qPaid.cost}`;
+      paidBtn.disabled = !canPaid;
+      paidBtn.addEventListener('click', () => {
+        if (!canPaid) return;
+        opts.onRefuel('roadside_paid');
+        dialog.close();
+      });
+      btnCol.appendChild(paidBtn);
+
+      const freeBtn = document.createElement('button');
+      freeBtn.type = 'button';
+      freeBtn.className = 'comic-btn comic-btn--dark';
+      freeBtn.textContent = `🚚 ÜCRETSİZ ACİL YAKIT DESTEĞİ (+%${ROADSIDE_FUEL_FREE_PCT} · ₺0)`;
+      freeBtn.addEventListener('click', () => {
+        sound.playClick();
+        opts.onRefuel('roadside_free');
+        dialog.close();
+      });
+      btnCol.appendChild(freeBtn);
+    } else if (curFuel < 99) {
+      const q25 = computeRefuelQuote(opts.vehicle, curFuel, 'partial_25', price);
+      const q50 = computeRefuelQuote(opts.vehicle, curFuel, 'partial_50', price);
+      const qFull = computeRefuelQuote(opts.vehicle, curFuel, 'full', price);
+
+      const addFuelBtn = (
+        label: string,
+        cost: number,
+        mode: 'partial_25' | 'partial_50' | 'full',
+        variant: string
+      ) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        const can = opts.money >= cost;
+        b.className = `comic-btn ${can ? variant : ''}`;
+        b.textContent = `${label} · ₺${cost}`;
+        b.disabled = !can;
+        b.addEventListener('click', () => {
+          if (!can) return;
+          opts.onRefuel(mode);
+          dialog.close();
+        });
+        btnCol.appendChild(b);
+      };
+
+      addFuelBtn(`DEPOYU DOLDUR (%100)`, qFull.cost, 'full', 'comic-btn--success');
+      if (curFuel <= 60) {
+        addFuelBtn(`YARIM DOLUM (+%${Math.round(q50.addedPct)} → %${Math.round(q50.targetFuel)})`, q50.cost, 'partial_50', 'comic-btn--yellow');
+      }
+      if (curFuel <= 80) {
+        addFuelBtn(`KISMİ DOLUM (+%${Math.round(q25.addedPct)} → %${Math.round(q25.targetFuel)})`, q25.cost, 'partial_25', '');
+      }
+    }
+    body.appendChild(btnCol);
+
+    if (!opts.isEmpty) {
+      const closeBtn = document.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'comic-btn continue-big-btn';
+      closeBtn.textContent = 'MESAİYE DÖN';
+      closeBtn.addEventListener('click', () => {
+        sound.playClick();
+        dialog.close();
+      });
+      footer.appendChild(closeBtn);
+    }
+    this.show(dialog);
+  }
+
+  // ==================== 2b-iii. ANKARA OTO YIKAMA ====================
+  openCarWashModal(opts: {
+    vehicle: VehicleDef;
+    cleanlinessPct: number;
+    money: number;
+    wash?: CarWashDef | null;
+    onWash: (mode: 'standard' | 'full') => void;
+  }): void {
+    const { dialog, body, footer } = this.washDlg;
+    body.replaceChildren();
+    footer.replaceChildren();
+
+    const cur = Math.round(opts.cleanlinessPct);
+    const wash = opts.wash ?? CAR_WASHES[0];
+    const qStd = computeCarWashQuote(opts.vehicle, cur, 'standard', wash);
+    const qFull = computeCarWashQuote(opts.vehicle, cur, 'full', wash);
+
+    const card = document.createElement('div');
+    card.className = 'boss-card';
+    card.innerHTML = `<div style="font-weight:900;font-size:15px;">🚿 ${wash.name}</div>
+      <div style="font-size:12px;font-weight:700;color:#334155;">
+        Araç: <strong>${opts.vehicle.name}</strong> · Temizlik: <strong style="color:${cur <= 35 ? '#b45309' : '#0284c7'};">%${cur}</strong> · Kasa: <strong>₺${Math.round(opts.money)}</strong>
+      </div>
+      <p style="margin:4px 0 0;font-size:11.5px;font-weight:600;color:#475569;">
+        ${wash.description} Temiz araç yolcu memnuniyetini ve bahşiş şansını olumlu etkiler.
+      </p>`;
+    body.appendChild(card);
+
+    const btnCol = document.createElement('div');
+    btnCol.style.display = 'flex';
+    btnCol.style.flexDirection = 'column';
+    btnCol.style.gap = '8px';
+
+    if (cur < 98) {
+      const fullBtn = document.createElement('button');
+      fullBtn.type = 'button';
+      const canFull = opts.money >= qFull.cost;
+      fullBtn.className = `comic-btn ${canFull ? 'comic-btn--success' : ''}`;
+      fullBtn.textContent = `✨ DETAYLI YIKAMA (%100 Pırıl Pırıl) · ₺${qFull.cost}`;
+      fullBtn.disabled = !canFull;
+      fullBtn.addEventListener('click', () => {
+        if (!canFull) return;
+        opts.onWash('full');
+        dialog.close();
+      });
+      btnCol.appendChild(fullBtn);
+
+      if (cur < 75) {
+        const stdBtn = document.createElement('button');
+        stdBtn.type = 'button';
+        const canStd = opts.money >= qStd.cost;
+        stdBtn.className = `comic-btn ${canStd ? 'comic-btn--yellow' : ''}`;
+        stdBtn.textContent = `🚿 KÖPÜKLÜ DIŞ YIKAMA (%${qStd.targetCleanliness}) · ₺${qStd.cost}`;
+        stdBtn.disabled = !canStd;
+        stdBtn.addEventListener('click', () => {
+          if (!canStd) return;
+          opts.onWash('standard');
+          dialog.close();
+        });
+        btnCol.appendChild(stdBtn);
+      }
+    }
+    body.appendChild(btnCol);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'comic-btn continue-big-btn';
+    closeBtn.textContent = 'MESAİYE DÖN';
+    closeBtn.addEventListener('click', () => {
+      sound.playClick();
+      dialog.close();
+    });
+    footer.appendChild(closeBtn);
+    this.show(dialog);
+  }
+
+  // ==================== 2c. ARAÇ DURUMU, YAKIT, BAKIM, TEMİZLİK & KAZA GEÇMİŞİ PANELİ ====================
   openVehicleConditionPanel(opts: {
     career: CareerMode;
     vehicle: VehicleDef;
     plateText: string;
     damagePct: number;
+    fuelPct?: number;
+    maintenancePct?: number;
+    cleanlinessPct?: number;
     shiftAccidents: number;
     vehicleAccidents: number;
     lifetimeAccidents: number;
     money: number;
     shopName?: string;
     discountPct?: number;
+    nearFuelStation?: { id: string; name: string; pricePerPct: number } | null;
+    nearCarWash?: CarWashDef | null;
     onRepair: (mode: 'partial' | 'full' | 'emergency') => void;
+    onMaintain?: (mode: 'partial' | 'full') => void;
+    onOpenFuel?: () => void;
+    onOpenWash?: () => void;
+    onNavigateService?: (kind: 'fuel' | 'wash' | 'repair') => void;
     onOpenStore: () => void;
   }): void {
     const { dialog, body, footer } = this.conditionDlg;
@@ -2155,10 +2411,20 @@ export class ModalManager {
     const isTag = opts.career === 'tag';
     const dmg = Math.max(0, Math.min(100, Math.round(opts.damagePct)));
     const health = 100 - dmg;
+    const fuel = Math.max(0, Math.min(100, Math.round(opts.fuelPct ?? 100)));
+    const maint = Math.max(0, Math.min(100, Math.round(opts.maintenancePct ?? 100)));
+    const clean = Math.max(0, Math.min(100, Math.round(opts.cleanlinessPct ?? 100)));
+    const maintFx = getMaintenancePerformanceImpact(maint);
+    const fuelProf = getVehicleFuelProfile(opts.vehicle);
     const discount = opts.discountPct ?? 0;
     const qPartial = computeRepairCost(opts.vehicle, dmg, 'partial', discount);
     const qFull = computeRepairCost(opts.vehicle, dmg, 'full', discount);
+    const mPartial = computeMaintenanceServiceQuote(opts.vehicle, maint, 'partial', discount);
+    const mFull = computeMaintenanceServiceQuote(opts.vehicle, maint, 'full', discount);
     const barColor = dmg >= 70 ? '#dc2626' : dmg >= 35 ? '#d97706' : '#16a34a';
+    const fuelColor = fuel <= 15 ? '#dc2626' : fuel <= 30 ? '#d97706' : '#16a34a';
+    const maintColor = maint <= 30 ? '#dc2626' : maint <= 60 ? '#d97706' : '#0284c7';
+    const cleanColor = clean <= 35 ? '#b45309' : '#0ea5e9';
 
     const topCard = document.createElement('div');
     topCard.className = `boss-card ${isTag ? 'is-owned-tag' : 'is-owned-taxi'}`;
@@ -2167,20 +2433,41 @@ export class ModalManager {
         <div>
           <div style="font-weight:900;font-size:15px;">🚗 ${opts.vehicle.name}</div>
           <div style="font-size:11.5px;font-weight:800;color:#475569;margin-top:2px;">
-            ${isTag ? 'TAG SİVİL' : '06 TAKSİ'} · Plaka: ${opts.plateText}
+            ${isTag ? 'TAG SİVİL' : '06 TAKSİ'} · Plaka: ${opts.plateText} · ${fuelProf.perKmPct.toFixed(1)}%/km
           </div>
         </div>
         <span class="boss-pill" style="background:${barColor};font-size:12px;padding:4px 8px;">
           SAĞLIK %${health}
         </span>
       </div>
-      <div>
-        <div style="display:flex;justify-content:space-between;font-size:11.5px;font-weight:800;margin-bottom:4px;">
-          <span style="color:#15803d;">Sağlamlık: %${health}</span>
-          <span style="color:${barColor};">Hasar: %${dmg}</span>
+      <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:800;margin-bottom:2px;">
+            <span style="color:#15803d;">Sağlamlık / Hasar</span>
+            <span style="color:${barColor};">%${health} (Hasar %${dmg})</span>
+          </div>
+          <div class="cond-bar-track"><div class="cond-bar-fill" style="width:${health}%;background:${barColor};"></div></div>
         </div>
-        <div class="cond-bar-track">
-          <div class="cond-bar-fill" style="width:${health}%;background:${barColor};"></div>
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:800;margin-bottom:2px;">
+            <span>⛽ Yakıt Deposu (${fuelProf.tankLiters}L)</span>
+            <span style="color:${fuelColor};">%${fuel}</span>
+          </div>
+          <div class="cond-bar-track"><div class="cond-bar-fill" style="width:${fuel}%;background:${fuelColor};"></div></div>
+        </div>
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:800;margin-bottom:2px;">
+            <span>🛠️ Mekanik Bakım (${maintFx.statusLabel})</span>
+            <span style="color:${maintColor};">%${maint}${maint < 60 ? ` · İvme -%${Math.round((1 - maintFx.accelMult) * 100)}` : ''}</span>
+          </div>
+          <div class="cond-bar-track"><div class="cond-bar-fill" style="width:${maint}%;background:${maintColor};"></div></div>
+        </div>
+        <div>
+          <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:800;margin-bottom:2px;">
+            <span>🚿 Temizlik (${clean >= 82 ? 'Pırıl Pırıl' : clean <= 35 ? 'Kirli' : 'Normal'})</span>
+            <span style="color:${cleanColor};">%${clean}</span>
+          </div>
+          <div class="cond-bar-track"><div class="cond-bar-fill" style="width:${clean}%;background:${cleanColor};"></div></div>
         </div>
       </div>
     `;
@@ -2207,21 +2494,14 @@ export class ModalManager {
     const repairCard = document.createElement('div');
     repairCard.className = 'boss-card';
     repairCard.innerHTML = `
-      <div style="font-weight:900;font-size:13.5px;">🔧 Tahmini Onarım & Servis Durumu</div>
+      <div style="font-weight:900;font-size:13.5px;">🔧 Servis, Yakıt, Bakım &amp; Yıkama</div>
       <div style="font-size:11.5px;font-weight:700;color:#334155;">
-        Kasa: <strong>₺${Math.round(opts.money).toLocaleString('tr-TR')}</strong> ·
-        ${
-          dmg <= 0
-            ? 'Araç sapasağlam, onarım gerekmiyor.'
-            : `Tahmini Tam Tamir: <strong>₺${qFull.cost}</strong>${
-                discount > 0
-                  ? ` <span style="color:#15803d;">(${opts.shopName ?? 'Servis'} -%${discount} indirimli!)</span>`
-                  : ' (OSTİM Oto Sanayi’de -%20 indirim uygulanır)'
-              }`
+        Kasa: <strong>₺${Math.round(opts.money).toLocaleString('tr-TR')}</strong>${
+          discount > 0 ? ` · <span style="color:#15803d;">${opts.shopName ?? 'Servis'} -%${discount} indirim aktif!</span>` : ' · OSTİM Oto Sanayi’de -%20 indirim!'
         }
       </div>
       <div style="font-size:10.5px;font-weight:700;color:#64748b;">
-        Not: Onarım araç hasarını düşürür; kariyer ve araç kaza geçmişi kalıcı olarak korunur.
+        Not: Hasar onarımı ile mekanik bakım ayrıdır; kaza geçmişi kalıcı olarak korunur.
       </div>
     `;
 
@@ -2231,12 +2511,45 @@ export class ModalManager {
     actionCol.style.gap = '7px';
     actionCol.style.marginTop = '4px';
 
+    const quickSvcRow = document.createElement('div');
+    quickSvcRow.style.display = 'grid';
+    quickSvcRow.style.gridTemplateColumns = '1fr 1fr';
+    quickSvcRow.style.gap = '6px';
+
+    const fuelBtn = document.createElement('button');
+    fuelBtn.type = 'button';
+    fuelBtn.className = 'comic-btn comic-btn--yellow';
+    fuelBtn.style.fontSize = '12.5px';
+    fuelBtn.style.padding = '7px 6px';
+    fuelBtn.textContent = opts.nearFuelStation ? '⛽ YAKIT AL' : '⛽ EN YAKIN PETROL';
+    fuelBtn.addEventListener('click', () => {
+      sound.playClick();
+      dialog.close();
+      if (opts.nearFuelStation && opts.onOpenFuel) opts.onOpenFuel();
+      else opts.onNavigateService?.('fuel');
+    });
+
+    const washBtn = document.createElement('button');
+    washBtn.type = 'button';
+    washBtn.className = 'comic-btn';
+    washBtn.style.fontSize = '12.5px';
+    washBtn.style.padding = '7px 6px';
+    washBtn.textContent = opts.nearCarWash ? '🚿 OTO YIKAMA' : '🚿 EN YAKIN YIKAMA';
+    washBtn.addEventListener('click', () => {
+      sound.playClick();
+      dialog.close();
+      if (opts.nearCarWash && opts.onOpenWash) opts.onOpenWash();
+      else opts.onNavigateService?.('wash');
+    });
+    quickSvcRow.append(fuelBtn, washBtn);
+    actionCol.appendChild(quickSvcRow);
+
     if (dmg > 0) {
       const fullBtn = document.createElement('button');
       fullBtn.type = 'button';
       const canFull = opts.money >= qFull.cost;
       fullBtn.className = `comic-btn ${canFull ? 'comic-btn--success' : ''}`;
-      fullBtn.textContent = `TAM ONARIM (%0 Hasar) · ₺${qFull.cost}`;
+      fullBtn.textContent = `TAM HASAR ONARIMI (%0 Hasar) · ₺${qFull.cost}`;
       fullBtn.disabled = !canFull;
       fullBtn.addEventListener('click', () => {
         if (!canFull) return;
@@ -2250,7 +2563,7 @@ export class ModalManager {
         partBtn.type = 'button';
         const canPart = opts.money >= qPartial.cost;
         partBtn.className = `comic-btn ${canPart ? 'comic-btn--yellow' : ''}`;
-        partBtn.textContent = `KISMİ ONARIM (%${Math.round(qPartial.targetDamage)} Hasar) · ₺${qPartial.cost}`;
+        partBtn.textContent = `KISMİ HASAR ONARIMI (%${Math.round(qPartial.targetDamage)} Hasar) · ₺${qPartial.cost}`;
         partBtn.disabled = !canPart;
         partBtn.addEventListener('click', () => {
           if (!canPart) return;
@@ -2271,6 +2584,36 @@ export class ModalManager {
           dialog.close();
         });
         actionCol.appendChild(emBtn);
+      }
+    }
+
+    if (opts.onMaintain && maint < 98) {
+      const mFullBtn = document.createElement('button');
+      mFullBtn.type = 'button';
+      const canMFull = opts.money >= mFull.cost;
+      mFullBtn.className = `comic-btn ${canMFull ? 'comic-btn--success' : ''}`;
+      mFullBtn.textContent = `🛠️ TAM MEKANİK BAKIM (%100) · ₺${mFull.cost}`;
+      mFullBtn.disabled = !canMFull;
+      mFullBtn.addEventListener('click', () => {
+        if (!canMFull) return;
+        opts.onMaintain?.('full');
+        dialog.close();
+      });
+      actionCol.appendChild(mFullBtn);
+
+      if (maint < 75) {
+        const mPartBtn = document.createElement('button');
+        mPartBtn.type = 'button';
+        const canMPart = opts.money >= mPartial.cost;
+        mPartBtn.className = `comic-btn ${canMPart ? 'comic-btn--yellow' : ''}`;
+        mPartBtn.textContent = `🛠️ KISMİ MEKANİK BAKIM (%${Math.round(mPartial.targetMaintenance)}) · ₺${mPartial.cost}`;
+        mPartBtn.disabled = !canMPart;
+        mPartBtn.addEventListener('click', () => {
+          if (!canMPart) return;
+          opts.onMaintain?.('partial');
+          dialog.close();
+        });
+        actionCol.appendChild(mPartBtn);
       }
     }
 
@@ -2788,6 +3131,7 @@ export class ModalManager {
       <div class="ledger-row"><span>Müşteri Bahşişleri</span><span style="color:#168545;">+₺${params.tips}</span></div>
       <div class="ledger-row"><span>Yakıt Gideri</span><span style="color:#c92a2a;">-₺${exp.fuel}</span></div>
       <div class="ledger-row"><span>Araç Bakım &amp; Hasar</span><span style="color:#c92a2a;">-₺${exp.maintenance}</span></div>
+      <div class="ledger-row"><span>Oto Yıkama Gideri</span><span style="color:#c92a2a;">-₺${exp.carWash ?? 0}</span></div>
       <div class="ledger-row"><span>Plaka Kirası (Sadece Taksi)</span><span style="color:${params.career === 'tag' ? '#168545' : '#c92a2a'};">${plateText}</span></div>
       <div class="ledger-row"><span>Durak Aidatı (Sadece Taksi)</span><span style="color:${params.career === 'tag' ? '#168545' : '#c92a2a'};">${standText}</span></div>
       <div class="ledger-row"><span>Radar / Durak Cezaları</span><span style="color:#c92a2a;">-₺${exp.fines}</span></div>

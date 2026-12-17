@@ -25,6 +25,7 @@ import {
 } from '../data/ankaraMapData';
 import { getComicTextureLibrary, ComicTextureLibrary } from '../art/comicTextures';
 import {
+  ActiveRoadwork,
   CameraSettings,
   CareerMode,
   NavRoutePoint,
@@ -34,6 +35,7 @@ import {
   WeatherMood,
 } from '../types/game';
 import { getCustomPart } from '../data/customization';
+import { CAR_WASHES, FUEL_STATIONS } from '../data/livingCity';
 import { LandmarkRenderHandle, buildLandmarkModel } from './LandmarkModels';
 
 export interface TrafficCarRenderState {
@@ -73,6 +75,8 @@ export interface WorldRenderInput {
   customization?: VehicleCustomizationState;
   customPlate?: { text: string; accentHex: string };
   vehicleDamage?: number;
+  vehicleCleanliness?: number;
+  roadworks?: ActiveRoadwork[];
   cameraSettings: CameraSettings;
   trafficCars: TrafficCarRenderState[];
   pedestrians: PedestrianRenderState[];
@@ -1466,6 +1470,12 @@ export class CityRenderer {
   private readonly maxSnowParticles = 520;
   private readonly maxRainParticles = 360;
   private readonly tmpSnowColor = new THREE.Color();
+  private readonly tmpDirtColor = new THREE.Color('#6f6252');
+  private readonly tmpPaintColor = new THREE.Color();
+  private playerPaintTargets: Array<{ mat: THREE.MeshLambertMaterial; baseHex: number }> = [];
+  private lastAppliedCleanliness = -1;
+  private serviceStationsGroup!: THREE.Group;
+  private roadworkPool: THREE.Group[] = [];
   private lastTrafficLightUpdateSec = -1;
   private lastDestColor = '';
   private smoothedCamDt = 1 / 60;
@@ -1834,7 +1844,103 @@ export class CityRenderer {
     this.weatherParticlesGroup.add(this.rainPoints);
     this.scene.add(this.weatherParticlesGroup);
 
+    // Lightweight 3D Ankara Fuel Stations, Car Washes & Pooled Temporary Roadwork Barricades (shared geometry/materials)
+    this.buildLivingCityProps();
+
     this.resize(container.clientWidth || 390, container.clientHeight || 780);
+  }
+
+  private buildLivingCityProps(): void {
+    this.serviceStationsGroup = new THREE.Group();
+    const poleGeo = new THREE.CylinderGeometry(0.22, 0.26, 4.4, 6);
+    const canopyGeo = new THREE.BoxGeometry(5.8, 0.55, 3.6);
+    const ringGeo = new THREE.RingGeometry(2.6, 3.35, 18);
+    ringGeo.rotateX(-Math.PI / 2);
+
+    const fuelCanopyMat = new THREE.MeshLambertMaterial({ color: '#dc2626' });
+    const fuelTrimMat = new THREE.MeshLambertMaterial({ color: '#facc15' });
+    const fuelRingMat = new THREE.MeshBasicMaterial({
+      color: '#ef4444',
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+    const washCanopyMat = new THREE.MeshLambertMaterial({ color: '#0284c7' });
+    const washTrimMat = new THREE.MeshLambertMaterial({ color: '#e0f2fe' });
+    const washRingMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.42,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    });
+
+    for (const fs of FUEL_STATIONS) {
+      const grp = new THREE.Group();
+      const elev = getAnkaraElevation(fs.x, fs.z);
+      grp.position.set(fs.x, elev + 0.06, fs.z);
+      const pole = new THREE.Mesh(poleGeo, fuelTrimMat);
+      pole.position.set(0, 2.2, 0);
+      const roof = new THREE.Mesh(canopyGeo, fuelCanopyMat);
+      roof.position.set(0, 4.45, 0);
+      const ring = new THREE.Mesh(ringGeo, fuelRingMat);
+      ring.position.set(0, 0.08, 0);
+      grp.add(pole, roof, ring);
+      this.serviceStationsGroup.add(grp);
+    }
+
+    for (const cw of CAR_WASHES) {
+      const grp = new THREE.Group();
+      const elev = getAnkaraElevation(cw.x, cw.z);
+      grp.position.set(cw.x, elev + 0.06, cw.z);
+      const poleL = new THREE.Mesh(poleGeo, washTrimMat);
+      poleL.position.set(-2.3, 2.1, 0);
+      const poleR = new THREE.Mesh(poleGeo, washTrimMat);
+      poleR.position.set(2.3, 2.1, 0);
+      const roof = new THREE.Mesh(canopyGeo, washCanopyMat);
+      roof.position.set(0, 4.2, 0);
+      const ring = new THREE.Mesh(ringGeo, washRingMat);
+      ring.position.set(0, 0.08, 0);
+      grp.add(poleL, poleR, roof, ring);
+      this.serviceStationsGroup.add(grp);
+    }
+    this.scene.add(this.serviceStationsGroup);
+
+    // Pooled temporary roadwork props (max 2 active: 3 lightweight cones + striped barrier + warning sign)
+    const coneGeo = new THREE.ConeGeometry(0.38, 1.05, 6);
+    const barGeo = new THREE.BoxGeometry(3.4, 0.45, 0.22);
+    const legGeo = new THREE.BoxGeometry(0.18, 1.15, 0.22);
+    const signGeo = new THREE.ConeGeometry(0.65, 0.95, 3);
+    const coneMat = new THREE.MeshLambertMaterial({ color: '#f97316' });
+    const barMat = new THREE.MeshLambertMaterial({ color: '#ef4444' });
+    const stripeMat = new THREE.MeshLambertMaterial({ color: '#f8fafc' });
+    const signMat = new THREE.MeshLambertMaterial({ color: '#facc15' });
+
+    for (let p = 0; p < 2; p++) {
+      const rw = new THREE.Group();
+      rw.visible = false;
+      for (let c = -1; c <= 1; c++) {
+        const cone = new THREE.Mesh(coneGeo, coneMat);
+        cone.position.set(c * 1.45, 0.54, 1.15);
+        rw.add(cone);
+      }
+      const bar = new THREE.Mesh(barGeo, barMat);
+      bar.position.set(0, 0.95, 0);
+      const barStripe = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.47, 0.24), stripeMat);
+      barStripe.position.set(0, 0.95, 0);
+      const legL = new THREE.Mesh(legGeo, INK_MAT);
+      legL.position.set(-1.45, 0.58, 0);
+      const legR = new THREE.Mesh(legGeo, INK_MAT);
+      legR.position.set(1.45, 0.58, 0);
+      const signPost = new THREE.Mesh(legGeo, INK_MAT);
+      signPost.position.set(1.9, 1.1, -0.5);
+      const sign = new THREE.Mesh(signGeo, signMat);
+      sign.position.set(1.9, 2.0, -0.5);
+      rw.add(bar, barStripe, legL, legR, signPost, sign);
+      this.scene.add(rw);
+      this.roadworkPool.push(rw);
+    }
   }
 
   resize(width: number, height: number): void {
@@ -3375,6 +3481,24 @@ export class CityRenderer {
     this.playerCarMesh.add(steamGroup);
     this.playerGroup.add(this.playerCarMesh);
     this.playerVehicleKey = key;
+
+    // Cache player body paint materials once per vehicle rebuild for zero-overhead dirt tinting!
+    this.playerPaintTargets = [];
+    const baseHexRef = new THREE.Color(vehicle.color).getHex();
+    const seenMats = new Set<THREE.Material>();
+    this.playerCarMesh.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mat = obj.material;
+      if (!(mat instanceof THREE.MeshLambertMaterial) || seenMats.has(mat)) return;
+      if (mat.color.getHex() === baseHexRef || (!mat.map && mat.color.getHSL({ h: 0, s: 0, l: 0 }).l > 0.36)) {
+        // Clone shared paint material once on the player mesh so NPC vehicles are never tinted!
+        const cloned = mat.clone();
+        obj.material = cloned;
+        seenMats.add(cloned);
+        this.playerPaintTargets.push({ mat: cloned, baseHex: cloned.color.getHex() });
+      }
+    });
+    this.lastAppliedCleanliness = -1;
     this.selectionRingMat.color.set(career === 'taxi' ? '#f4b41a' : '#24c96b');
     this.vehicleHeadingArrowMat.color.set(career === 'taxi' ? '#facc15' : '#22c55e');
   }
@@ -3915,6 +4039,35 @@ export class CityRenderer {
           const sc = 0.65 + phase * 0.85;
           p.scale.set(sc, sc, sc);
         }
+      }
+    }
+
+    // Lightweight visual dirt tint (zero extra shaders/geometry, updates only on integer % changes!)
+    const cleanBucket = Math.round(Math.max(0, Math.min(100, input.vehicleCleanliness ?? 100)) / 3) * 3;
+    if (cleanBucket !== this.lastAppliedCleanliness && this.playerPaintTargets.length > 0) {
+      this.lastAppliedCleanliness = cleanBucket;
+      const dirtFactor = cleanBucket >= 75 ? 0 : ((75 - cleanBucket) / 75) * 0.32;
+      for (let i = 0; i < this.playerPaintTargets.length; i++) {
+        const t = this.playerPaintTargets[i];
+        this.tmpPaintColor.setHex(t.baseHex);
+        if (dirtFactor > 0.005) {
+          this.tmpPaintColor.lerp(this.tmpDirtColor, dirtFactor);
+        }
+        t.mat.color.copy(this.tmpPaintColor);
+      }
+    }
+
+    // Sync lightweight pooled temporary roadwork barriers/cones
+    const rws = input.roadworks;
+    for (let i = 0; i < this.roadworkPool.length; i++) {
+      const grp = this.roadworkPool[i];
+      const rw = rws && rws[i];
+      if (rw) {
+        grp.visible = true;
+        grp.position.set(rw.x, getAnkaraElevation(rw.x, rw.z) + 0.08, rw.z);
+        grp.rotation.y = rw.angle;
+      } else {
+        grp.visible = false;
       }
     }
     this.updateLighting(input.timeMinutes, input.weather);

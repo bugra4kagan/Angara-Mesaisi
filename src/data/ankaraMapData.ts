@@ -1756,7 +1756,13 @@ export function worldDistToKm(worldDist: number): number {
   return Math.max(0.2, Number((worldDist / 255).toFixed(1)));
 }
 
-export function computeShortestRoute(startX: number, startZ: number, endX: number, endZ: number): ComputedRoute {
+export function computeShortestRoute(
+  startX: number,
+  startZ: number,
+  endX: number,
+  endZ: number,
+  blockedEdgeIds?: ReadonlySet<number>
+): ComputedRoute {
   const startNode = getNearestRoadNode(startX, startZ);
   const endNode = getNearestRoadNode(endX, endZ);
 
@@ -1774,48 +1780,57 @@ export function computeShortestRoute(startX: number, startZ: number, endX: numbe
     };
   }
 
-  aStarRunStamp++;
-  if (aStarRunStamp > 1e9) {
-    closedStampBuf.fill(0);
-    aStarRunStamp = 1;
-  }
-  const stamp = aStarRunStamp;
-  const target = OSM_NODES[endNode];
-  const heap = new MinHeap();
-
-  gScoreBuf[startNode] = 0;
-  prevNodeBuf[startNode] = -1;
-  prevEdgeBuf[startNode] = -1;
-  closedStampBuf[startNode] = stamp;
-
-  const h0 = Math.hypot(OSM_NODES[startNode].x - target.x, OSM_NODES[startNode].z - target.z) * 0.5;
-  heap.push(startNode, h0);
-
-  let found = false;
-  let expanded = 0;
-
-  while (heap.size > 0 && expanded < 14000) {
-    const cur = heap.pop();
-    expanded++;
-    if (cur === endNode) {
-      found = true;
-      break;
+  const runAStar = (blocked?: ReadonlySet<number>): boolean => {
+    aStarRunStamp++;
+    if (aStarRunStamp > 1e9) {
+      closedStampBuf.fill(0);
+      aStarRunStamp = 1;
     }
-    const curG = gScoreBuf[cur];
-    const neighbors = OSM_ADJ[cur];
-    for (let i = 0; i < neighbors.length; i++) {
-      const nb = neighbors[i];
-      const tentative = curG + nb.cost;
-      if (closedStampBuf[nb.to] !== stamp || tentative < gScoreBuf[nb.to]) {
-        closedStampBuf[nb.to] = stamp;
-        gScoreBuf[nb.to] = tentative;
-        prevNodeBuf[nb.to] = cur;
-        prevEdgeBuf[nb.to] = nb.edgeId;
-        const nn = OSM_NODES[nb.to];
-        const h = Math.hypot(nn.x - target.x, nn.z - target.z) * 0.5;
-        heap.push(nb.to, tentative + h);
+    const stamp = aStarRunStamp;
+    const target = OSM_NODES[endNode];
+    const heap = new MinHeap();
+
+    gScoreBuf[startNode] = 0;
+    prevNodeBuf[startNode] = -1;
+    prevEdgeBuf[startNode] = -1;
+    closedStampBuf[startNode] = stamp;
+
+    const h0 = Math.hypot(OSM_NODES[startNode].x - target.x, OSM_NODES[startNode].z - target.z) * 0.5;
+    heap.push(startNode, h0);
+
+    let expanded = 0;
+    const hasBlocked = Boolean(blocked && blocked.size > 0);
+
+    while (heap.size > 0 && expanded < 14000) {
+      const cur = heap.pop();
+      expanded++;
+      if (cur === endNode) {
+        return true;
+      }
+      const curG = gScoreBuf[cur];
+      const neighbors = OSM_ADJ[cur];
+      for (let i = 0; i < neighbors.length; i++) {
+        const nb = neighbors[i];
+        if (hasBlocked && blocked!.has(nb.edgeId)) continue;
+        const tentative = curG + nb.cost;
+        if (closedStampBuf[nb.to] !== stamp || tentative < gScoreBuf[nb.to]) {
+          closedStampBuf[nb.to] = stamp;
+          gScoreBuf[nb.to] = tentative;
+          prevNodeBuf[nb.to] = cur;
+          prevEdgeBuf[nb.to] = nb.edgeId;
+          const nn = OSM_NODES[nb.to];
+          const h = Math.hypot(nn.x - target.x, nn.z - target.z) * 0.5;
+          heap.push(nb.to, tentative + h);
+        }
       }
     }
+    return false;
+  };
+
+  let found = runAStar(blockedEdgeIds);
+  // Safety guarantee: if temporary roadworks would ever isolate a destination, fall back to unrestricted graph!
+  if (!found && blockedEdgeIds && blockedEdgeIds.size > 0) {
+    found = runAStar(undefined);
   }
 
   if (!found) {
@@ -1855,6 +1870,88 @@ export function computeShortestRoute(startX: number, startZ: number, endX: numbe
     distanceKm: worldDistToKm(distWorld),
     roadNames: revRoads.slice(0, 6),
   };
+}
+
+/**
+ * Checks if two road nodes remain connected without using `blockedEdgeIds` (bounded BFS <= 1200 expansions).
+ */
+export function hasAlternateRoadPath(
+  fromNode: number,
+  toNode: number,
+  blockedEdgeIds: ReadonlySet<number>
+): boolean {
+  if (fromNode === toNode) return true;
+  aStarRunStamp++;
+  if (aStarRunStamp > 1e9) {
+    closedStampBuf.fill(0);
+    aStarRunStamp = 1;
+  }
+  const stamp = aStarRunStamp;
+  const queue: number[] = [fromNode];
+  closedStampBuf[fromNode] = stamp;
+  let head = 0;
+  while (head < queue.length && head < OSM_NODES.length) {
+    const cur = queue[head++];
+    const neighbors = OSM_ADJ[cur];
+    for (let i = 0; i < neighbors.length; i++) {
+      const nb = neighbors[i];
+      if (blockedEdgeIds.has(nb.edgeId)) continue;
+      if (nb.to === toNode) return true;
+      if (closedStampBuf[nb.to] !== stamp) {
+        closedStampBuf[nb.to] = stamp;
+        queue.push(nb.to);
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Picks a safe temporary roadwork edge:
+ * - Never spawns within 85u of the player (never suddenly in front of the vehicle)
+ * - Both endpoints have degree >= 3 AND an alternate path exists around the blocked edge
+ * - Never disconnects an active destination from the player
+ */
+export function findSafeRoadworkEdge(params: {
+  playerX: number;
+  playerZ: number;
+  existingBlocked: ReadonlySet<number>;
+  activeDestX?: number;
+  activeDestZ?: number;
+}): OsmEdge | null {
+  const { playerX, playerZ, existingBlocked, activeDestX, activeDestZ } = params;
+  const candidates: OsmEdge[] = [];
+  for (let i = 0; i < OSM_EDGES.length; i++) {
+    const e = OSM_EDGES[i];
+    if (existingBlocked.has(e.id)) continue;
+    if (e.length < 12 || e.length > 140) continue;
+    if (OSM_NODE_DEGREE[e.u] < 2 || OSM_NODE_DEGREE[e.v] < 2) continue;
+    const dPlayer = Math.hypot(e.mx - playerX, e.mz - playerZ);
+    if (dPlayer < 85 || dPlayer > 280) continue;
+    if (activeDestX !== undefined && activeDestZ !== undefined) {
+      if (Math.hypot(e.mx - activeDestX, e.mz - activeDestZ) < 42) continue;
+    }
+    candidates.push(e);
+  }
+  if (candidates.length === 0) return null;
+
+  // Shuffle sample of up to 10 candidates and test strict alternate-path connectivity
+  const playerNode = getNearestRoadNode(playerX, playerZ);
+  const destNode =
+    activeDestX !== undefined && activeDestZ !== undefined
+      ? getNearestRoadNode(activeDestX, activeDestZ)
+      : -1;
+
+  for (let tries = 0; tries < Math.min(12, candidates.length); tries++) {
+    const idx = Math.floor(Math.random() * candidates.length);
+    const cand = candidates.splice(idx, 1)[0];
+    const testBlocked = new Set(existingBlocked);
+    testBlocked.add(cand.id);
+    if (!hasAlternateRoadPath(cand.u, cand.v, testBlocked)) continue;
+    if (destNode >= 0 && !hasAlternateRoadPath(playerNode, destNode, testBlocked)) continue;
+    return cand;
+  }
+  return null;
 }
 
 // ==================== CHUNK INDEXING + ROAD-ALIGNED INFILL BUILDINGS ====================

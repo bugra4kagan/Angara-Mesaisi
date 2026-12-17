@@ -16,6 +16,7 @@ import {
   WORLD_MIN_Z,
   computeShortestRoute,
   constrainPointToDrivableRoad,
+  findSafeRoadworkEdge,
   formatDistrictText,
   generateSidewalkAnchors,
   getBuildingsNear,
@@ -67,8 +68,30 @@ import {
   hydrateBossState,
 } from '../data/bossProgression';
 import {
+  AMBIENT_CITY_NOTICES,
+  CAR_WASHES,
+  FUEL_STATIONS,
+  LIVING_DISTRICT_EVENTS,
+  clampPercent,
+  computeCarWashQuote,
+  computeCleanlinessLoss,
+  computeFuelStepDrain,
+  computeMaintenanceServiceQuote,
+  computeMaintenanceWear,
+  computeRefuelQuote,
+  evaluateCleanlinessPassengerEffect,
+  getMaintenancePerformanceImpact,
+  getTimeOfDayActivity,
+  getVehicleCleanliness,
+  getVehicleFuel,
+  getVehicleMaintenance,
+  getWeatherCityEffect,
+} from '../data/livingCity';
+import {
   ActiveRide,
+  ActiveRoadwork,
   BossCareerState,
+  CarWashDef,
   CareerMode,
   CustomNavTarget,
   DialogueChoice,
@@ -182,6 +205,7 @@ export interface SimulationCallbacks {
   onLandmarkDiscovered?: (landmark: LandmarkDef, isNew: boolean) => void;
   onMinimapTick?: (elapsedSec: number) => void;
   onVehicleBreakdown?: (vehicle: VehicleDef, damagePct: number) => void;
+  onFuelEmpty?: (vehicle: VehicleDef) => void;
 }
 
 const TRAFFIC_COLORS = [
@@ -289,6 +313,7 @@ const ROAD_EVENTS: Array<Omit<RoadEventState, 'endsAt'>> = [
     demandBoost: 0.36,
     fareBoost: 1.25,
   },
+  ...LIVING_DISTRICT_EVENTS,
 ];
 
 const TAG_DEMAND_ZONE_POOL: Array<{ district: DistrictId; reason: string; mult: number; bonus: number }> = [
@@ -398,8 +423,16 @@ export class GameSimulation {
   private ridesSinceDispute = 3;
   private lastPoliceAssistSec = -300;
   private breakdownPromptOpen = false;
+  private fuelEmptyPromptOpen = false;
+  private lowFuelWarnLevel: 0 | 10 | 20 = 0;
+  private lastMaintWarnVehicle = '';
   private shiftAccidents = 0;
   private lastAccidentCountSec = -10;
+  private activeRoadworks: ActiveRoadwork[] = [];
+  private nextRoadworkSec = 38;
+  private nextAmbientNoticeSec = 64;
+  private lastTimePhaseId = '';
+  private lastServiceAutoSaveSec = 0;
 
   // Player vehicle physics (spawns on real Atatürk Bulvarı, Kızılay Meydanı!)
   playerX = KIZILAY_START_POS.x;
@@ -654,8 +687,14 @@ export class GameSimulation {
       });
     }
 
-    const shuffled = [...TAG_DEMAND_ZONE_POOL].sort(() => Math.random() - 0.5);
-    for (const item of shuffled) {
+    const timeAct = getTimeOfDayActivity(this.timeMinutes);
+    const preferredOrder = [...TAG_DEMAND_ZONE_POOL].sort((a, b) => {
+      const aHot = timeAct.hotDistricts.includes(a.district) ? 1 : 0;
+      const bHot = timeAct.hotDistricts.includes(b.district) ? 1 : 0;
+      if (aHot !== bHot) return bHot - aHot;
+      return Math.random() - 0.5;
+    });
+    for (const item of preferredOrder) {
       if (picked.length >= 3) break;
       if (used.has(item.district)) continue;
       used.add(item.district);
@@ -939,8 +978,9 @@ export class GameSimulation {
       }
     }
 
-    // Compute fresh offline A* shortest road path on the real Ankara OSM road graph!
-    const route = computeShortestRoute(this.playerX, this.playerZ, targetX, targetZ);
+    // Compute fresh offline A* shortest road path on the real Ankara OSM road graph (routing around active roadworks)!
+    const blockedIds = this.getBlockedRoadworkEdgeIds();
+    const route = computeShortestRoute(this.playerX, this.playerZ, targetX, targetZ, blockedIds);
     this.activeRoute = route.points;
     this.lastRouteCalcSec = this.elapsedSec;
     this.lastRouteDestKey = destKey;
@@ -967,11 +1007,167 @@ export class GameSimulation {
   private recordExpense(kind: keyof ExpenseLedger, amount: number, label: string, color = '#ffcf70'): void {
     if (amount <= 0) return;
     this.profile.money -= amount;
-    this.sessionExpenses[kind] += amount;
-    this.profile.totalExpenses[kind] += amount;
+    this.sessionExpenses[kind] = (this.sessionExpenses[kind] ?? 0) + amount;
+    this.profile.totalExpenses[kind] = (this.profile.totalExpenses[kind] ?? 0) + amount;
     this.emitFloat(`${label} -₺${amount}`, this.playerX, this.playerZ, color);
     this.persistShiftSnapshot();
     this.callbacks.onProfileChanged(this.profile);
+  }
+
+  getActiveRoadworks(): ActiveRoadwork[] {
+    return this.activeRoadworks;
+  }
+
+  private getBlockedRoadworkEdgeIds(): Set<number> {
+    const out = new Set<number>();
+    for (let i = 0; i < this.activeRoadworks.length; i++) {
+      out.add(this.activeRoadworks[i].edgeId);
+    }
+    return out;
+  }
+
+  refuelActiveVehicle(
+    mode: 'partial_25' | 'partial_50' | 'full' | 'roadside_paid' | 'roadside_free',
+    pricePerPct = 0.62
+  ): { ok: boolean; cost: number; newFuel: number; message: string } {
+    const veh = this.getActiveVehicle();
+    const boss = this.getBossState();
+    if (!boss.vehicleFuel) boss.vehicleFuel = {};
+    const curFuel = getVehicleFuel(boss, veh.id);
+    const quote = computeRefuelQuote(veh, curFuel, mode, pricePerPct);
+    if (quote.addedPct <= 0.4) {
+      this.fuelEmptyPromptOpen = false;
+      this.paused = false;
+      return { ok: true, cost: 0, newFuel: curFuel, message: 'Depo zaten dolu!' };
+    }
+    if (mode !== 'roadside_free' && this.profile.money < quote.cost) {
+      return {
+        ok: false,
+        cost: quote.cost,
+        newFuel: curFuel,
+        message: `Yetersiz bakiye (₺${quote.cost} gerekir). Ücretsiz Acil Yakıt Desteği ile istasyona ulaşabilirsin.`,
+      };
+    }
+    if (quote.cost > 0) {
+      sound.playCash();
+      this.recordExpense('fuel', quote.cost, mode === 'roadside_paid' ? 'Yol Yardım Yakıt' : 'Akaryakıt', '#f87171');
+    } else {
+      sound.playClick();
+    }
+    boss.vehicleFuel[veh.id] = quote.targetFuel;
+    if (quote.targetFuel > 22) this.lowFuelWarnLevel = 0;
+    else if (quote.targetFuel > 11) this.lowFuelWarnLevel = 20;
+    this.fuelEmptyPromptOpen = false;
+    this.paused = false;
+    saveProfile(this.profile);
+    this.callbacks.onProfileChanged(this.profile);
+    this.pushHudSnapshot();
+    const msg =
+      mode === 'roadside_free'
+        ? `⛽ Ücretsiz Acil Yakıt Desteği geldi (%${Math.round(quote.targetFuel)}). En yakın istasyona uğra!`
+        : mode === 'roadside_paid'
+        ? `⛽ Mobil yakıt takviyesi tamamlandı (-₺${quote.cost}, Depo: %${Math.round(quote.targetFuel)}).`
+        : `⛽ Yakıt alındı (-₺${quote.cost})! Depo: %${Math.round(quote.targetFuel)}.`;
+    this.callbacks.onToast(msg, 'green');
+    return { ok: true, cost: quote.cost, newFuel: quote.targetFuel, message: msg };
+  }
+
+  serviceActiveVehicleMaintenance(
+    mode: 'partial' | 'full',
+    discountPct = 0
+  ): { ok: boolean; cost: number; newMaintenance: number; message: string } {
+    const veh = this.getActiveVehicle();
+    const boss = this.getBossState();
+    if (!boss.vehicleMaintenance) boss.vehicleMaintenance = {};
+    const curMaint = getVehicleMaintenance(boss, veh.id);
+    const quote = computeMaintenanceServiceQuote(veh, curMaint, mode, discountPct);
+    if (quote.cost <= 0) {
+      return { ok: true, cost: 0, newMaintenance: curMaint, message: 'Aracın mekanik bakımı zaten çok iyi!' };
+    }
+    if (this.profile.money < quote.cost) {
+      return {
+        ok: false,
+        cost: quote.cost,
+        newMaintenance: curMaint,
+        message: `Yetersiz bakiye (₺${quote.cost} gerekir).`,
+      };
+    }
+    sound.playCash();
+    this.recordExpense('maintenance', quote.cost, 'Periyodik Bakım', '#ffd070');
+    boss.vehicleMaintenance[veh.id] = quote.targetMaintenance;
+    if (this.lastMaintWarnVehicle === veh.id && quote.targetMaintenance >= 50) {
+      this.lastMaintWarnVehicle = '';
+    }
+    saveProfile(this.profile);
+    this.callbacks.onProfileChanged(this.profile);
+    this.pushHudSnapshot();
+    const msg =
+      mode === 'full'
+        ? `🛠️ Tam periyodik bakım tamamlandı (-₺${quote.cost})! Motor performansı %100.`
+        : `🛠️ Kısmi bakım yapıldı (-₺${quote.cost})! Yeni bakım durumu: %${Math.round(quote.targetMaintenance)}.`;
+    this.callbacks.onToast(msg, 'green');
+    return { ok: true, cost: quote.cost, newMaintenance: quote.targetMaintenance, message: msg };
+  }
+
+  washActiveVehicle(
+    mode: 'standard' | 'full',
+    wash?: CarWashDef | null
+  ): { ok: boolean; cost: number; newCleanliness: number; message: string } {
+    const veh = this.getActiveVehicle();
+    const boss = this.getBossState();
+    if (!boss.vehicleCleanliness) boss.vehicleCleanliness = {};
+    const curClean = getVehicleCleanliness(boss, veh.id);
+    const quote = computeCarWashQuote(veh, curClean, mode, wash);
+    if (quote.cost <= 0) {
+      return { ok: true, cost: 0, newCleanliness: curClean, message: 'Araç zaten pırıl pırıl!' };
+    }
+    if (this.profile.money < quote.cost) {
+      return {
+        ok: false,
+        cost: quote.cost,
+        newCleanliness: curClean,
+        message: `Yetersiz bakiye (₺${quote.cost} gerekir).`,
+      };
+    }
+    sound.playCash();
+    this.recordExpense('carWash', quote.cost, 'Oto Yıkama', '#38bdf8');
+    boss.vehicleCleanliness[veh.id] = quote.targetCleanliness;
+    saveProfile(this.profile);
+    this.callbacks.onProfileChanged(this.profile);
+    this.pushHudSnapshot();
+    const msg =
+      mode === 'full'
+        ? `🚿 Detaylı oto kuaför tamamlandı (-₺${quote.cost})! Araç pırıl pırıl (%100).`
+        : `🚿 Köpüklü dış yıkama tamamlandı (-₺${quote.cost})! Temizlik: %${Math.round(quote.targetCleanliness)}.`;
+    this.callbacks.onToast(msg, 'green');
+    return { ok: true, cost: quote.cost, newCleanliness: quote.targetCleanliness, message: msg };
+  }
+
+  navigateToNearestService(kind: 'fuel' | 'wash' | 'repair'): void {
+    const list =
+      kind === 'fuel'
+        ? FUEL_STATIONS.map((f) => ({ label: `⛽ ${f.name}`, x: f.x, z: f.z, district: f.district }))
+        : kind === 'wash'
+        ? CAR_WASHES.map((w) => ({ label: `🚿 ${w.name}`, x: w.x, z: w.z, district: w.district }))
+        : REPAIR_SHOPS.map((s) => ({ label: `🔧 ${s.name}`, x: s.x, z: s.z, district: s.district }));
+    let best = list[0];
+    let bestD = Infinity;
+    for (const item of list) {
+      const d = Math.hypot(item.x - this.playerX, item.z - this.playerZ);
+      if (d < bestD) {
+        bestD = d;
+        best = item;
+      }
+    }
+    if (!best) return;
+    const seg = getNearestRoadSegment(best.x, best.z);
+    this.setCustomNavTarget({
+      label: best.label,
+      x: seg.projX,
+      z: seg.projZ,
+      districtId: best.district,
+    });
+    this.callbacks.onToast(`GPS rota ayarlandı: ${best.label}`, 'gold');
   }
 
   startSession(career: CareerMode, sessionMode: SessionMode, difficulty: Difficulty, skipInitialSave = false): void {
@@ -1012,6 +1208,13 @@ export class GameSimulation {
     this.lastStandFeeHour = 5;
     this.lastBusinessHour = Math.floor(this.timeMinutes / 60);
     this.lastMaintenanceDist = 0;
+    this.fuelDistanceAccum = 0;
+    this.fuelEmptyPromptOpen = false;
+    this.lowFuelWarnLevel = 0;
+    this.activeRoadworks = [];
+    this.nextRoadworkSec = this.elapsedSec + 32;
+    this.nextAmbientNoticeSec = this.elapsedSec + 55;
+    this.lastTimePhaseId = getTimeOfDayActivity(this.timeMinutes).id;
     this.ridesSinceDispute = 3;
     this.breakdownPromptOpen = false;
     this.shiftAccidents = 0;
@@ -1971,6 +2174,15 @@ export class GameSimulation {
     const reqSeed = arch.name.length * 13 + Math.round(ride.distanceKm * 10) + this.tripsCompleted * 7;
 
     if (options?.autoGreeting) {
+      // Apply vehicle cleanliness effect on passenger satisfaction & occasional authentic Turkish remark!
+      const cleanPct = getVehicleCleanliness(this.getBossState(), this.getActiveVehicle().id);
+      const cleanFx = evaluateCleanlinessPassengerEffect(cleanPct);
+      if (cleanFx.satisfactionDelta !== 0) {
+        ride.satisfaction = Math.max(20, Math.min(100, ride.satisfaction + cleanFx.satisfactionDelta));
+      }
+      const cleanRemark =
+        cleanFx.comment && Math.abs(reqSeed) % 10 < 5 ? ` ${cleanFx.comment}` : '';
+
       const rawWelcome =
         options.initialGreetingText ||
         formatDistrictText(
@@ -1978,7 +2190,9 @@ export class GameSimulation {
           ride.dropoffDistrict
         );
       const memory = this.profile.conversationMemory[arch.id];
-      const baseLine = buildReturningGreeting(arch, memory, rawWelcome, this.getEffectiveDriverAge());
+      const baseLine = `${buildReturningGreeting(arch, memory, rawWelcome, this.getEffectiveDriverAge())}${cleanRemark}`;
+      const wxComfortBoost = getWeatherCityEffect(this.weather).comfortRequestBoost;
+      const comfortThreshold = Math.min(9, Math.round(7 + wxComfortBoost * 8));
       const eventOpener =
         !activeStory && ride.missionKind && ride.missionKind !== 'standard'
           ? buildEventRideOpener(ride.missionKind, arch, {
@@ -2018,7 +2232,7 @@ export class GameSimulation {
           memory,
         });
         ride.pendingQuestionTopic = eventOpener.topic;
-      } else if (!activeStory && !ride.passengerRequest && Math.abs(reqSeed) % 10 < 7) {
+      } else if (!activeStory && !ride.passengerRequest && Math.abs(reqSeed) % 10 < comfortThreshold) {
         const req = this.attachOrganicPassengerRequest(ride, arch, reqSeed);
         initialText = `${baseLine} ${req.promptText}`;
         initialChoices = req.choices;
@@ -2727,6 +2941,8 @@ export class GameSimulation {
         customization: this.profile.customization,
         customPlate: getEffectiveVehiclePlate(activeVehRender, bossRender, this.profile.customization),
         vehicleDamage: getVehicleDamage(bossRender, activeVehRender.id),
+        vehicleCleanliness: getVehicleCleanliness(bossRender, activeVehRender.id),
+        roadworks: this.activeRoadworks,
         cameraSettings: this.profile.camera,
         trafficCars: this.trafficCars,
         pedestrians: this.pedestrians,
@@ -2841,8 +3057,9 @@ export class GameSimulation {
     // 9. Rival Taxi Encounters
     this.updateRivalEncounter(dt);
 
-    // 10. Road Events
+    // 10. Road Events & Temporary Roadworks
     this.updateRoadEvents();
+    this.updateRoadworks();
   }
 
   private updatePlayerMovement(dt: number): void {
@@ -2943,9 +3160,23 @@ export class GameSimulation {
     const throttleRate = throttle < 0 ? 11.5 : 6.4;
     this.smoothThrottle += (throttle - this.smoothThrottle) * (1 - Math.exp(-throttleRate * dt));
 
+    const bossDrive = this.getBossState();
+    const curFuelDrive = getVehicleFuel(bossDrive, veh.id);
+    const curMaintDrive = getVehicleMaintenance(bossDrive, veh.id);
+    const maintImpact = getMaintenancePerformanceImpact(curMaintDrive);
+
+    // If tank is empty (0%), safely cut throttle and decelerate to a clean stop
+    if (curFuelDrive <= 0.05) {
+      throttle = 0;
+      if (this.nitroActive) {
+        this.nitroActive = false;
+        this.nitroTimeLeft = 0;
+      }
+    }
+
     const normalMaxSpd = computeVehicleNormalMaxSpeed(veh);
     const maxSpd = normalMaxSpd * (this.nitroActive ? NITRO_SPEED_BOOST : 1.0);
-    const accelRate = veh.accel * 0.82 * (this.nitroActive ? NITRO_SPEED_BOOST : 1.0);
+    const accelRate = veh.accel * 0.82 * maintImpact.accelMult * (this.nitroActive ? NITRO_SPEED_BOOST : 1.0);
 
     if (throttle > 0.02) {
       this.brakeHoldTimer = 0;
@@ -3103,27 +3334,66 @@ export class GameSimulation {
 
     const moved = Math.hypot(this.playerX - prevX, this.playerZ - prevZ);
 
-    // Rebalanced fuel consumption (-40% cost so both Taxi and TAG shifts remain comfortably profitable!)
-    this.fuelDistanceAccum += moved;
-    const baseFuelDist = this.difficulty === 'easy' ? 155 : this.difficulty === 'hard' ? 115 : 135;
-    const fuelThreshold = this.career === 'tag' ? baseFuelDist * 1.15 : baseFuelDist;
-    if (this.fuelDistanceAccum >= fuelThreshold) {
-      this.fuelDistanceAccum = 0;
-      const fuelCost = this.career === 'taxi' ? 6 : 5;
-      this.recordExpense('fuel', fuelCost, 'Yakıt', '#ffffff');
+    // Persistent per-vehicle Fuel (0..100%), Mechanical Maintenance (0..100%), and Cleanliness (0..100%)
+    if (!bossDrive.vehicleFuel) bossDrive.vehicleFuel = {};
+    if (!bossDrive.vehicleMaintenance) bossDrive.vehicleMaintenance = {};
+    if (!bossDrive.vehicleCleanliness) bossDrive.vehicleCleanliness = {};
+
+    const fuelDrain = computeFuelStepDrain({
+      vehicle: veh,
+      movedWorldUnits: moved,
+      dt,
+      throttle,
+      nitroActive: this.nitroActive,
+      maintenancePct: curMaintDrive,
+    });
+    const nextFuel = clampPercent(curFuelDrive - fuelDrain, 100);
+    bossDrive.vehicleFuel[veh.id] = nextFuel;
+
+    if (nextFuel > 24) {
+      this.lowFuelWarnLevel = 0;
+    } else if (nextFuel <= 10 && nextFuel > 0.05 && this.lowFuelWarnLevel !== 10) {
+      this.lowFuelWarnLevel = 10;
+      this.callbacks.onToast('⛽ Yakıt %10! En yakın akaryakıt istasyonuna uğra.', 'red');
+    } else if (nextFuel <= 20 && nextFuel > 10 && this.lowFuelWarnLevel === 0) {
+      this.lowFuelWarnLevel = 20;
+      this.callbacks.onToast('⛽ Yakıt %20 seviyesine düştü — haritadan en yakın istasyona bakabilirsin.', 'gold');
     }
 
-    // Rebalanced periodic vehicle maintenance scaled by vehicle class + gentle gradual wear
-    this.lastMaintenanceDist += moved;
-    const maintDist = this.career === 'taxi' ? 430 : 510;
-    if (this.lastMaintenanceDist >= maintDist) {
-      this.lastMaintenanceDist = 0;
-      const baseMaint = this.career === 'taxi' ? 10 : 7;
-      const classFactor = Math.max(0.85, Math.min(2.1, (veh.maintenancePerKm ?? 5) / 5));
-      const maintCost = Math.round(baseMaint * classFactor);
-      this.recordExpense('maintenance', maintCost, 'Bakım', '#ffd070');
-      this.applyVehicleDamage(1.5, false);
-      this.callbacks.onToast(`Araç periyodik bakımı yapıldı (-₺${maintCost}).`, 'dark');
+    if (nextFuel <= 0.05 && !this.fuelEmptyPromptOpen) {
+      this.fuelEmptyPromptOpen = true;
+      this.playerSpeed = 0;
+      this.clearInputs();
+      this.paused = true;
+      saveProfile(this.profile);
+      this.callbacks.onProfileChanged(this.profile);
+      this.callbacks.onToast('⛽ Yakıt bitti! Araç güvenle durdu — yol yardım çağrılıyor.', 'red');
+      this.callbacks.onFuelEmpty?.(veh);
+    }
+
+    // Gradual mechanical maintenance wear (separate from collision damage!)
+    const maintWear = computeMaintenanceWear({
+      vehicle: veh,
+      movedWorldUnits: moved,
+      nitroActive: this.nitroActive,
+      weather: this.weather,
+    });
+    const nextMaint = clampPercent(curMaintDrive - maintWear, 100);
+    bossDrive.vehicleMaintenance[veh.id] = nextMaint;
+    if (nextMaint <= 35 && this.lastMaintWarnVehicle !== veh.id) {
+      this.lastMaintWarnVehicle = veh.id;
+      this.callbacks.onToast('🛠️ Araç bakımı %35 altına düştü! Servis veya OSTİM’de bakım yaptır.', 'gold');
+    }
+
+    // Gradual cleanliness loss (accelerated in rain and snow!)
+    const curCleanDrive = getVehicleCleanliness(bossDrive, veh.id);
+    const cleanLoss = computeCleanlinessLoss({ movedWorldUnits: moved, dt, weather: this.weather });
+    bossDrive.vehicleCleanliness[veh.id] = clampPercent(curCleanDrive - cleanLoss, 100);
+
+    // Throttled silent persistence of vehicle meters every ~12s while driving
+    if (moved > 0.01 && this.elapsedSec - this.lastServiceAutoSaveSec > 12) {
+      this.lastServiceAutoSaveSec = this.elapsedSec;
+      saveProfile(this.profile);
     }
 
     const isBraking = throttle < -0.05 && this.playerSpeed > 1.2;
@@ -3695,8 +3965,9 @@ export class GameSimulation {
         }
       }
 
-      // 4. Natural progressive target speed with generous spacing (prevents tailgating & intersection jams!)
-      let targetSpd = car.maxSpeed * car.yieldBoost;
+      // 4. Natural progressive target speed with weather caution (snow/fog) & generous spacing
+      const weatherSpdMult = getWeatherCityEffect(this.weather).trafficSpeedMult;
+      let targetSpd = car.maxSpeed * car.yieldBoost * weatherSpdMult;
       if (redLightStop) {
         targetSpd = 0;
       } else if (minAheadGap < 24.5) {
@@ -3747,6 +4018,11 @@ export class GameSimulation {
           const clsBonus = OSM_EDGES[cand.edgeId].clsCode * 0.14;
           // Strongly prefer open branches with fewer vehicles to prevent intersection congestion!
           let branchCrowding = 0;
+          for (let rwIdx = 0; rwIdx < this.activeRoadworks.length; rwIdx++) {
+            if (this.activeRoadworks[rwIdx].edgeId === cand.edgeId) {
+              branchCrowding += 9.5;
+            }
+          }
           for (let j = 0; j < this.trafficCars.length; j++) {
             const o = this.trafficCars[j];
             if (o.id !== car.id && (o.edgeId === cand.edgeId || o.toNode === cand.to)) {
@@ -3990,12 +4266,17 @@ export class GameSimulation {
         dropAnchor = pool[Math.floor(Math.random() * pool.length)];
         dropoffDistrict = dropAnchor.district;
       } else {
+        const timeAct = getTimeOfDayActivity(this.timeMinutes);
+        const hotDrops = timeAct.hotDistricts.filter((d) => d !== anchor.district);
         const dropChoices = arch.preferredDropoffs.filter((d) => d !== anchor.district);
         const allOther = ANKARA_DISTRICTS.filter((d) => d.id !== anchor.district);
-        dropoffDistrict =
-          dropChoices.length > 0 && Math.random() < 0.72
-            ? dropChoices[Math.floor(Math.random() * dropChoices.length)]
-            : allOther[Math.floor(Math.random() * allOther.length)].id;
+        if (hotDrops.length > 0 && Math.random() < 0.36) {
+          dropoffDistrict = hotDrops[Math.floor(Math.random() * hotDrops.length)];
+        } else if (dropChoices.length > 0 && Math.random() < 0.72) {
+          dropoffDistrict = dropChoices[Math.floor(Math.random() * dropChoices.length)];
+        } else {
+          dropoffDistrict = allOther[Math.floor(Math.random() * allOther.length)].id;
+        }
 
         const dropAnchors = this.anchors.filter((a) => a.district === dropoffDistrict);
         dropAnchor = dropAnchors[Math.floor(Math.random() * dropAnchors.length)] ?? this.anchors[0];
@@ -4006,7 +4287,8 @@ export class GameSimulation {
     const distanceKm = Math.max(0.8, worldDistToKm(worldDist));
     const distDef = getDistrictById(dropoffDistrict);
     const eventMult = this.activeEvent ? this.activeEvent.fareBoost : 1;
-    const rushMult = this.isRushHour() ? 1.18 : 1;
+    const timeActFare = getTimeOfDayActivity(this.timeMinutes);
+    const rushMult = Math.max(this.isRushHour() ? 1.12 : 1, timeActFare.fareMult);
     const weatherMult =
       this.weather === 'snow_heavy'
         ? 1.24
@@ -6015,12 +6297,10 @@ export class GameSimulation {
   }
 
   private getTrafficLabel(): string {
-    const hr = (this.timeMinutes % 1440) / 60;
-    if (hr < 6.0 || hr >= 22.0) return 'gece';
-    if (hr >= 6.0 && hr <= 9.5) return 'yoğun';
-    if (hr >= 17.0 && hr <= 20.5) return 'yoğun';
-    if (this.activeEvent && this.activeEvent.trafficBoost >= 0.3) return 'yoğun';
-    return 'akıcı';
+    const act = getTimeOfDayActivity(this.timeMinutes);
+    if (this.weather === 'snow_heavy' || this.weather === 'fog') return 'temkinli';
+    if (this.activeEvent && this.activeEvent.trafficBoost >= 0.25) return 'yoğun';
+    return act.shortLabel;
   }
 
   private getBossState(): BossCareerState {
@@ -6090,24 +6370,18 @@ export class GameSimulation {
       }
     }
 
-    // Balanced lively Ankara NPC traffic (13/18/22 vehicles) across all hours — smooth flow with zero congestion!
+    // Living Ankara 7-window dynamic day/night traffic & regional demand transitions (Taxi & TAG parity!)
     const baseTraffic = this.difficulty === 'easy' ? 13 : this.difficulty === 'hard' ? 22 : 18;
-    if (curHr === 6 && this.lastRushAnnounced !== 'morning') {
-      this.lastRushAnnounced = 'morning';
-      this.syncTrafficPool(baseTraffic + 1);
-      this.callbacks.onToast('Sabah mesaisi başladı, Ankara uyanıyor!', 'dark');
-    } else if (curHr === 10 && this.lastRushAnnounced !== 'midday') {
-      this.lastRushAnnounced = 'midday';
-      this.syncTrafficPool(baseTraffic);
-      this.callbacks.onToast('Öğle saatleri: Ankara bulvarları tertemiz!', 'dark');
-    } else if (curHr === 17 && this.lastRushAnnounced !== 'evening') {
-      this.lastRushAnnounced = 'evening';
-      this.syncTrafficPool(baseTraffic + 2);
-      this.callbacks.onToast('Akşam iş çıkışı: Ücretler ve çağrılar hareketlendi!', 'gold');
-    } else if (curHr === 21 && this.lastRushAnnounced !== 'night') {
-      this.lastRushAnnounced = 'night';
-      this.syncTrafficPool(Math.max(8, baseTraffic - 2));
-      this.callbacks.onToast('Ankara gecesi başladı! Tunalı, Bahçeli ve Esenboğa yolcuları hareketlendi.', 'dark');
+    const act = getTimeOfDayActivity(this.timeMinutes);
+    if (act.id !== this.lastTimePhaseId) {
+      this.lastTimePhaseId = act.id;
+      const desiredTraffic = Math.max(8, Math.min(25, baseTraffic + act.trafficDelta));
+      this.syncTrafficPool(desiredTraffic);
+      if (this.career === 'tag') {
+        this.refreshTagDemandZones(true);
+      }
+      const radioPrefix = this.career === 'taxi' ? '📻 Durak Telsizi: ' : '📱 TAG Bölge Raporu: ';
+      this.callbacks.onToast(`${radioPrefix}${act.label} başladı!`, act.demandMult >= 1.2 ? 'gold' : 'dark');
     }
   }
 
@@ -6116,16 +6390,81 @@ export class GameSimulation {
       this.activeEvent = null;
     }
     if (!this.activeEvent && this.elapsedSec >= this.nextEventSec) {
+      const hr = Math.floor((this.timeMinutes % 1440) / 60);
       const freshPool = ROAD_EVENTS.filter((e) => !this.recentEventIds.includes(e.id));
-      const pool = freshPool.length > 0 ? freshPool : ROAD_EVENTS;
+      const basePool = freshPool.length > 0 ? freshPool : ROAD_EVENTS;
+      const hourMatched = basePool.filter((e) => {
+        const pref = (e as { preferredHours?: [number, number] }).preferredHours;
+        return !pref || (hr >= pref[0] && hr <= pref[1]);
+      });
+      const pool = hourMatched.length > 0 ? hourMatched : basePool;
       const ev = pool[Math.floor(Math.random() * pool.length)];
       this.recentEventIds.push(ev.id);
-      if (this.recentEventIds.length > Math.min(4, ROAD_EVENTS.length - 1)) {
+      if (this.recentEventIds.length > Math.min(5, ROAD_EVENTS.length - 1)) {
         this.recentEventIds.shift();
       }
-      this.activeEvent = { ...ev, endsAt: this.elapsedSec + 58 };
-      this.nextEventSec = this.elapsedSec + 92;
-      this.callbacks.onToast(`${ev.title} ${ev.description}`, 'gold');
+      this.activeEvent = { ...ev, endsAt: this.elapsedSec + 62 };
+      this.nextEventSec = this.elapsedSec + 96;
+      if (this.career === 'tag') {
+        this.refreshTagDemandZones(true);
+      }
+      const prefix = this.career === 'taxi' ? '📻 ' : '📱 ';
+      this.callbacks.onToast(`${prefix}${ev.title} ${ev.description}`, 'gold');
+    }
+  }
+
+  private updateRoadworks(): void {
+    let changed = false;
+    for (let i = this.activeRoadworks.length - 1; i >= 0; i--) {
+      if (this.elapsedSec >= this.activeRoadworks[i].endsAt) {
+        const expired = this.activeRoadworks.splice(i, 1)[0];
+        changed = true;
+        this.callbacks.onToast(`✅ ${expired.roadName} yol çalışması tamamlandı, trafik açıldı.`, 'dark');
+      }
+    }
+
+    if (this.activeRoadworks.length < 2 && this.elapsedSec >= this.nextRoadworkSec) {
+      const dest = this.getCurrentDestinationVisual();
+      const cand = findSafeRoadworkEdge({
+        playerX: this.playerX,
+        playerZ: this.playerZ,
+        existingBlocked: this.getBlockedRoadworkEdgeIds(),
+        activeDestX: dest?.x,
+        activeDestZ: dest?.z,
+      });
+      if (cand) {
+        const dist = getDistrictAtPosition(cand.mx, cand.mz);
+        const rw: ActiveRoadwork = {
+          id: `rw_${this.nextEntityId++}`,
+          edgeId: cand.id,
+          x: cand.mx,
+          z: cand.mz,
+          angle: cand.angle,
+          roadName: cand.name || `${dist.shortName} Caddesi`,
+          district: dist.id,
+          label: 'Geçici Yol Çalışması',
+          kind: 'roadwork',
+          endsAt: this.elapsedSec + 80 + Math.random() * 25,
+        };
+        this.activeRoadworks.push(rw);
+        changed = true;
+        this.callbacks.onToast(`🚧 ${rw.roadName} (${dist.shortName}) geçici yol çalışması — GPS alternatif rota çiziyor.`, 'gold');
+      }
+      this.nextRoadworkSec = this.elapsedSec + 58 + Math.random() * 26;
+    }
+
+    if (changed) {
+      // Force GPS to immediately compute a clean detour around any newly blocked/unblocked edge
+      this.lastRouteDestKey = '';
+    }
+
+    // Occasional peaceful ambient Ankara city notices (bus stops, markets, district pulse)
+    if (this.elapsedSec >= this.nextAmbientNoticeSec && !this.dialogueActive) {
+      this.nextAmbientNoticeSec = this.elapsedSec + 78 + Math.random() * 34;
+      const pick = AMBIENT_CITY_NOTICES[Math.floor(Math.random() * AMBIENT_CITY_NOTICES.length)];
+      if (pick) {
+        this.callbacks.onToast(pick.text, 'dark');
+      }
     }
   }
 
@@ -6210,7 +6549,12 @@ export class GameSimulation {
     const activeVehHud = this.getActiveVehicle();
     const bossHud = this.getBossState();
     const curDamage = getVehicleDamage(bossHud, activeVehHud.id);
+    const curFuel = getVehicleFuel(bossHud, activeVehHud.id);
+    const curMaint = getVehicleMaintenance(bossHud, activeVehHud.id);
+    const curClean = getVehicleCleanliness(bossHud, activeVehHud.id);
     const nearShop = REPAIR_SHOPS.find((s) => Math.hypot(this.playerX - s.x, this.playerZ - s.z) <= 52) ?? null;
+    const nearFuel = FUEL_STATIONS.find((s) => Math.hypot(this.playerX - s.x, this.playerZ - s.z) <= 46) ?? null;
+    const nearWash = CAR_WASHES.find((s) => Math.hypot(this.playerX - s.x, this.playerZ - s.z) <= 46) ?? null;
     const estRepair = computeRepairCost(activeVehHud, curDamage, 'full', nearShop?.discountPct ?? 0).cost;
 
     const snap: GameHudSnapshot = {
@@ -6254,6 +6598,10 @@ export class GameSimulation {
       nextLevelXp: lvl.nextLevelXp,
       vehicleDamage: curDamage,
       vehicleHealth: Math.max(0, Math.round(100 - curDamage)),
+      vehicleFuel: curFuel,
+      vehicleMaintenance: curMaint,
+      vehicleCleanliness: curClean,
+      timePhaseLabel: getTimeOfDayActivity(this.timeMinutes).label,
       shiftAccidents: this.shiftAccidents,
       lifetimeAccidents: bossHud.lifetimeAccidents ?? 0,
       vehicleAccidents: getVehicleAccidents(bossHud, activeVehHud.id),
@@ -6261,6 +6609,19 @@ export class GameSimulation {
       nearRepairShop: nearShop
         ? { id: nearShop.id, name: nearShop.name, district: nearShop.district, discountPct: nearShop.discountPct }
         : null,
+      nearFuelStation: nearFuel
+        ? { id: nearFuel.id, name: nearFuel.name, district: nearFuel.district, pricePerPct: nearFuel.pricePerPct }
+        : null,
+      nearCarWash: nearWash
+        ? {
+            id: nearWash.id,
+            name: nearWash.name,
+            district: nearWash.district,
+            standardPrice: nearWash.standardPrice,
+            fullPrice: nearWash.fullPrice,
+          }
+        : null,
+      activeRoadworksCount: this.activeRoadworks.length,
     };
     this.callbacks.onHudUpdate(snap);
   }

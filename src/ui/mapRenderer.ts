@@ -11,6 +11,7 @@ import {
 } from '../data/ankaraMapData';
 import {
   ActiveRide,
+  ActiveRoadwork,
   CareerMode,
   CustomNavTarget,
   NavRoutePoint,
@@ -18,6 +19,8 @@ import {
   WaitingPassenger,
 } from '../types/game';
 import { REPAIR_SHOPS } from '../data/bossProgression';
+import { CAR_WASHES, FUEL_STATIONS } from '../data/livingCity';
+import { OSM_EDGES } from '../data/ankaraMapData';
 import type { OsmEdge, OsmPark, WorldBuilding } from '../data/ankaraMapData';
 
 export interface MapPropertyMarker {
@@ -49,6 +52,7 @@ export interface VectorMapRenderOptions {
   previewTarget?: CustomNavTarget | null;
   discoveredLandmarks: string[];
   ownedProperties?: MapPropertyMarker[];
+  roadworks?: ActiveRoadwork[];
   rival?: RivalEncounter | null;
   elapsedSec?: number;
   headingUp?: boolean;
@@ -999,6 +1003,162 @@ export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
         ctx.strokeText(lbl, sx, sy - 13);
         ctx.fillStyle = '#c2410c';
         ctx.fillText(lbl, sx, sy - 13);
+      }
+      ctx.restore();
+    }
+  }
+
+  // 7d. Ankara Fuel Stations (crisp red fuel pump badge!)
+  for (let i = 0; i < FUEL_STATIONS.length; i++) {
+    const fs = FUEL_STATIONS[i];
+    const sx = toScreenX(fs.x, fs.z);
+    const sy = toScreenY(fs.x, fs.z);
+    if (sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
+    const r = mode === 'minimap' ? 6.0 : 7.6;
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 1.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#dc2626';
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    // Crisp vector fuel pump silhouette
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-3.0, -3.4, 4.4, 6.6);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(-2.1, -2.5, 2.6, 2.2);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.moveTo(1.5, -1.6);
+    ctx.lineTo(3.2, -0.4);
+    ctx.lineTo(3.2, 2.6);
+    ctx.stroke();
+    ctx.restore();
+
+    if (mode === 'fullmap' && zoom >= 0.16) {
+      ctx.save();
+      ctx.font = 'italic 800 10.5px "Barlow Condensed", sans-serif';
+      const lbl = `⛽ ${fs.name}`;
+      const tw = ctx.measureText(lbl).width + 8;
+      if (tryReserveRect(sx, sy - 13, tw, 12)) {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+        ctx.strokeText(lbl, sx, sy - 13);
+        ctx.fillStyle = '#b91c1c';
+        ctx.fillText(lbl, sx, sy - 13);
+      }
+      ctx.restore();
+    }
+  }
+
+  // 7e. Ankara Car Washes (crisp sky-blue water droplet badge!)
+  for (let i = 0; i < CAR_WASHES.length; i++) {
+    const cw = CAR_WASHES[i];
+    const sx = toScreenX(cw.x, cw.z);
+    const sy = toScreenY(cw.x, cw.z);
+    if (sx < -20 || sx > W + 20 || sy < -20 || sy > H + 20) continue;
+    const r = mode === 'minimap' ? 5.8 : 7.4;
+
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(0, 0, r + 1.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0284c7';
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fill();
+    // Crisp droplet silhouette
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(0, -4.1);
+    ctx.bezierCurveTo(3.2, -0.5, 3.3, 3.6, 0, 3.8);
+    ctx.bezierCurveTo(-3.3, 3.6, -3.2, -0.5, 0, -4.1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    if (mode === 'fullmap' && zoom >= 0.17) {
+      ctx.save();
+      ctx.font = 'italic 800 10.5px "Barlow Condensed", sans-serif';
+      const lbl = `🚿 ${cw.name}`;
+      const tw = ctx.measureText(lbl).width + 8;
+      if (tryReserveRect(sx, sy - 13, tw, 12)) {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.95)';
+        ctx.strokeText(lbl, sx, sy - 13);
+        ctx.fillStyle = '#0369a1';
+        ctx.fillText(lbl, sx, sy - 13);
+      }
+      ctx.restore();
+    }
+  }
+
+  // 7f. Temporary Roadworks (dashed caution road highlight + amber warning triangle!)
+  const roadworks = opts.roadworks ?? [];
+  for (let i = 0; i < roadworks.length; i++) {
+    const rw = roadworks[i];
+    const edge = OSM_EDGES[rw.edgeId];
+    if (edge) {
+      const ax = toScreenX(edge.ax, edge.az);
+      const ay = toScreenY(edge.ax, edge.az);
+      const bx = toScreenX(edge.bx, edge.bz);
+      const by = toScreenY(edge.bx, edge.bz);
+      ctx.save();
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = mode === 'minimap' ? 5.5 : 7;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      ctx.moveTo(ax, ay);
+      ctx.lineTo(bx, by);
+      ctx.stroke();
+      ctx.restore();
+    }
+    const sx = toScreenX(rw.x, rw.z);
+    const sy = toScreenY(rw.x, rw.z);
+    if (sx < -24 || sx > W + 24 || sy < -24 || sy > H + 24) continue;
+    ctx.save();
+    ctx.translate(sx, sy);
+    ctx.beginPath();
+    ctx.moveTo(0, -8.5);
+    ctx.lineTo(8.2, 6.2);
+    ctx.lineTo(-8.2, 6.2);
+    ctx.closePath();
+    ctx.fillStyle = '#facc15';
+    ctx.fill();
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = '#dc2626';
+    ctx.stroke();
+    ctx.fillStyle = '#111622';
+    ctx.font = '900 9px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('!', 0, 1.5);
+    ctx.restore();
+
+    if (mode === 'fullmap') {
+      ctx.save();
+      ctx.font = 'italic 800 11px "Barlow Condensed", sans-serif';
+      const lbl = `🚧 ${rw.roadName} (Yol Çalışması)`;
+      const tw = ctx.measureText(lbl).width + 8;
+      if (tryReserveRect(sx, sy - 15, tw, 13)) {
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+        ctx.strokeText(lbl, sx, sy - 15);
+        ctx.fillStyle = '#c2410c';
+        ctx.fillText(lbl, sx, sy - 15);
       }
       ctx.restore();
     }

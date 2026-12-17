@@ -16,6 +16,12 @@ import {
   getVehicleDamage,
   hydrateBossState,
 } from './data/bossProgression';
+import {
+  CAR_WASHES,
+  getVehicleCleanliness,
+  getVehicleFuel,
+  getVehicleMaintenance,
+} from './data/livingCity';
 import type { MapPropertyMarker } from './ui/mapRenderer';
 import { sound } from './systems/audio';
 import { exitNativeApp, initNativeBridge, isNativeApp } from './systems/nativeBridge';
@@ -160,6 +166,7 @@ function bootstrap(): void {
       customNavTarget: sim.customNavTarget,
       discoveredLandmarks: profile.discoveredLandmarks,
       ownedProperties: getOwnedPropertiesForMap(),
+      roadworks: sim.getActiveRoadworks(),
       rival: sim.rival,
     });
   };
@@ -212,28 +219,84 @@ function bootstrap(): void {
     );
   };
 
+  const openFuelStationModal = (isEmpty = false) => {
+    if (!inGame) return;
+    const career = lastSessionConfig.career;
+    const veh = sim.getActiveVehicle();
+    const boss = hydrateBossState(career, profile.boss ?? profile.careers?.[career]?.boss);
+    const fuelPct = getVehicleFuel(boss, veh.id);
+    const st = latestHudSnap?.nearFuelStation ?? null;
+    modals.openFuelStationModal({
+      vehicle: veh,
+      fuelPct,
+      money: profile.money,
+      isEmpty,
+      stationName: st?.name,
+      pricePerPct: st?.pricePerPct,
+      onRefuel: (mode) => {
+        sim.refuelActiveVehicle(mode, st?.pricePerPct ?? 0.62);
+      },
+    });
+  };
+
+  const openCarWashModal = () => {
+    if (!inGame) return;
+    const career = lastSessionConfig.career;
+    const veh = sim.getActiveVehicle();
+    const boss = hydrateBossState(career, profile.boss ?? profile.careers?.[career]?.boss);
+    const cleanPct = getVehicleCleanliness(boss, veh.id);
+    const nearW = latestHudSnap?.nearCarWash ?? null;
+    const washDef = nearW ? CAR_WASHES.find((w) => w.id === nearW.id) ?? CAR_WASHES[0] : CAR_WASHES[0];
+    modals.openCarWashModal({
+      vehicle: veh,
+      cleanlinessPct: cleanPct,
+      money: profile.money,
+      wash: washDef,
+      onWash: (mode) => {
+        sim.washActiveVehicle(mode, washDef);
+      },
+    });
+  };
+
   const openVehicleConditionModal = () => {
     if (!inGame) return;
     const career = lastSessionConfig.career;
     const veh = sim.getActiveVehicle();
     const boss = hydrateBossState(career, profile.boss ?? profile.careers?.[career]?.boss);
     const dmg = getVehicleDamage(boss, veh.id);
+    const fuelPct = getVehicleFuel(boss, veh.id);
+    const maintPct = getVehicleMaintenance(boss, veh.id);
+    const cleanPct = getVehicleCleanliness(boss, veh.id);
     const shop = latestHudSnap?.nearRepairShop ?? null;
+    const nearFuel = latestHudSnap?.nearFuelStation ?? null;
+    const nearW = latestHudSnap?.nearCarWash ?? null;
+    const washDef = nearW ? CAR_WASHES.find((w) => w.id === nearW.id) ?? null : null;
     const plate = getEffectiveVehiclePlate(veh, boss, profile.customization);
     modals.openVehicleConditionPanel({
       career,
       vehicle: veh,
       plateText: plate.text,
       damagePct: dmg,
+      fuelPct,
+      maintenancePct: maintPct,
+      cleanlinessPct: cleanPct,
       shiftAccidents: sim.getShiftAccidents(),
       vehicleAccidents: getVehicleAccidents(boss, veh.id),
       lifetimeAccidents: boss.lifetimeAccidents ?? 0,
       money: profile.money,
       shopName: shop?.name,
       discountPct: shop?.discountPct ?? 0,
+      nearFuelStation: nearFuel,
+      nearCarWash: washDef,
       onRepair: (mode) => {
         sim.repairActiveVehicle(mode, shop?.discountPct ?? 0);
       },
+      onMaintain: (mode) => {
+        sim.serviceActiveVehicleMaintenance(mode, shop?.discountPct ?? 0);
+      },
+      onOpenFuel: () => openFuelStationModal(false),
+      onOpenWash: () => openCarWashModal(),
+      onNavigateService: (kind) => sim.navigateToNearestService(kind),
       onOpenStore: () => openStoreModal(),
     });
   };
@@ -299,6 +362,12 @@ function bootstrap(): void {
     },
     onOpenRepairShop: () => {
       openVehicleConditionModal();
+    },
+    onOpenFuelStation: () => {
+      openFuelStationModal(false);
+    },
+    onOpenCarWash: () => {
+      openCarWashModal();
     },
     onOpenVehicleCondition: () => {
       openVehicleConditionModal();
@@ -393,6 +462,7 @@ function bootstrap(): void {
       customNavTarget: sim.customNavTarget,
       discoveredLandmarks: profile.discoveredLandmarks,
       ownedProperties: getOwnedPropertiesForMap(),
+      roadworks: sim.getActiveRoadworks(),
       rival: sim.rival,
       elapsedSec,
     });
@@ -455,15 +525,35 @@ function bootstrap(): void {
     onVehicleBreakdown: (vehicle, damagePct) => {
       resetAllTouchAndInputs();
       const shop = latestHudSnap?.nearRepairShop ?? null;
+      const boss = hydrateBossState(lastSessionConfig.career, profile.boss ?? profile.careers?.[lastSessionConfig.career]?.boss);
       modals.openRepairShopModal({
         vehicle,
         damagePct,
+        maintenancePct: getVehicleMaintenance(boss, vehicle.id),
         money: profile.money,
         isBreakdown: true,
         shopName: shop?.name,
         discountPct: shop?.discountPct ?? 0,
         onRepair: (mode) => {
           sim.repairActiveVehicle(mode, shop?.discountPct ?? 0);
+        },
+        onMaintain: (mode) => {
+          sim.serviceActiveVehicleMaintenance(mode, shop?.discountPct ?? 0);
+        },
+      });
+    },
+    onFuelEmpty: (vehicle) => {
+      resetAllTouchAndInputs();
+      const st = latestHudSnap?.nearFuelStation ?? null;
+      modals.openFuelStationModal({
+        vehicle,
+        fuelPct: 0,
+        money: profile.money,
+        isEmpty: true,
+        stationName: st?.name,
+        pricePerPct: st?.pricePerPct,
+        onRefuel: (mode) => {
+          sim.refuelActiveVehicle(mode, st?.pricePerPct ?? 0.62);
         },
       });
     },

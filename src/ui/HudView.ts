@@ -4,6 +4,7 @@ import {
 } from '../data/ankaraMapData';
 import {
   ActiveRide,
+  ActiveRoadwork,
   CareerMode,
   CustomNavTarget,
   FloatingTextEvent,
@@ -30,6 +31,8 @@ export interface HudCallbacks {
   onAcceptRadioCall: () => void;
   onRejectRadioCall: () => void;
   onOpenRepairShop?: () => void;
+  onOpenFuelStation?: () => void;
+  onOpenCarWash?: () => void;
   onOpenVehicleCondition?: () => void;
 }
 
@@ -55,7 +58,9 @@ export class HudView {
   private econGrossEl: HTMLElement;
   private econExpEl: HTMLElement;
   private econNetEl: HTMLElement;
+  private fuelStatusBtn: HTMLButtonElement;
   private vehicleStatusBtn: HTMLButtonElement;
+  private activeServiceMode: 'repair' | 'fuel' | 'wash' = 'repair';
 
   // Blue GPS banner removed: navigation lives cleanly in the minimap & vehicle roof arrow!
 
@@ -99,6 +104,7 @@ export class HudView {
     customNavTarget: CustomNavTarget | null;
     discoveredLandmarks: string[];
     ownedProperties: MapPropertyMarker[];
+    roadworks?: ActiveRoadwork[];
     rival: RivalEncounter | null;
     elapsedSec: number;
   } | null = null;
@@ -228,12 +234,29 @@ export class HudView {
     this.econNetEl.className = 'hud-econ-net';
     this.econNetEl.textContent = 'Net: ₺0';
 
+    // Permanently visible compact Fuel % indicator pill (1-tap opens Fuel/Condition!)
+    this.fuelStatusBtn = document.createElement('button');
+    this.fuelStatusBtn.type = 'button';
+    this.fuelStatusBtn.className = 'hud-fuel-pill is-taxi';
+    this.fuelStatusBtn.setAttribute('aria-label', 'Yakıt ve araç durumunu aç');
+    this.fuelStatusBtn.textContent = '⛽%100';
+    this.fuelStatusBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.fuelStatusBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      sound.playClick();
+      if (this.activeServiceMode === 'fuel' && callbacks.onOpenFuelStation) {
+        callbacks.onOpenFuelStation();
+      } else {
+        callbacks.onOpenVehicleCondition?.();
+      }
+    });
+
     // Always-visible compact Vehicle Health & Damage % pill (1-tap opens Araç Durumu panel!)
     this.vehicleStatusBtn = document.createElement('button');
     this.vehicleStatusBtn.type = 'button';
     this.vehicleStatusBtn.className = 'hud-health-pill is-taxi';
-    this.vehicleStatusBtn.setAttribute('aria-label', 'Araç sağlığı ve hasar durumunu aç');
-    this.vehicleStatusBtn.textContent = '💚 %100 · H:%0';
+    this.vehicleStatusBtn.setAttribute('aria-label', 'Araç sağlığı, bakım ve hasar durumunu aç');
+    this.vehicleStatusBtn.textContent = '💚%100';
     this.vehicleStatusBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
     this.vehicleStatusBtn.addEventListener('click', (e) => {
       e.stopPropagation();
@@ -241,7 +264,11 @@ export class HudView {
       callbacks.onOpenVehicleCondition?.();
     });
 
-    econStrip.append(this.econGrossEl, this.econExpEl, this.econNetEl, this.vehicleStatusBtn);
+    const pillsWrap = document.createElement('div');
+    pillsWrap.className = 'hud-status-pills';
+    pillsWrap.append(this.fuelStatusBtn, this.vehicleStatusBtn);
+
+    econStrip.append(this.econGrossEl, this.econExpEl, this.econNetEl, pillsWrap);
 
     headerStack.append(topBar, this.tickerBar, econStrip);
     this.root.appendChild(headerStack);
@@ -443,7 +470,13 @@ export class HudView {
     this.repairBtn.addEventListener('click', (e) => {
       e.stopPropagation();
       sound.playClick();
-      callbacks.onOpenRepairShop?.();
+      if (this.activeServiceMode === 'fuel' && callbacks.onOpenFuelStation) {
+        callbacks.onOpenFuelStation();
+      } else if (this.activeServiceMode === 'wash' && callbacks.onOpenCarWash) {
+        callbacks.onOpenCarWash();
+      } else {
+        callbacks.onOpenRepairShop?.();
+      }
     });
     bottomLeft.append(this.konusBtn, this.repairBtn);
 
@@ -865,20 +898,45 @@ export class HudView {
 
     const dmg = Math.round(snap.vehicleDamage ?? 0);
     const health = Math.max(0, Math.min(100, Math.round(snap.vehicleHealth ?? 100 - dmg)));
+    const fuel = Math.max(0, Math.min(100, Math.round(snap.vehicleFuel ?? 100)));
+    const maint = Math.max(0, Math.min(100, Math.round(snap.vehicleMaintenance ?? 100)));
+    const clean = Math.max(0, Math.min(100, Math.round(snap.vehicleCleanliness ?? 100)));
     const isTagCareer = snap.career === 'tag';
+
+    this.fuelStatusBtn.classList.toggle('is-tag', isTagCareer);
+    this.fuelStatusBtn.classList.toggle('is-taxi', !isTagCareer);
+    this.fuelStatusBtn.classList.toggle('is-warn', fuel <= 20 && fuel > 10);
+    this.fuelStatusBtn.classList.toggle('is-crit', fuel <= 10);
+    this.fuelStatusBtn.textContent = `⛽%${fuel}`;
+
     this.vehicleStatusBtn.classList.toggle('is-tag', isTagCareer);
     this.vehicleStatusBtn.classList.toggle('is-taxi', !isTagCareer);
-    this.vehicleStatusBtn.classList.toggle('is-warn', dmg >= 35 && dmg < 70);
+    this.vehicleStatusBtn.classList.toggle('is-warn', (dmg >= 35 && dmg < 70) || maint <= 35);
     this.vehicleStatusBtn.classList.toggle('is-crit', dmg >= 70);
-    const healthIcon = dmg >= 70 ? '🔧' : dmg >= 35 ? '⚠️' : '💚';
-    this.vehicleStatusBtn.textContent = `${healthIcon} %${health} · H:%${dmg}`;
+    const healthIcon = dmg >= 70 ? '🔧' : dmg >= 35 || maint <= 35 ? '⚠️' : '💚';
+    this.vehicleStatusBtn.textContent = `${healthIcon}%${health}`;
 
-    const showRepairBtn = Boolean((snap.nearRepairShop && dmg > 0) || dmg >= 70);
-    this.repairBtn.classList.toggle('is-hidden', !showRepairBtn);
-    if (showRepairBtn) {
+    // Contextual 1-tap service action chip (Fuel Station > Car Wash > Repair Shop / High Damage)
+    if (snap.nearFuelStation && fuel < 98) {
+      this.activeServiceMode = 'fuel';
+      this.repairBtn.style.background = '#dc2626';
+      this.repairBtn.classList.remove('is-hidden');
+      this.repairBtn.textContent = `⛽ YAKIT AL (%${fuel})`;
+    } else if (snap.nearCarWash && clean < 95) {
+      this.activeServiceMode = 'wash';
+      this.repairBtn.style.background = '#0284c7';
+      this.repairBtn.classList.remove('is-hidden');
+      this.repairBtn.textContent = `🚿 OTO YIKAMA (%${clean})`;
+    } else if ((snap.nearRepairShop && (dmg > 0 || maint < 92)) || dmg >= 70) {
+      this.activeServiceMode = 'repair';
+      this.repairBtn.style.background = '#ea580c';
+      this.repairBtn.classList.remove('is-hidden');
       this.repairBtn.textContent = snap.nearRepairShop
-        ? `🔧 ${snap.nearRepairShop.discountPct > 0 ? 'OSTİM -%' + snap.nearRepairShop.discountPct : 'SERVİS'} (%${dmg})`
+        ? `🔧 ${snap.nearRepairShop.discountPct > 0 ? 'OSTİM -%' + snap.nearRepairShop.discountPct : 'SERVİS'} (B:%${maint})`
         : `🔧 HASAR %${dmg}`;
+    } else {
+      this.activeServiceMode = 'repair';
+      this.repairBtn.classList.add('is-hidden');
     }
 
     const roadShort = snap.currentRoadName.replace(/\s*\(.*?\)\s*/g, '');
@@ -915,6 +973,7 @@ export class HudView {
     customNavTarget?: CustomNavTarget | null;
     discoveredLandmarks: string[];
     ownedProperties?: MapPropertyMarker[];
+    roadworks?: ActiveRoadwork[];
     rival: RivalEncounter | null;
     elapsedSec?: number;
   }): void {
@@ -922,6 +981,7 @@ export class HudView {
       ...params,
       customNavTarget: params.customNavTarget ?? null,
       ownedProperties: params.ownedProperties ?? [],
+      roadworks: params.roadworks ?? [],
       elapsedSec: params.elapsedSec ?? 0,
     };
     this.lastMinimapParams = normalized;
@@ -989,6 +1049,7 @@ export class HudView {
       customNavTarget: normalized.customNavTarget,
       discoveredLandmarks: params.discoveredLandmarks,
       ownedProperties: normalized.ownedProperties,
+      roadworks: normalized.roadworks,
       rival: params.rival,
       elapsedSec: normalized.elapsedSec,
     });

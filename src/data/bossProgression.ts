@@ -968,6 +968,9 @@ export function createDefaultBossState(career: CareerMode): BossCareerState {
     claimedMilestones: [],
     customPlates: {},
     vehicleDamage: {},
+    vehicleFuel: {},
+    vehicleMaintenance: {},
+    vehicleCleanliness: {},
     lifetimeAccidents: 0,
     vehicleAccidents: {},
   };
@@ -1029,6 +1032,19 @@ export function hydrateBossState(career: CareerMode, raw?: Partial<BossCareerSta
     }
   }
 
+  const hydratePctMap = (src: Record<string, number> | undefined): Record<string, number> => {
+    const out: Record<string, number> = {};
+    if (!src || typeof src !== 'object') return out;
+    for (const [vid, val] of Object.entries(src)) {
+      if (!vid.startsWith(prefix) || typeof val !== 'number' || !Number.isFinite(val)) continue;
+      out[vid] = Math.max(0, Math.min(100, Math.round(val * 10) / 10));
+    }
+    return out;
+  };
+  const vehicleFuel = hydratePctMap(raw.vehicleFuel);
+  const vehicleMaintenance = hydratePctMap(raw.vehicleMaintenance);
+  const vehicleCleanliness = hydratePctMap(raw.vehicleCleanliness);
+
   const vehicleAccidents: Record<string, number> = {};
   let sumVehAcc = 0;
   if (raw.vehicleAccidents && typeof raw.vehicleAccidents === 'object') {
@@ -1067,6 +1083,9 @@ export function hydrateBossState(career: CareerMode, raw?: Partial<BossCareerSta
       : [],
     customPlates,
     vehicleDamage,
+    vehicleFuel,
+    vehicleMaintenance,
+    vehicleCleanliness,
     lifetimeAccidents,
     vehicleAccidents,
   };

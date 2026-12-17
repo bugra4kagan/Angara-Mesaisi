@@ -3663,19 +3663,27 @@ dialog.comic-dialog::backdrop {
 }
 
 /* ==================== COMPACT HUD VEHICLE HEALTH & CAREER MAĞAZA ACCENTS ==================== */
-.hud-health-pill {
+.hud-status-pills {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 7px;
+  flex-shrink: 0;
+}
+
+.hud-fuel-pill,
+.hud-health-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 6px;
   border-radius: 999px;
   border: 1.8px solid #f59e0b;
   background: rgba(15, 23, 42, 0.9);
   color: #f8fafc;
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 900;
   line-height: 1.15;
-  letter-spacing: 0.2px;
+  letter-spacing: 0.15px;
   cursor: pointer;
   white-space: nowrap;
   flex-shrink: 0;
@@ -3683,17 +3691,22 @@ dialog.comic-dialog::backdrop {
   touch-action: manipulation;
 }
 
+.hud-fuel-pill.is-tag,
 .hud-health-pill.is-tag {
   border-color: #22c55e;
 }
 
+.hud-fuel-pill.is-warn,
 .hud-health-pill.is-warn {
   background: rgba(180, 83, 9, 0.94);
+  border-color: #fbbf24;
   color: #fef3c7;
 }
 
+.hud-fuel-pill.is-crit,
 .hud-health-pill.is-crit {
   background: rgba(185, 28, 28, 0.96);
+  border-color: #fca5a5;
   color: #ffffff;
 }
 

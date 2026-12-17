@@ -203,6 +203,7 @@ export interface LearnedResponse {
 export interface ExpenseLedger {
   fuel: number;
   maintenance: number;
+  carWash?: number;
   plateRental: number; // Taxi only
   standFee: number; // Taxi only
   fines: number;
@@ -276,6 +277,51 @@ export interface RepairShopDef {
   description: string;
 }
 
+export interface FuelStationDef {
+  id: string;
+  name: string;
+  district: DistrictId;
+  x: number;
+  z: number;
+  pricePerPct: number; // TL per 1% tank filled (~0.55..0.72 TL)
+  description: string;
+}
+
+export interface CarWashDef {
+  id: string;
+  name: string;
+  district: DistrictId;
+  x: number;
+  z: number;
+  standardPrice: number;
+  fullPrice: number;
+  description: string;
+}
+
+export interface ActiveRoadwork {
+  id: string;
+  edgeId: number;
+  x: number;
+  z: number;
+  angle: number;
+  roadName: string;
+  district: DistrictId;
+  label: string;
+  kind: 'roadwork' | 'bus_stop' | 'market';
+  endsAt: number;
+}
+
+export interface TimeOfDayActivity {
+  id: 'morning_commute' | 'business_shop' | 'lunch' | 'university_shop' | 'evening_rush' | 'nightlife' | 'late_night';
+  label: string;
+  shortLabel: string;
+  trafficDelta: number;
+  demandMult: number;
+  fareMult: number;
+  hotDistricts: DistrictId[];
+  preferredPersonalities: PersonalityType[];
+}
+
 export interface HiredNpcDriver {
   id: string;
   name: string;
@@ -299,6 +345,9 @@ export interface BossCareerState {
   claimedMilestones: string[];
   customPlates: Record<string, CustomPlateRecord>; // per-vehicle custom fictional plate!
   vehicleDamage: Record<string, number>; // per-vehicle persistent 0..100 damage!
+  vehicleFuel?: Record<string, number>; // per-vehicle persistent 0..100 fuel level!
+  vehicleMaintenance?: Record<string, number>; // per-vehicle persistent 0..100 mechanical maintenance!
+  vehicleCleanliness?: Record<string, number>; // per-vehicle persistent 0..100 exterior/interior cleanliness!
   lifetimeAccidents: number; // persistent career lifetime collision count (never reset by repairs!)
   vehicleAccidents: Record<string, number>; // per-vehicle persistent collision history!
 }
@@ -450,6 +499,8 @@ export interface VehicleDef {
   interiorLabel?: string;
   comfortScore?: number; // 45..100
   maintenancePerKm?: number; // TL per km maintenance profile
+  fuelConsumptionPerKm?: number; // % of tank consumed per km (vehicle-specific, independent of career)
+  tankCapacityL?: number; // nominal tank size in liters (42..72L) for balanced refueling cost
   topSpeed: number;
   accel: number;
   handling: number;
@@ -812,7 +863,7 @@ export interface FloatingTextEvent {
   duration: number;
 }
 
-export type CityEventKind = 'matchday' | 'wedding' | 'concert' | 'holiday' | 'airport' | 'city';
+export type CityEventKind = 'matchday' | 'wedding' | 'concert' | 'holiday' | 'airport' | 'city' | 'district' | 'university';
 
 export interface RoadEventState {
   id: string;
@@ -893,9 +944,16 @@ export interface GameHudSnapshot {
   nextLevelXp: number;
   vehicleDamage?: number; // 0..100 active vehicle condition damage
   vehicleHealth?: number; // 0..100 active vehicle health (100 - damage)
+  vehicleFuel?: number; // 0..100 active vehicle fuel level
+  vehicleMaintenance?: number; // 0..100 active vehicle mechanical maintenance
+  vehicleCleanliness?: number; // 0..100 active vehicle cleanliness
+  timePhaseLabel?: string;
   shiftAccidents?: number;
   lifetimeAccidents?: number;
   vehicleAccidents?: number;
   estimatedRepairCost?: number;
   nearRepairShop?: { id: string; name: string; district: DistrictId; discountPct: number } | null;
+  nearFuelStation?: { id: string; name: string; district: DistrictId; pricePerPct: number } | null;
+  nearCarWash?: { id: string; name: string; district: DistrictId; standardPrice: number; fullPrice: number } | null;
+  activeRoadworksCount?: number;
 }

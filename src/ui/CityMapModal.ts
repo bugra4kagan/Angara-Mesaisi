@@ -12,6 +12,7 @@ import {
 } from '../data/ankaraMapData';
 import {
   ActiveRide,
+  ActiveRoadwork,
   CareerMode,
   CustomNavTarget,
   LandmarkDef,
@@ -19,6 +20,8 @@ import {
   RivalEncounter,
   WaitingPassenger,
 } from '../types/game';
+import { REPAIR_SHOPS } from '../data/bossProgression';
+import { CAR_WASHES, FUEL_STATIONS } from '../data/livingCity';
 import { MapPropertyMarker, renderAnkaraVectorMap } from './mapRenderer';
 import { sound } from '../systems/audio';
 import { formatTurkishEta } from '../systems/gpsNavigation';
@@ -35,6 +38,7 @@ export interface CityMapState {
   customNavTarget: CustomNavTarget | null;
   discoveredLandmarks: string[];
   ownedProperties?: MapPropertyMarker[];
+  roadworks?: ActiveRoadwork[];
   rival?: RivalEncounter | null;
 }
 
@@ -55,10 +59,11 @@ export class CityMapModal {
   private quickChipsWrap: HTMLElement;
   private filterTabLandmarks: HTMLButtonElement;
   private filterTabDistricts: HTMLButtonElement;
+  private filterTabServices: HTMLButtonElement;
 
   private callbacks: CityMapCallbacks;
   private state: CityMapState | null = null;
-  private chipMode: 'landmarks' | 'districts' = 'landmarks';
+  private chipMode: 'landmarks' | 'districts' | 'services' = 'landmarks';
 
   // Camera pan & zoom in world coordinates
   private viewX = 0;
@@ -195,6 +200,7 @@ export class CityMapModal {
       this.chipMode = 'landmarks';
       this.filterTabLandmarks.classList.add('is-active');
       this.filterTabDistricts.classList.remove('is-active');
+      this.filterTabServices.classList.remove('is-active');
       this.renderQuickChips();
     });
 
@@ -207,9 +213,23 @@ export class CityMapModal {
       this.chipMode = 'districts';
       this.filterTabDistricts.classList.add('is-active');
       this.filterTabLandmarks.classList.remove('is-active');
+      this.filterTabServices.classList.remove('is-active');
       this.renderQuickChips();
     });
-    filterRow.append(this.filterTabLandmarks, this.filterTabDistricts);
+
+    this.filterTabServices = document.createElement('button');
+    this.filterTabServices.type = 'button';
+    this.filterTabServices.className = 'map-filter-tab';
+    this.filterTabServices.textContent = `SERVİSLER (${FUEL_STATIONS.length + CAR_WASHES.length + REPAIR_SHOPS.length})`;
+    this.filterTabServices.addEventListener('click', () => {
+      sound.playClick();
+      this.chipMode = 'services';
+      this.filterTabServices.classList.add('is-active');
+      this.filterTabLandmarks.classList.remove('is-active');
+      this.filterTabDistricts.classList.remove('is-active');
+      this.renderQuickChips();
+    });
+    filterRow.append(this.filterTabLandmarks, this.filterTabDistricts, this.filterTabServices);
 
     this.quickChipsWrap = document.createElement('div');
     this.quickChipsWrap.className = 'map-quick-chips';
@@ -384,6 +404,26 @@ export class CityMapModal {
       return;
     }
 
+    // 1b. Check Fuel Stations, Car Washes & Repair Shops
+    const servicePois: Array<{ label: string; x: number; z: number; district: CustomNavTarget['districtId'] }> = [
+      ...FUEL_STATIONS.map((f) => ({ label: `⛽ ${f.name}`, x: f.x, z: f.z, district: f.district })),
+      ...CAR_WASHES.map((w) => ({ label: `🚿 ${w.name}`, x: w.x, z: w.z, district: w.district })),
+      ...REPAIR_SHOPS.map((s) => ({ label: `🔧 ${s.name}`, x: s.x, z: s.z, district: s.district })),
+    ];
+    for (const sp of servicePois) {
+      if (Math.hypot(sp.x - wx, sp.z - wz) < tapWorldTolerance) {
+        sound.playClick();
+        const seg = getNearestRoadSegment(sp.x, sp.z);
+        this.previewDestination({
+          label: sp.label,
+          x: seg.projX,
+          z: seg.projZ,
+          districtId: sp.district,
+        });
+        return;
+      }
+    }
+
     // 2. Otherwise snap to nearest real Ankara OSM road!
     sound.playClick();
     const seg = getNearestRoadSegment(wx, wz);
@@ -399,7 +439,8 @@ export class CityMapModal {
   private previewDestination(target: CustomNavTarget): void {
     if (!this.state) return;
     this.previewTarget = target;
-    const route = computeShortestRoute(this.state.playerX, this.state.playerZ, target.x, target.z);
+    const blocked = new Set((this.state.roadworks ?? []).map((r) => r.edgeId));
+    const route = computeShortestRoute(this.state.playerX, this.state.playerZ, target.x, target.z, blocked);
     this.previewRoute = route.points;
     this.previewDistKm = route.distanceKm;
     this.previewRoadSummary = route.roadNames.slice(0, 3).join(' → ');
@@ -465,6 +506,32 @@ export class CityMapModal {
             z: lm.pickupZ,
             districtId: lm.district,
             landmarkId: lm.id,
+          });
+        });
+        this.quickChipsWrap.appendChild(btn);
+      }
+    } else if (this.chipMode === 'services') {
+      const items: Array<{ label: string; x: number; z: number; district: CustomNavTarget['districtId'] }> = [
+        ...FUEL_STATIONS.map((f) => ({ label: `⛽ ${f.name}`, x: f.x, z: f.z, district: f.district })),
+        ...CAR_WASHES.map((w) => ({ label: `🚿 ${w.name}`, x: w.x, z: w.z, district: w.district })),
+        ...REPAIR_SHOPS.map((s) => ({ label: `🔧 ${s.name}`, x: s.x, z: s.z, district: s.district })),
+      ];
+      for (const item of items) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'map-quick-chip';
+        btn.textContent = item.label;
+        btn.addEventListener('click', () => {
+          sound.playClick();
+          this.viewX = item.x;
+          this.viewZ = item.z;
+          this.zoom = Math.max(this.zoom, 0.34);
+          const seg = getNearestRoadSegment(item.x, item.z);
+          this.previewDestination({
+            label: item.label,
+            x: seg.projX,
+            z: seg.projZ,
+            districtId: item.district,
           });
         });
         this.quickChipsWrap.appendChild(btn);
@@ -560,6 +627,7 @@ export class CityMapModal {
       previewTarget: this.previewTarget,
       discoveredLandmarks: this.state.discoveredLandmarks,
       ownedProperties: this.state.ownedProperties ?? [],
+      roadworks: this.state.roadworks ?? [],
       rival: this.state.rival ?? null,
       elapsedSec: performance.now() * 0.001,
     });
