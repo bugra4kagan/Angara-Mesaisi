@@ -126,15 +126,33 @@ li {
 .pixel-art-img,
 .pixel-art-icon,
 .comic-portrait-svg,
+.comic-portrait-img,
 .comic-ui-icon {
   display: block;
 }
 
 .pixel-art-img,
-.comic-portrait-svg {
+.comic-portrait-svg,
+.comic-portrait-img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.comic-portrait-img {
+  object-position: center 18%;
+  image-rendering: auto;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+
+.comic-portrait-img.mood-annoyed,
+.comic-portrait-img.mood-angry {
+  filter: contrast(1.06) saturate(1.08);
+}
+
+.comic-portrait-img.mood-happy {
+  filter: brightness(1.03) saturate(1.04);
 }
 
 #app {
@@ -2323,12 +2341,13 @@ li {
 }
 
 .driver-portrait-thumb {
-  width: 64px;
-  height: 64px;
-  border-radius: 6px;
+  width: 72px;
+  height: 72px;
+  border-radius: 8px;
   overflow: hidden;
-  border: 2px solid var(--ink);
-  background: #f8f2e4;
+  border: 2.5px solid var(--ink);
+  background: #232a3b;
+  box-shadow: 0 2px 0 rgba(20, 18, 24, 0.45);
 }
 
 .driver-portrait-label {

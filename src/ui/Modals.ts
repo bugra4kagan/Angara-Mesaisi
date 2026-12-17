@@ -500,7 +500,7 @@ export class ModalManager {
     portBox.className = 'settings-box';
     const portTitle = document.createElement('div');
     portTitle.className = 'settings-box-title';
-    portTitle.textContent = 'KARİKATÜR SÜRÜCÜ PORTRENİ SEÇ';
+    portTitle.textContent = 'SÜRÜCÜ PORTRENİ SEÇ';
 
     const grid = document.createElement('div');
     grid.className = 'driver-portrait-grid';
@@ -512,11 +512,7 @@ export class ModalManager {
       btn.className = `driver-portrait-choice ${preset.id === selectedPortraitId ? 'is-selected' : ''}`;
       const avatar = document.createElement('div');
       avatar.className = 'driver-portrait-thumb';
-      avatar.innerHTML = renderComicPortraitHtml(
-        { ...preset.spec, shirtColor: activeCareer === 'taxi' ? '#f4b41a' : '#17994c' },
-        'happy',
-        preset.label
-      );
+      avatar.innerHTML = renderComicPortraitHtml(preset.spec, 'happy', preset.label);
       const lbl = document.createElement('span');
       lbl.className = 'driver-portrait-label';
       lbl.textContent = preset.label;

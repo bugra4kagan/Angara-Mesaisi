@@ -2783,10 +2783,179 @@ export class CityRenderer {
     const whiteLineBatch = new SurfaceBatch();
 
     const seenNodes = new Map<number, { x: number; z: number }>();
+    for (let i = 0; i < edges.length; i++) {
+      const e = edges[i];
+      if (e.length < 0.5) continue;
+      if (!seenNodes.has(e.u)) seenNodes.set(e.u, { x: e.ax, z: e.az });
+      if (!seenNodes.has(e.v)) seenNodes.set(e.v, { x: e.bx, z: e.bz });
+    }
 
-    // Helper: compute exact trimmed/mitered (L, R) endpoints for an edge at one of its end nodes!
-    // Guarantees degree-2 bends share 100% identical mitered vertices (zero gaps, zero spikes, zero circular bulges!)
-    // and degree>=3 intersections trim cleanly to the intersection entry polygon!
+    // Precompute exact geometric junction trims & smooth filleted intersection polygons for every deg>=3 node.
+    // Every incident road arm trims flush to the intersection's outer corner boundary so road quads and junction
+    // polygons meet edge-to-edge (ZERO internal overlap, ZERO Z-fighting, ZERO jutting sidewalk spikes!).
+    interface JunctionArm {
+      edgeId: number;
+      edge: OsmEdge;
+      ang: number;
+      tx: number;
+      tz: number;
+      rx: number;
+      rz: number;
+      hw: number;
+      trim: number;
+    }
+    interface JunctionLayout {
+      nid: number;
+      x: number;
+      z: number;
+      hubR: number;
+      arms: JunctionArm[];
+      trimByEdge: Map<number, number>;
+    }
+
+    const intersectRayLines = (
+      p1x: number,
+      p1z: number,
+      d1x: number,
+      d1z: number,
+      p2x: number,
+      p2z: number,
+      d2x: number,
+      d2z: number
+    ): { s1: number; s2: number; x: number; z: number } | null => {
+      const cross = d1x * d2z - d1z * d2x;
+      if (Math.abs(cross) < 0.24) return null;
+      const dx = p2x - p1x;
+      const dz = p2z - p1z;
+      const s1 = (dx * d2z - dz * d2x) / cross;
+      const s2 = (dx * d1z - dz * d1x) / cross;
+      return { s1, s2, x: p1x + d1x * s1, z: p1z + d1z * s1 };
+    };
+
+    const junctionLayouts = new Map<number, JunctionLayout>();
+    for (const [nid, pt] of seenNodes) {
+      const deg = OSM_NODE_DEGREE[nid] || 1;
+      if (deg < 3) continue;
+      const adj = OSM_ADJ[nid];
+      if (!adj || adj.length < 3) continue;
+
+      const hubR = getNodeHubRadius(nid);
+      const arms: JunctionArm[] = [];
+      for (let k = 0; k < adj.length; k++) {
+        const edge = OSM_EDGES[adj[k].edgeId];
+        if (!edge || edge.length < 0.5) continue;
+        const outTx = edge.u === nid ? (edge.bx - edge.ax) / edge.length : (edge.ax - edge.bx) / edge.length;
+        const outTz = edge.u === nid ? (edge.bz - edge.az) / edge.length : (edge.az - edge.bz) / edge.length;
+        arms.push({
+          edgeId: edge.id,
+          edge,
+          ang: Math.atan2(outTx, outTz),
+          tx: outTx,
+          tz: outTz,
+          rx: -outTz,
+          rz: outTx,
+          hw: edge.width * 0.5,
+          trim: hubR * 0.72,
+        });
+      }
+      if (arms.length < 3) continue;
+      arms.sort((a, b) => a.ang - b.ang);
+
+      // Compute exact pullback distance along each arm from adjacent left/right road-edge intersections
+      for (let i = 0; i < arms.length; i++) {
+        const cur = arms[i];
+        const next = arms[(i + 1) % arms.length];
+        // cur's leading side (-R) meets next's trailing side (+R) as angle increases
+        const p1x = pt.x - cur.rx * cur.hw;
+        const p1z = pt.z - cur.rz * cur.hw;
+        const p2x = pt.x + next.rx * next.hw;
+        const p2z = pt.z + next.rz * next.hw;
+        const hit = intersectRayLines(p1x, p1z, cur.tx, cur.tz, p2x, p2z, next.tx, next.tz);
+        const maxPull = Math.min(hubR * 1.55, Math.max(cur.hw, next.hw) * 2.1);
+        const filletPad = 0.65;
+        if (hit && hit.s1 > -1.0 && hit.s2 > -1.0) {
+          const cS1 = Math.max(0.4, Math.min(maxPull, hit.s1));
+          const cS2 = Math.max(0.4, Math.min(maxPull, hit.s2));
+          cur.trim = Math.max(cur.trim, cS1 + filletPad);
+          next.trim = Math.max(next.trim, cS2 + filletPad);
+        } else {
+          // Near-collinear straight-through pair (e.g. flat top of a T-junction)
+          const flatPull = Math.max(cur.hw, next.hw) * 0.78;
+          cur.trim = Math.max(cur.trim, flatPull);
+          next.trim = Math.max(next.trim, flatPull);
+        }
+      }
+
+      const trimByEdge = new Map<number, number>();
+      for (let i = 0; i < arms.length; i++) {
+        const a = arms[i];
+        // Never invert a very short connecting link between two close intersections
+        a.trim = Math.min(a.edge.length * 0.43, Math.max(hubR * 0.62, a.trim));
+        trimByEdge.set(a.edgeId, a.trim);
+      }
+
+      junctionLayouts.set(nid, { nid, x: pt.x, z: pt.z, hubR, arms, trimByEdge });
+    }
+
+    // Build smooth filleted intersection ring for any layer (asphalt extra=0, curb=0.24, sidewalk=2.2)
+    // using the exact arm endpoints (0.000m seam gap with every incident road strip!).
+    const buildIntersectionRing = (layout: JunctionLayout, extraHalfW: number): Array<[number, number]> => {
+      const { x, z, hubR, arms } = layout;
+      const ring: Array<[number, number]> = [];
+      for (let i = 0; i < arms.length; i++) {
+        const cur = arms[i];
+        const next = arms[(i + 1) % arms.length];
+        const hwCur = cur.hw + extraHalfW;
+        const hwNext = next.hw + extraHalfW;
+
+        const curPx = x + cur.tx * cur.trim;
+        const curPz = z + cur.tz * cur.trim;
+        const nextPx = x + next.tx * next.trim;
+        const nextPz = z + next.tz * next.trim;
+
+        const curRxPt: [number, number] = [curPx + cur.rx * hwCur, curPz + cur.rz * hwCur];
+        const curLxPt: [number, number] = [curPx - cur.rx * hwCur, curPz - cur.rz * hwCur];
+        const nextRxPt: [number, number] = [nextPx + next.rx * hwNext, nextPz + next.rz * hwNext];
+
+        ring.push(curRxPt, curLxPt);
+
+        // Straight-through opposite arms (dot < -0.92): flat edge with zero hump or spike!
+        const dirDot = cur.tx * next.tx + cur.tz * next.tz;
+        if (dirDot < -0.92) {
+          continue;
+        }
+
+        // True street corner: smooth 3-point quadratic Bézier curb fillet toward exact offset miter corner!
+        const p1x = x - cur.rx * hwCur;
+        const p1z = z - cur.rz * hwCur;
+        const p2x = x + next.rx * hwNext;
+        const p2z = z + next.rz * hwNext;
+        const hit = intersectRayLines(p1x, p1z, cur.tx, cur.tz, p2x, p2z, next.tx, next.tz);
+
+        let ctrlX = (curLxPt[0] + nextRxPt[0]) * 0.5;
+        let ctrlZ = (curLxPt[1] + nextRxPt[1]) * 0.5;
+        if (hit) {
+          const hitDist = Math.hypot(hit.x - x, hit.z - z);
+          const maxCtrlR = Math.max(hubR + extraHalfW, Math.hypot(curLxPt[0] - x, curLxPt[1] - z)) * 1.16;
+          if (hitDist > 0.35 && hitDist <= maxCtrlR * 1.65) {
+            const scale = hitDist > maxCtrlR ? maxCtrlR / hitDist : 1;
+            ctrlX = x + (hit.x - x) * scale;
+            ctrlZ = z + (hit.z - z) * scale;
+          }
+        }
+
+        for (const t of [0.25, 0.5, 0.75]) {
+          const omt = 1 - t;
+          const qx = omt * omt * curLxPt[0] + 2 * omt * t * ctrlX + t * t * nextRxPt[0];
+          const qz = omt * omt * curLxPt[1] + 2 * omt * t * ctrlZ + t * t * nextRxPt[1];
+          ring.push([qx, qz]);
+        }
+      }
+      return ring;
+    };
+
+    // Helper: compute exact trimmed/mitered (L, R) endpoints for an edge at one of its end nodes.
+    // Degree-2 bends share 100% identical mitered vertices; degree>=3 junctions match buildIntersectionRing exactly!
     const computeEdgeEndPair = (
       e: OsmEdge,
       atStart: boolean,
@@ -2795,7 +2964,6 @@ export class CityRenderer {
       const nid = atStart ? e.u : e.v;
       const nx = atStart ? e.ax : e.bx;
       const nz = atStart ? e.az : e.bz;
-      // Forward tangent along edge e (u -> v) and its right-hand perpendicular R = (-tz, tx)
       const ftx = (e.bx - e.ax) / e.length;
       const ftz = (e.bz - e.az) / e.length;
       const frx = -ftz;
@@ -2803,18 +2971,15 @@ export class CityRenderer {
       const hw = e.width * 0.5 + extraHalfW;
       const deg = OSM_NODE_DEGREE[nid] || 1;
 
-      // Case A: Degree-2 bend -> true shared miter joint (zero protrusions, zero circular blobs!)
+      // Case A: Degree-2 bend -> true shared miter joint (smooth continuous curves, zero spikes!)
       if (deg === 2) {
         const adj = OSM_ADJ[nid];
         if (adj && adj.length === 2) {
           const otherNb = adj[0].edgeId === e.id ? adj[1] : adj[0];
           const other = OSM_EDGES[otherNb.edgeId];
           if (other && other.length > 0.5) {
-            // Outgoing unit vector along OTHER edge leaving nid
             const otx = other.u === nid ? (other.bx - other.ax) / other.length : (other.ax - other.bx) / other.length;
             const otz = other.u === nid ? (other.bz - other.az) / other.length : (other.az - other.bz) / other.length;
-            // Incoming unit vector of the continuous chain through nid aligned with e's direction (u -> v):
-            // If atStart (nid === e.u), other enters nid along (-otx, -otz); if atEnd (nid === e.v), other leaves along (otx, otz).
             const prevTx = atStart ? -otx : otx;
             const prevTz = atStart ? -otz : otz;
             const cosThru = ftx * prevTx + ftz * prevTz;
@@ -2828,8 +2993,7 @@ export class CityRenderer {
                 mx /= mLen;
                 mz /= mLen;
                 const dotR = mx * frx + mz * frz;
-                const miterScale = Math.min(1.36, 1 / Math.max(0.62, Math.abs(dotR)));
-                // Blend half-width cleanly across width changes so wide-to-narrow joins taper smoothly!
+                const miterScale = Math.min(1.26, 1 / Math.max(0.68, Math.abs(dotR)));
                 const avgHw = (e.width + other.width) * 0.25 + extraHalfW;
                 const ext = avgHw * miterScale;
                 return {
@@ -2844,11 +3008,10 @@ export class CityRenderer {
         }
       }
 
-      // Case B: Degree >= 3 intersection -> trim cleanly back to the intersection entry boundary!
+      // Case B: Degree >= 3 intersection -> exact vertex match with JunctionLayout ring!
       if (deg >= 3) {
-        const hubR = getNodeHubRadius(nid);
-        // Pull back along edge interior so square ends NEVER poke through the intersection!
-        const trim = Math.min(e.length * 0.38, hubR * 0.78);
+        const layout = junctionLayouts.get(nid);
+        const trim = layout?.trimByEdge.get(e.id) ?? Math.min(e.length * 0.4, getNodeHubRadius(nid) * 0.85);
         const dirInX = atStart ? ftx : -ftx;
         const dirInZ = atStart ? ftz : -ftz;
         const px = nx + dirInX * trim;
@@ -2861,7 +3024,7 @@ export class CityRenderer {
         };
       }
 
-      // Case C: Degree 1 dead end -> exact flush road end (cleanly capped below!)
+      // Case C: Degree 1 dead end -> exact flush road end
       return {
         lx: nx - frx * hw,
         lz: nz - frz * hw,
@@ -2870,15 +3033,18 @@ export class CityRenderer {
       };
     };
 
+    // Uniform layer elevations prevent road-vs-intersection seams and mobile Z-fighting
+    const Y_SIDEWALK = 0.042;
+    const Y_CURB = 0.088;
+    const Y_ASPHALT = 0.152;
+    const Y_MARKING = 0.192;
+
     for (let i = 0; i < edges.length; i++) {
       const e = edges[i];
       if (e.length < 0.5) continue;
 
       const tx = (e.bx - e.ax) / e.length;
       const tz = (e.bz - e.az) / e.length;
-
-      // Subtle class-ordered micro-lift prevents z-fighting where arterials cross side streets on mobile GPUs
-      const clsLift = Math.min(0.012, e.clsCode * 0.0025);
 
       // Layer 1: Continuous mitered travertine sidewalk
       if (highDetail) {
@@ -2888,7 +3054,7 @@ export class CityRenderer {
           sidewalkBatch,
           sw0.lx, sw0.lz, sw0.rx, sw0.rz,
           sw1.lx, sw1.lz, sw1.rx, sw1.rz,
-          0.04 + clsLift * 0.4,
+          Y_SIDEWALK,
           10,
           0,
           (e.width + 4.4) / 10
@@ -2902,117 +3068,181 @@ export class CityRenderer {
         curbBevelBatch,
         cb0.lx, cb0.lz, cb0.rx, cb0.rz,
         cb1.lx, cb1.lz, cb1.rx, cb1.rz,
-        0.085 + clsLift * 0.5,
+        Y_CURB,
         14,
         0,
         1
       );
 
-      // Layer 2: ONE continuous mitered asphalt surface (ZERO protruding square corners, ZERO triangular gaps!)
+      // Layer 2: Continuous butt-jointed asphalt surface (exact match with intersection polygons!)
       const as0 = computeEdgeEndPair(e, true, 0);
       const as1 = computeEdgeEndPair(e, false, 0);
       this.pushExactStrip(
         asphaltBatch,
         as0.lx, as0.lz, as0.rx, as0.rz,
         as1.lx, as1.lz, as1.rx, as1.rz,
-        0.15 + clsLift,
+        Y_ASPHALT,
         14,
         0,
         1
       );
 
-      if (!seenNodes.has(e.u)) seenNodes.set(e.u, { x: e.ax, z: e.az });
-      if (!seenNodes.has(e.v)) seenNodes.set(e.v, { x: e.bx, z: e.bz });
-
-      // Layer 3: Crisp, properly aligned WHITE solid road-edge lines, WHITE dashed lane markings & zebra crosswalks!
+      // Layer 3: Crisp, evenly spaced lane markings & clean zebra crosswalks strictly clear of junctions!
       if (highDetail) {
         const degU = OSM_NODE_DEGREE[e.u] || 1;
         const degV = OSM_NODE_DEGREE[e.v] || 1;
-        const hubU = getNodeHubRadius(e.u);
-        const hubV = getNodeHubRadius(e.v);
-        const computeEndTrim = (nodeId: number, deg: number, hubR: number, outTx: number, outTz: number): number => {
-          if (deg >= 3) return hubR + 0.75;
-          if (deg === 2) {
-            const adj = OSM_ADJ[nodeId];
-            if (adj) {
-              for (let k = 0; k < adj.length; k++) {
-                const nb = adj[k];
-                if (nb.edgeId === e.id) continue;
-                const other = OSM_EDGES[nb.edgeId];
-                if (!other || other.length < 0.5) continue;
-                const otx = other.u === nodeId ? (other.bx - other.ax) / other.length : (other.ax - other.bx) / other.length;
-                const otz = other.u === nodeId ? (other.bz - other.az) / other.length : (other.az - other.bz) / other.length;
-                const dot = outTx * otx + outTz * otz;
-                if (dot > -0.92) {
-                  return Math.max(1.0, e.width * 0.34);
-                }
-              }
-            }
-          }
-          return 0.5;
-        };
-        const trimU = computeEndTrim(e.u, degU, hubU, tx, tz);
-        const trimV = computeEndTrim(e.v, degV, hubV, -tx, -tz);
         const rx = -tz;
         const rz = tx;
 
-        // Crisp zebra crosswalk bars strictly outside enlarged intersection hubs (never overlapping inside junctions!)
-        if (e.clsCode >= 1 && e.length >= trimU + trimV + 7.5) {
-          const barCount = Math.max(4, Math.min(8, Math.floor((e.width - 2.2) / 1.7)));
-          const barSpan = e.width - 2.4;
-          const addCrosswalk = (centerDist: number) => {
-            if (centerDist < trimU + 0.7 || centerDist > e.length - trimV - 0.7) return;
-            const cx = e.ax + tx * centerDist;
-            const cz = e.az + tz * centerDist;
-            if (isPointInsideOtherRoad(cx, cz, e, 0.6)) return;
-
-            const c0 = centerDist - 1.05;
-            const c1 = centerDist + 1.05;
-            const p0x = e.ax + tx * c0;
-            const p0z = e.az + tz * c0;
-            const p1x = e.ax + tx * c1;
-            const p1z = e.az + tz * c1;
-            for (let b = 0; b < barCount; b++) {
-              const lat = barCount === 1 ? 0 : -barSpan * 0.5 + (b / (barCount - 1)) * barSpan;
-              const midBx = cx + rx * lat;
-              const midBz = cz + rz * lat;
-              if (
-                isPointInsideOtherRoad(midBx, midBz, e, 0.35) ||
-                isPointInsideOtherRoad(p0x + rx * lat, p0z + rz * lat, e, 0.25) ||
-                isPointInsideOtherRoad(p1x + rx * lat, p1z + rz * lat, e, 0.25)
-              ) {
-                continue;
+        const getMarkingEndInfo = (
+          nodeId: number,
+          deg: number,
+          outTx: number,
+          outTz: number
+        ): { baseTrim: number; isJunction: boolean; wantsCrosswalk: boolean } => {
+          if (deg >= 3) {
+            const jTrim = junctionLayouts.get(nodeId)?.trimByEdge.get(e.id) ?? getNodeHubRadius(nodeId);
+            const nodeMaxCls = OSM_NODE_MAX_CLS[nodeId] || 0;
+            return {
+              baseTrim: jTrim,
+              isJunction: true,
+              wantsCrosswalk: e.width >= 7.6 && e.clsCode >= 1 && (e.clsCode >= 2 || nodeMaxCls >= 3),
+            };
+          }
+          if (deg === 2) {
+            const adj = OSM_ADJ[nodeId];
+            if (adj && adj.length === 2) {
+              const otherNb = adj[0].edgeId === e.id ? adj[1] : adj[0];
+              const other = OSM_EDGES[otherNb.edgeId];
+              if (other && other.length > 0.5) {
+                const otx = other.u === nodeId ? (other.bx - other.ax) / other.length : (other.ax - other.bx) / other.length;
+                const otz = other.u === nodeId ? (other.bz - other.az) / other.length : (other.az - other.bz) / other.length;
+                // dot(out, otherOut) = -1 when straight; > -0.65 means turn sharper than ~50°
+                const dot = outTx * otx + outTz * otz;
+                if (dot > -0.65) {
+                  return { baseTrim: Math.max(1.2, e.width * 0.26), isJunction: false, wantsCrosswalk: false };
+                }
+                // Gentle curve: keep centerline nearly continuous around smooth bends!
+                return { baseTrim: 0.35, isJunction: false, wantsCrosswalk: false };
               }
-              const bw = 0.33;
-              const bx0l = p0x + rx * (lat - bw);
-              const bz0l = p0z + rz * (lat - bw);
-              const bx0r = p0x + rx * (lat + bw);
-              const bz0r = p0z + rz * (lat + bw);
-              const bx1r = p1x + rx * (lat + bw);
-              const bz1r = p1z + rz * (lat + bw);
-              const bx1l = p1x + rx * (lat - bw);
-              const bz1l = p1z + rz * (lat - bw);
+            }
+          }
+          return { baseTrim: 0.8, isJunction: false, wantsCrosswalk: false };
+        };
+
+        const endU = getMarkingEndInfo(e.u, degU, tx, tz);
+        const endV = getMarkingEndInfo(e.v, degV, -tx, -tz);
+        const clearSpan = e.length - endU.baseTrim - endV.baseTrim;
+
+        // Atomic crosswalk helper: verifies ALL bars are clear of crossing streets before emitting any bar!
+        const tryAddCrosswalk = (centerDist: number, stopTowardEnd: 1 | -1): boolean => {
+          if (centerDist < endU.baseTrim + 1.3 || centerDist > e.length - endV.baseTrim - 1.3) return false;
+          const cx = e.ax + tx * centerDist;
+          const cz = e.az + tz * centerDist;
+          if (isPointInsideOtherRoad(cx, cz, e, 0.85)) return false;
+
+          const barSpan = Math.max(4.4, e.width - 2.3);
+          const barCount = Math.max(4, Math.min(7, Math.round(barSpan / 1.45)));
+          const barHalfLen = 1.05;
+          const barHalfW = 0.32;
+          const p0x = e.ax + tx * (centerDist - barHalfLen);
+          const p0z = e.az + tz * (centerDist - barHalfLen);
+          const p1x = e.ax + tx * (centerDist + barHalfLen);
+          const p1z = e.az + tz * (centerDist + barHalfLen);
+
+          const validLats: number[] = [];
+          for (let b = 0; b < barCount; b++) {
+            const lat = barCount === 1 ? 0 : -barSpan * 0.5 + (b / (barCount - 1)) * barSpan;
+            const mx = cx + rx * lat;
+            const mz = cz + rz * lat;
+            if (
+              isPointInsideOtherRoad(mx, mz, e, 0.45) ||
+              isPointInsideOtherRoad(p0x + rx * lat, p0z + rz * lat, e, 0.35) ||
+              isPointInsideOtherRoad(p1x + rx * lat, p1z + rz * lat, e, 0.35)
+            ) {
+              continue;
+            }
+            validLats.push(lat);
+          }
+          // Reject fragmented crosswalks rather than drawing broken floating bars
+          if (validLats.length < Math.ceil(barCount * 0.8)) return false;
+
+          for (let k = 0; k < validLats.length; k++) {
+            const lat = validLats[k];
+            const bx0l = p0x + rx * (lat - barHalfW);
+            const bz0l = p0z + rz * (lat - barHalfW);
+            const bx0r = p0x + rx * (lat + barHalfW);
+            const bz0r = p0z + rz * (lat + barHalfW);
+            const bx1r = p1x + rx * (lat + barHalfW);
+            const bz1r = p1z + rz * (lat + barHalfW);
+            const bx1l = p1x + rx * (lat - barHalfW);
+            const bz1l = p1z + rz * (lat - barHalfW);
+            whiteLineBatch.addQuad(
+              bx0l, getAnkaraElevation(bx0l, bz0l) + Y_MARKING, bz0l, 0, 0,
+              bx0r, getAnkaraElevation(bx0r, bz0r) + Y_MARKING, bz0r, 1, 0,
+              bx1r, getAnkaraElevation(bx1r, bz1r) + Y_MARKING, bz1r, 1, 1,
+              bx1l, getAnkaraElevation(bx1l, bz1l) + Y_MARKING, bz1l, 0, 1
+            );
+          }
+
+          // Subtle crisp Turkish stop bar on right-hand approach lane (sağ şerit) for arterial/collector avenues
+          if (e.clsCode >= 2 && clearSpan >= 13.5) {
+            const stopDist = centerDist + stopTowardEnd * 1.95;
+            const spx = e.ax + tx * stopDist;
+            const spz = e.az + tz * stopDist;
+            // Approaching u travels along -T (right-hand = -R); approaching v travels along +T (right-hand = +R)
+            const sideSign = -stopTowardEnd;
+            const latA = sideSign * 0.35;
+            const latB = sideSign * (e.width * 0.44);
+            const latMin = Math.min(latA, latB);
+            const latMax = Math.max(latA, latB);
+            const midStopX = spx + rx * ((latMin + latMax) * 0.5);
+            const midStopZ = spz + rz * ((latMin + latMax) * 0.5);
+            if (!isPointInsideOtherRoad(midStopX, midStopZ, e, 0.5)) {
+              const s0x = spx - tx * 0.2;
+              const s0z = spz - tz * 0.2;
+              const s1x = spx + tx * 0.2;
+              const s1z = spz + tz * 0.2;
+              const q0x = s0x + rx * latMin;
+              const q0z = s0z + rz * latMin;
+              const q1x = s0x + rx * latMax;
+              const q1z = s0z + rz * latMax;
+              const q2x = s1x + rx * latMax;
+              const q2z = s1z + rz * latMax;
+              const q3x = s1x + rx * latMin;
+              const q3z = s1z + rz * latMin;
               whiteLineBatch.addQuad(
-                bx0l, getAnkaraElevation(bx0l, bz0l) + 0.215, bz0l, 0, 0,
-                bx0r, getAnkaraElevation(bx0r, bz0r) + 0.215, bz0r, 1, 0,
-                bx1r, getAnkaraElevation(bx1r, bz1r) + 0.215, bz1r, 1, 1,
-                bx1l, getAnkaraElevation(bx1l, bz1l) + 0.215, bz1l, 0, 1
+                q0x, getAnkaraElevation(q0x, q0z) + Y_MARKING, q0z, 0, 0,
+                q1x, getAnkaraElevation(q1x, q1z) + Y_MARKING, q1z, 1, 0,
+                q2x, getAnkaraElevation(q2x, q2z) + Y_MARKING, q2z, 1, 1,
+                q3x, getAnkaraElevation(q3x, q3z) + Y_MARKING, q3z, 0, 1
               );
             }
-          };
-
-          if (degU >= 3 && (OSM_NODE_MAX_CLS[e.u] || 0) >= 2) {
-            addCrosswalk(trimU + 1.15);
           }
-          if (degV >= 3 && (OSM_NODE_MAX_CLS[e.v] || 0) >= 2) {
-            addCrosswalk(e.length - trimV - 1.15);
+          return true;
+        };
+
+        // Prevent double-stacked crosswalks on short city blocks:
+        // Require >= 16u clear span for crosswalks at BOTH ends, or >= 10u for ONE end!
+        let hasCrosswalkU = false;
+        let hasCrosswalkV = false;
+        if (clearSpan >= 16.0) {
+          if (endU.wantsCrosswalk) hasCrosswalkU = tryAddCrosswalk(endU.baseTrim + 1.85, 1);
+          if (endV.wantsCrosswalk) hasCrosswalkV = tryAddCrosswalk(e.length - endV.baseTrim - 1.85, -1);
+        } else if (clearSpan >= 10.0) {
+          const prioU = endU.wantsCrosswalk ? (OSM_NODE_MAX_CLS[e.u] || 0) : -1;
+          const prioV = endV.wantsCrosswalk ? (OSM_NODE_MAX_CLS[e.v] || 0) : -1;
+          if (prioU >= prioV && endU.wantsCrosswalk) {
+            hasCrosswalkU = tryAddCrosswalk(endU.baseTrim + 1.85, 1);
+          } else if (endV.wantsCrosswalk) {
+            hasCrosswalkV = tryAddCrosswalk(e.length - endV.baseTrim - 1.85, -1);
           }
         }
 
-        // Solid white road-edge lines + properly aligned white dashed lane dividers (strictly clear of intersections!)
-        const sStart = trimU + (degU >= 3 && (OSM_NODE_MAX_CLS[e.u] || 0) >= 2 ? 2.85 : 0.45);
-        const sEnd = e.length - trimV - (degV >= 3 && (OSM_NODE_MAX_CLS[e.v] || 0) >= 2 ? 2.85 : 0.45);
-        const usableLen = sEnd - sStart;
+        // Stop dashed lane lines cleanly BEFORE crosswalks (>= 2.1u buffer) and BEFORE intersections (>= 2.2u buffer)!
+        const lineStart = endU.baseTrim + (hasCrosswalkU ? 4.95 : endU.isJunction ? 2.2 : 0);
+        const lineEnd = e.length - endV.baseTrim - (hasCrosswalkV ? 4.95 : endV.isJunction ? 2.2 : 0);
+        const usableLen = lineEnd - lineStart;
 
         const isSegmentClear = (d0: number, d1: number, lat: number, pad: number): boolean => {
           const dm = (d0 + d1) * 0.5;
@@ -3023,51 +3253,80 @@ export class CityRenderer {
           );
         };
 
-        if (usableLen > 2.2) {
-          // 1. Solid crisp white road-edge lines along BOTH outer road edges of every street!
+        // 1. Clean continuous shoulder edge lines ONLY on wide multi-lane boulevards (never fragmented stubs!)
+        if (e.clsCode >= 4 && e.width >= 13.0 && usableLen >= 10.0) {
           const edgeLat = e.width * 0.455;
-          const segStep = 3.6;
           for (const side of [-1, 1]) {
             const lat = edgeLat * side;
-            for (let d = sStart; d + 0.5 < sEnd; d += segStep) {
-              const d1 = Math.min(sEnd, d + segStep);
-              if (!isSegmentClear(d, d1, lat, 0.45)) continue;
+            const samples = Math.max(3, Math.ceil(usableLen / 7.5));
+            let allClear = true;
+            for (let s = 0; s <= samples; s++) {
+              const d = lineStart + (s / samples) * usableLen;
+              if (isPointInsideOtherRoad(e.ax + tx * d + rx * lat, e.az + tz * d + rz * lat, e, 0.55)) {
+                allClear = false;
+                break;
+              }
+            }
+            if (allClear) {
               this.pushSlopedRibbon(
                 whiteLineBatch,
-                e.ax + tx * d,
-                e.az + tz * d,
-                e.ax + tx * d1,
-                e.az + tz * d1,
-                0.12,
-                0.215,
-                6,
+                e.ax + tx * lineStart,
+                e.az + tz * lineStart,
+                e.ax + tx * lineEnd,
+                e.az + tz * lineEnd,
+                0.11,
+                Y_MARKING,
+                8,
                 lat
               );
             }
           }
+        }
 
-          // 2. Properly aligned WHITE dashed lane markings (skip micro-links < 4.2u between close intersections)
-          if (usableLen > 4.2) {
-            const laneOffsets =
-              e.clsCode >= 4
-                ? [-e.width * 0.22, 0, e.width * 0.22]
-                : [0];
-            const dashLen = e.clsCode >= 2 ? 3.5 : 2.8;
-            const step = e.clsCode >= 2 ? 6.8 : 6.0;
-            const dashHalfW = e.clsCode >= 2 ? 0.14 : 0.11;
+        // 2. Evenly distributed, symmetric dashed center/lane lines (ZERO chopped half-dash stubs!)
+        const dashLen = e.clsCode >= 2 ? 3.2 : 2.5;
+        const gapLen = e.clsCode >= 2 ? 3.4 : 3.2;
+        const pitch = dashLen + gapLen;
+        if (usableLen >= dashLen + 0.6) {
+          const dashCount = Math.floor((usableLen + gapLen) / pitch);
+          if (dashCount >= 1) {
+            const runLen = dashCount * dashLen + (dashCount - 1) * gapLen;
+            const runStart = lineStart + (usableLen - runLen) * 0.5;
+            const isMultiLane = e.clsCode >= 4 && e.width >= 13.0;
+            const dashOffsets = isMultiLane ? [-e.width * 0.23, e.width * 0.23] : [0];
+            const dashHalfW = e.clsCode >= 2 ? 0.135 : 0.11;
 
-            for (const latOff of laneOffsets) {
-              for (let d = sStart; d + 0.9 < sEnd; d += step) {
-                const d1 = Math.min(sEnd, d + dashLen);
-                if (!isSegmentClear(d, d1, latOff, 0.55)) continue;
+            // Wide multi-lane boulevards get a crisp continuous center divider line between opposing flows
+            if (isMultiLane && usableLen >= 8.0 && isSegmentClear(lineStart, lineEnd, 0, 0.55)) {
+              for (const medLat of [-0.17, 0.17]) {
                 this.pushSlopedRibbon(
                   whiteLineBatch,
-                  e.ax + tx * d,
-                  e.az + tz * d,
+                  e.ax + tx * lineStart,
+                  e.az + tz * lineStart,
+                  e.ax + tx * lineEnd,
+                  e.az + tz * lineEnd,
+                  0.085,
+                  Y_MARKING,
+                  8,
+                  medLat
+                );
+              }
+            }
+
+            for (let o = 0; o < dashOffsets.length; o++) {
+              const latOff = dashOffsets[o];
+              for (let k = 0; k < dashCount; k++) {
+                const d0 = runStart + k * pitch;
+                const d1 = d0 + dashLen;
+                if (!isSegmentClear(d0, d1, latOff, 0.55)) continue;
+                this.pushSlopedRibbon(
+                  whiteLineBatch,
+                  e.ax + tx * d0,
+                  e.az + tz * d0,
                   e.ax + tx * d1,
                   e.az + tz * d1,
                   dashHalfW,
-                  0.215,
+                  Y_MARKING,
                   6,
                   latOff
                 );
@@ -3078,86 +3337,32 @@ export class CityRenderer {
       }
     }
 
-    // Seamless edge-to-edge intersection polygons (deg >= 3) & flush dead-end caps (deg === 1):
-    // Degree-2 road bends are already seamlessly miter-joined above — ZERO circular bulges along streets!
-    const buildIntersectionRing = (nid: number, pt: { x: number; z: number }, extraHalfW: number): Array<[number, number]> | null => {
-      const adj = OSM_ADJ[nid];
-      if (!adj || adj.length < 3) return null;
-      const hubR = getNodeHubRadius(nid);
-      const arms: Array<{
-        ang: number;
-        rxPt: [number, number];
-        lxPt: [number, number];
-        tx: number;
-        tz: number;
-        hw: number;
-      }> = [];
-
-      for (let k = 0; k < adj.length; k++) {
-        const edge = OSM_EDGES[adj[k].edgeId];
-        if (!edge || edge.length < 0.5) continue;
-        const outTx = edge.u === nid ? (edge.bx - edge.ax) / edge.length : (edge.ax - edge.bx) / edge.length;
-        const outTz = edge.u === nid ? (edge.bz - edge.az) / edge.length : (edge.az - edge.bz) / edge.length;
-        const trim = Math.min(edge.length * 0.38, hubR * 0.78);
-        const px = pt.x + outTx * trim;
-        const pz = pt.z + outTz * trim;
-        const outRx = -outTz;
-        const outRz = outTx;
-        const hw = edge.width * 0.5 + extraHalfW;
-        // As theta = atan2(x, z) increases, (px + outRx*hw, pz + outRz*hw) precedes (px - outRx*hw, pz - outRz*hw)
-        arms.push({
-          ang: Math.atan2(outTx, outTz),
-          rxPt: [px + outRx * hw, pz + outRz * hw],
-          lxPt: [px - outRx * hw, pz - outRz * hw],
-          tx: outTx,
-          tz: outTz,
-          hw,
-        });
-      }
-      if (arms.length < 3) return null;
-      arms.sort((a, b) => a.ang - b.ang);
-
-      const ring: Array<[number, number]> = [];
-      for (let i = 0; i < arms.length; i++) {
-        const cur = arms[i];
-        const next = arms[(i + 1) % arms.length];
-        ring.push(cur.rxPt, cur.lxPt);
-        // Smooth chamfer/fillet midpoint between cur.lxPt and next.rxPt so corners curve neatly without jagged spikes
-        const midX = (cur.lxPt[0] + next.rxPt[0]) * 0.5;
-        const midZ = (cur.lxPt[1] + next.rxPt[1]) * 0.5;
-        const dMid = Math.hypot(midX - pt.x, midZ - pt.z);
-        const maxCornerR = hubR + extraHalfW + 0.55;
-        if (dMid > 0.5) {
-          const clampedR = Math.min(maxCornerR, Math.max(hubR * 0.78 + extraHalfW, dMid * 0.94));
-          ring.push([pt.x + ((midX - pt.x) / dMid) * clampedR, pt.z + ((midZ - pt.z) / dMid) * clampedR]);
-        }
-      }
-      return ring;
-    };
-
+    // Emit smooth filleted intersection polygons (deg >= 3) & flush dead-end caps (deg === 1)
     for (const [nid, pt] of seenNodes) {
       const deg = OSM_NODE_DEGREE[nid] || 1;
       if (deg >= 3) {
-        if (highDetail) {
-          const swRing = buildIntersectionRing(nid, pt, 2.2);
-          if (swRing) sidewalkBatch.addSlopedPolygon(pt.x, pt.z, 0.038, swRing, 0.1);
+        const layout = junctionLayouts.get(nid);
+        if (layout) {
+          if (highDetail) {
+            const swRing = buildIntersectionRing(layout, 2.2);
+            sidewalkBatch.addSlopedPolygon(pt.x, pt.z, Y_SIDEWALK, swRing, 0.1);
+          }
+          const cbRing = buildIntersectionRing(layout, 0.24);
+          curbBevelBatch.addSlopedPolygon(pt.x, pt.z, Y_CURB, cbRing, 1 / 14);
+          const asRing = buildIntersectionRing(layout, 0);
+          asphaltBatch.addSlopedPolygon(pt.x, pt.z, Y_ASPHALT, asRing, 1 / 14);
         }
-        const cbRing = buildIntersectionRing(nid, pt, 0.24);
-        if (cbRing) curbBevelBatch.addSlopedPolygon(pt.x, pt.z, 0.083, cbRing, 1 / 14);
-        const asRing = buildIntersectionRing(nid, pt, 0);
-        if (asRing) asphaltBatch.addSlopedPolygon(pt.x, pt.z, 0.148, asRing, 1 / 14);
       } else if (deg === 1) {
-        // Compact flush dead-end cap matching exact incident edge width (zero oversize circular bulge!)
         const adj = OSM_ADJ[nid];
         const incEdge = adj && adj[0] ? OSM_EDGES[adj[0].edgeId] : null;
         const r = incEdge ? incEdge.width * 0.5 : getNodeHubRadius(nid);
         if (highDetail) {
-          sidewalkBatch.addSlopedDisc(pt.x, pt.z, 0.036, r + 2.2, 14, 0.1);
+          sidewalkBatch.addSlopedDisc(pt.x, pt.z, Y_SIDEWALK, r + 2.2, 14, 0.1);
         }
-        curbBevelBatch.addSlopedDisc(pt.x, pt.z, 0.081, r + 0.24, 14, 1 / 14);
-        asphaltBatch.addSlopedDisc(pt.x, pt.z, 0.146, r, 14, 1 / 14);
+        curbBevelBatch.addSlopedDisc(pt.x, pt.z, Y_CURB, r + 0.24, 14, 1 / 14);
+        asphaltBatch.addSlopedDisc(pt.x, pt.z, Y_ASPHALT, r, 14, 1 / 14);
       } else {
-        // Degree-2 extreme hairpin fallback only (normal bends up to 110° are seamlessly mitered above!)
+        // Degree-2 extreme hairpin fallback only (normal curves are seamlessly mitered above!)
         const adj = OSM_ADJ[nid];
         if (adj && adj.length === 2) {
           const eA = OSM_EDGES[adj[0].edgeId];
@@ -3169,9 +3374,9 @@ export class CityRenderer {
             const bz = eB.u === nid ? (eB.bz - eB.az) / eB.length : (eB.az - eB.bz) / eB.length;
             if (ax * bx + az * bz > 0.35) {
               const r = Math.max(eA.width, eB.width) * 0.5;
-              if (highDetail) sidewalkBatch.addSlopedDisc(pt.x, pt.z, 0.036, r + 2.2, 14, 0.1);
-              curbBevelBatch.addSlopedDisc(pt.x, pt.z, 0.081, r + 0.24, 14, 1 / 14);
-              asphaltBatch.addSlopedDisc(pt.x, pt.z, 0.146, r, 14, 1 / 14);
+              if (highDetail) sidewalkBatch.addSlopedDisc(pt.x, pt.z, Y_SIDEWALK, r + 2.2, 14, 0.1);
+              curbBevelBatch.addSlopedDisc(pt.x, pt.z, Y_CURB, r + 0.24, 14, 1 / 14);
+              asphaltBatch.addSlopedDisc(pt.x, pt.z, Y_ASPHALT, r, 14, 1 / 14);
             }
           }
         }

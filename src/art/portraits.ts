@@ -1,37 +1,46 @@
 import { CareerMode, PortraitMood, PortraitSpec } from '../types/game';
+import driverUstaImg from '../assets/portraits/driver_usta.jpg';
+import driverGencImg from '../assets/portraits/driver_genc.jpg';
+import driverKasketImg from '../assets/portraits/driver_kasket.jpg';
+import driverAblaImg from '../assets/portraits/driver_abla.jpg';
+import driverGozlukImg from '../assets/portraits/driver_gozluk.jpg';
+import driverDayiImg from '../assets/portraits/driver_dayi.jpg';
+import driverModernImg from '../assets/portraits/driver_modern.jpg';
 
 export const DRIVER_TAXI_PORTRAIT: PortraitSpec = {
   skin: '#e8b58c',
   hairColor: '#251d18',
   hairStyle: 'wavy',
   shirtColor: '#1e3a5f',
-  accentColor: '#f59e0b',
+  accentColor: '#94a3b8',
   hat: 'none',
   glasses: 'none',
-  facialHair: 'stubble',
+  facialHair: 'mustache',
   accessory: 'none',
   age: 'adult',
   gender: 'm',
-  bgColor: '#e2eefb',
+  bgColor: '#f3d8a8',
   noseStyle: 'normal',
   jawStyle: 'normal',
+  imageUrl: driverUstaImg,
 };
 
 export const DRIVER_TAG_PORTRAIT: PortraitSpec = {
   skin: '#f0c4a0',
   hairColor: '#1f1b18',
   hairStyle: 'short',
-  shirtColor: '#1e293b',
-  accentColor: '#22c55e',
+  shirtColor: '#334155',
+  accentColor: '#f8fafc',
   hat: 'none',
   glasses: 'none',
   facialHair: 'none',
   accessory: 'none',
   age: 'young',
   gender: 'm',
-  bgColor: '#d4f4e4',
+  bgColor: '#2c4257',
   noseStyle: 'normal',
   jawStyle: 'thin',
+  imageUrl: driverGencImg,
 };
 
 export const POLICE_OFFICER_PORTRAIT: PortraitSpec = {
@@ -56,18 +65,20 @@ export const POLICE_OFFICER_PORTRAIT: PortraitSpec = {
  * of the player's currently chosen driver portrait!
  */
 export function ensureDistinctNpcPortrait(npc: PortraitSpec, driver: PortraitSpec): PortraitSpec {
-  const sameHair = npc.hairStyle === driver.hairStyle && npc.hat === driver.hat;
-  const sameFace = npc.facialHair === driver.facialHair && npc.glasses === driver.glasses;
-  if (!sameHair || !sameFace || npc.gender !== driver.gender) {
-    return npc;
+  // Never reuse the player's illustrated portrait on an NPC
+  const baseNpc = npc.imageUrl && npc.imageUrl === driver.imageUrl ? { ...npc, imageUrl: undefined } : npc;
+  const sameHair = baseNpc.hairStyle === driver.hairStyle && baseNpc.hat === driver.hat;
+  const sameFace = baseNpc.facialHair === driver.facialHair && baseNpc.glasses === driver.glasses;
+  if (!sameHair || !sameFace || baseNpc.gender !== driver.gender) {
+    return baseNpc;
   }
-  const altBg = npc.bgColor === driver.bgColor ? '#fde8c8' : npc.bgColor;
-  const altGlasses = npc.glasses === 'none' ? 'round' : 'none';
-  const altHat = npc.hat === 'none' ? 'none' : 'none';
-  const altHair = npc.hairStyle === 'short' ? 'curly' : npc.hairStyle === 'curly' ? 'receding' : 'short';
-  const altShirt = npc.shirtColor === driver.shirtColor ? '#6b4423' : npc.shirtColor;
+  const altBg = baseNpc.bgColor === driver.bgColor ? '#fde8c8' : baseNpc.bgColor;
+  const altGlasses = baseNpc.glasses === 'none' ? 'round' : 'none';
+  const altHat = baseNpc.hat === 'none' ? 'none' : 'none';
+  const altHair = baseNpc.hairStyle === 'short' ? 'curly' : baseNpc.hairStyle === 'curly' ? 'receding' : 'short';
+  const altShirt = baseNpc.shirtColor === driver.shirtColor ? '#6b4423' : baseNpc.shirtColor;
   return {
-    ...npc,
+    ...baseNpc,
     hairStyle: altHair,
     hat: altHat,
     glasses: altGlasses,
@@ -100,17 +111,18 @@ export const DRIVER_PORTRAIT_PRESETS: DriverPortraitPreset[] = [
       skin: '#e3aa7e',
       hairColor: '#362a23',
       hairStyle: 'short',
-      shirtColor: '#f4b41a',
-      accentColor: '#1d2b44',
+      shirtColor: '#4d5d3b',
+      accentColor: '#ede4d2',
       hat: 'cap',
       glasses: 'none',
       facialHair: 'mustache',
       accessory: 'none',
       age: 'adult',
       gender: 'm',
-      bgColor: '#f7e1b0',
+      bgColor: '#4b3b2c',
       noseStyle: 'big',
       jawStyle: 'square',
+      imageUrl: driverKasketImg,
     },
   },
   {
@@ -120,17 +132,18 @@ export const DRIVER_PORTRAIT_PRESETS: DriverPortraitPreset[] = [
       skin: '#efc19c',
       hairColor: '#472a1d',
       hairStyle: 'wavy',
-      shirtColor: '#f4b41a',
-      accentColor: '#1b253b',
+      shirtColor: '#7c322c',
+      accentColor: '#f5ead6',
       hat: 'none',
       glasses: 'none',
       facialHair: 'none',
       accessory: 'necklace',
       age: 'adult',
       gender: 'f',
-      bgColor: '#fae4bc',
+      bgColor: '#f3d0a4',
       noseStyle: 'button',
       jawStyle: 'round',
+      imageUrl: driverAblaImg,
     },
   },
   {
@@ -140,17 +153,18 @@ export const DRIVER_PORTRAIT_PRESETS: DriverPortraitPreset[] = [
       skin: '#e8b087',
       hairColor: '#2e221b',
       hairStyle: 'curly',
-      shirtColor: '#17994c',
-      accentColor: '#e8fff1',
+      shirtColor: '#2c5443',
+      accentColor: '#e2d5bf',
       hat: 'none',
       glasses: 'round',
       facialHair: 'beard',
       accessory: 'none',
       age: 'young',
       gender: 'm',
-      bgColor: '#d4f2e1',
+      bgColor: '#364552',
       noseStyle: 'normal',
       jawStyle: 'normal',
+      imageUrl: driverGozlukImg,
     },
   },
   {
@@ -160,17 +174,18 @@ export const DRIVER_PORTRAIT_PRESETS: DriverPortraitPreset[] = [
       skin: '#e2a77c',
       hairColor: '#989da6',
       hairStyle: 'receding',
-      shirtColor: '#8c4c2b',
-      accentColor: '#f4b41a',
+      shirtColor: '#7c4c29',
+      accentColor: '#ebd08a',
       hat: 'flatcap',
       glasses: 'square',
       facialHair: 'handlebar',
       accessory: 'scarf_yellow',
       age: 'senior',
       gender: 'm',
-      bgColor: '#f2d9b6',
+      bgColor: '#b56f4c',
       noseStyle: 'hook',
       jawStyle: 'square',
+      imageUrl: driverDayiImg,
     },
   },
   {
@@ -180,17 +195,18 @@ export const DRIVER_PORTRAIT_PRESETS: DriverPortraitPreset[] = [
       skin: '#f0c4a0',
       hairColor: '#231b18',
       hairStyle: 'ponytail',
-      shirtColor: '#17994c',
-      accentColor: '#e6fff0',
+      shirtColor: '#3d7284',
+      accentColor: '#f8fafc',
       hat: 'none',
       glasses: 'sunglasses',
       facialHair: 'none',
       accessory: 'none',
       age: 'young',
       gender: 'f',
-      bgColor: '#d4f5e2',
+      bgColor: '#484968',
       noseStyle: 'button',
       jawStyle: 'thin',
+      imageUrl: driverModernImg,
     },
   },
 ];
@@ -199,11 +215,7 @@ export function getDriverPortrait(career: CareerMode, portraitId?: string): Port
   if (portraitId) {
     const found = DRIVER_PORTRAIT_PRESETS.find((p) => p.id === portraitId);
     if (found) {
-      return {
-        ...found.spec,
-        shirtColor: career === 'taxi' ? '#e59f1a' : '#17994c',
-        accentColor: career === 'taxi' ? '#1b263b' : '#ecfff4',
-      };
+      return found.spec;
     }
   }
   return career === 'taxi' ? DRIVER_TAXI_PORTRAIT : DRIVER_TAG_PORTRAIT;
@@ -679,11 +691,16 @@ export function buildComicPortraitSvg(spec: PortraitSpec, mood: PortraitMood = '
 }
 
 export function renderPixelPortraitDataUrl(spec: PortraitSpec, mood: PortraitMood = 'neutral'): string {
+  if (spec.imageUrl) return spec.imageUrl;
   const svg = buildComicPortraitSvg(spec, mood);
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
 export function renderComicPortraitHtml(spec: PortraitSpec, mood: PortraitMood = 'neutral', alt = ''): string {
+  if (spec.imageUrl) {
+    const safeAlt = alt.replace(/"/g, '&quot;');
+    return `<img class="comic-portrait-img mood-${mood}" src="${spec.imageUrl}" alt="${safeAlt}" decoding="async" draggable="false" />`;
+  }
   const svg = buildComicPortraitSvg(spec, mood);
   if (!alt) return svg;
   return svg.replace('role="img">', `role="img" aria-label="${alt.replace(/"/g, '&quot;')}">`);
