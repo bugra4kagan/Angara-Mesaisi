@@ -1,3 +1,5 @@
+import { worldDistToKm } from './mapScale';
+export { worldDistToKm } from './mapScale';
 import osmBundleRaw from './ankaraOsmMap.json';
 import { DistrictDef, DistrictId, LandmarkDef, LandmarkModelId, NavRoutePoint } from '../types/game';
 import { CAR_WASHES, FUEL_STATIONS } from './livingCity';
@@ -1760,9 +1762,7 @@ const closedStampBuf = new Int32Array(OSM_NODES.length);
 let aStarRunStamp = 1;
 
 // Compact-map calibrated km conversion (255 world units = 1 km so trips, fares & ETA stay balanced!)
-export function worldDistToKm(worldDist: number): number {
-  return Math.max(0.2, Number((worldDist / 255).toFixed(1)));
-}
+
 
 export function computeShortestRoute(
   startX: number,

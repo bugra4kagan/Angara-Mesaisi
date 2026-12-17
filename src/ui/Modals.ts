@@ -2322,8 +2322,8 @@ export class ModalManager {
     const maintPct = Math.round(opts.maintenancePct ?? 100);
     const qPartial = computeRepairCost(opts.vehicle, opts.damagePct, 'partial', discount);
     const qFull = computeRepairCost(opts.vehicle, opts.damagePct, 'full', discount);
-    const mPartial = computeMaintenanceServiceQuote(opts.vehicle, maintPct, 'partial', discount);
-    const mFull = computeMaintenanceServiceQuote(opts.vehicle, maintPct, 'full', discount);
+    const mPartial = computeMaintenanceServiceQuote(opts.vehicle, opts.maintenancePct ?? 100, 'partial', discount);
+    const mFull = computeMaintenanceServiceQuote(opts.vehicle, opts.maintenancePct ?? 100, 'full', discount);
 
     const card = document.createElement('div');
     card.className = 'boss-card';
@@ -2560,7 +2560,7 @@ export class ModalManager {
     };
 
     if (opts.isEmpty) {
-      const qPaid = computeRefuelQuote(opts.vehicle, curFuel, 'roadside_paid', price);
+      const qPaid = computeRefuelQuote(opts.vehicle, opts.fuelPct, 'roadside_paid', price);
       const canPaid = opts.money >= qPaid.cost;
       const paidBtn = document.createElement('button');
       paidBtn.type = 'button';
@@ -2577,7 +2577,7 @@ export class ModalManager {
       const freeBtn = document.createElement('button');
       freeBtn.type = 'button';
       freeBtn.className = 'comic-btn comic-btn--dark';
-      const qFree = computeRefuelQuote(opts.vehicle, curFuel, 'roadside_free', price);
+      const qFree = computeRefuelQuote(opts.vehicle, opts.fuelPct, 'roadside_free', price);
       freeBtn.textContent = `🚚 ÜCRETSİZ ACİL YAKIT DESTEĞİ (+%${ROADSIDE_FUEL_FREE_PCT} · +${qFree.litersAdded.toFixed(1)} L · ₺0)`;
       freeBtn.addEventListener('click', () => {
         runAnimatedRefuel('roadside_free', qFree.targetFuel, qFree.litersAdded, 0);
@@ -2585,9 +2585,9 @@ export class ModalManager {
       allActionBtns.push(freeBtn);
       btnCol.appendChild(freeBtn);
     } else if (curFuel < 99) {
-      const q25 = computeRefuelQuote(opts.vehicle, curFuel, 'partial_25', price);
-      const q50 = computeRefuelQuote(opts.vehicle, curFuel, 'partial_50', price);
-      const qFull = computeRefuelQuote(opts.vehicle, curFuel, 'full', price);
+      const q25 = computeRefuelQuote(opts.vehicle, opts.fuelPct, 'partial_25', price);
+      const q50 = computeRefuelQuote(opts.vehicle, opts.fuelPct, 'partial_50', price);
+      const qFull = computeRefuelQuote(opts.vehicle, opts.fuelPct, 'full', price);
 
       const addFuelBtn = (
         label: string,
@@ -2673,8 +2673,8 @@ export class ModalManager {
 
     const cur = Math.round(opts.cleanlinessPct);
     const wash = opts.wash ?? CAR_WASHES[0];
-    const qStd = computeCarWashQuote(opts.vehicle, cur, 'standard', wash);
-    const qFull = computeCarWashQuote(opts.vehicle, cur, 'full', wash);
+    const qStd = computeCarWashQuote(opts.vehicle, opts.cleanlinessPct, 'standard', wash);
+    const qFull = computeCarWashQuote(opts.vehicle, opts.cleanlinessPct, 'full', wash);
 
     const card = document.createElement('div');
     card.className = 'boss-card';
@@ -2796,8 +2796,8 @@ export class ModalManager {
     const discount = opts.discountPct ?? 0;
     const qPartial = computeRepairCost(opts.vehicle, dmg, 'partial', discount);
     const qFull = computeRepairCost(opts.vehicle, dmg, 'full', discount);
-    const mPartial = computeMaintenanceServiceQuote(opts.vehicle, maint, 'partial', discount);
-    const mFull = computeMaintenanceServiceQuote(opts.vehicle, maint, 'full', discount);
+    const mPartial = computeMaintenanceServiceQuote(opts.vehicle, opts.maintenancePct ?? 100, 'partial', discount);
+    const mFull = computeMaintenanceServiceQuote(opts.vehicle, opts.maintenancePct ?? 100, 'full', discount);
     const barColor = dmg >= 70 ? '#dc2626' : dmg >= 35 ? '#d97706' : '#16a34a';
     const fuelColor = fuel <= 15 ? '#dc2626' : fuel <= 30 ? '#d97706' : '#16a34a';
     const maintColor = maint <= 30 ? '#dc2626' : maint <= 60 ? '#d97706' : '#0284c7';

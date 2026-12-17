@@ -8,6 +8,7 @@ import {
 } from '../types/game';
 import { getNativePlatform } from './nativeBridge';
 import {
+  canonicalSaveJson,
   evaluateSaveConflict,
   hasLocalSafetyBackup,
   loadProfile,
@@ -41,6 +42,8 @@ interface StoredCloudMeta {
   lastSyncedRevision: number;
   pendingSync: boolean;
   backupSlotIdx: number;
+  deletionPendingUid?: string;
+  baseline?: { uid: string; cloudDigest: string; localDigest: string };
 }
 
 function readCloudMeta(): StoredCloudMeta {
@@ -52,6 +55,8 @@ function readCloudMeta(): StoredCloudMeta {
         lastSyncedAt: typeof parsed.lastSyncedAt === 'number' ? parsed.lastSyncedAt : null,
         lastSyncedRevision: typeof parsed.lastSyncedRevision === 'number' ? parsed.lastSyncedRevision : 0,
         pendingSync: Boolean(parsed.pendingSync),
+        baseline: parsed.baseline,
+        deletionPendingUid: typeof parsed.deletionPendingUid === 'string' ? parsed.deletionPendingUid : undefined,
         backupSlotIdx: typeof parsed.backupSlotIdx === 'number' ? parsed.backupSlotIdx % 3 : 0,
       };
     }
@@ -128,6 +133,27 @@ function formatAuthErrorTr(err: unknown): string {
 type StateListener = (state: CloudAccountState) => void;
 type ProfileRestoredListener = (profile: PlayerProfile, note: string) => void;
 
+class CloudSaveChangedError extends Error {}
+
+async function digestSave(value: unknown): Promise<string> {
+  const bytes = new TextEncoder().encode(canonicalSaveJson(value));
+  const digest = await crypto.subtle.digest('SHA-256', bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function decodeCloudEnvelope(data: Partial<SaveEnvelope>): SaveEnvelope {
+  if (!data.profile) throw new Error('Bulut kaydı okunamadı.');
+  return {
+    schemaVersion: data.schemaVersion ?? 1,
+    revision: data.revision ?? 1,
+    updatedAt: data.updatedAt ?? 0,
+    deviceId: data.deviceId ?? 'cloud',
+    platform: data.platform ?? 'web',
+    appVersion: data.appVersion ?? '2.0.0',
+    profile: data.profile,
+  };
+}
+
 /**
  * Offline-First Account Linking & Cross-Platform Cloud Save Manager.
  * - Game ALWAYS runs & saves locally first without requiring internet or login.
@@ -137,6 +163,20 @@ type ProfileRestoredListener = (profile: PlayerProfile, note: string) => void;
  * - Prevents duplicate accounts & prevents older cloud/local saves from overwriting newer Taxi or TAG progress.
  */
 class CloudAccountService {
+  private cloudOperationInProgress = false;
+  private readonly conflictOwners = new WeakMap<SaveConflictSummary, string>();
+
+  private assertCurrentAccount(uid: string): void {
+    if (this.auth?.currentUser?.uid !== uid) throw new CloudSaveChangedError();
+  }
+
+  private assertLocalSaveUnchanged(expected: SaveEnvelope): void {
+    const current = loadSaveEnvelope();
+    if (current.revision !== expected.revision || evaluateSaveConflict(current, expected).action !== 'in_sync') {
+      throw new CloudSaveChangedError();
+    }
+  }
+
   private initialized = false;
   private initPromise: Promise<boolean> | null = null;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -332,6 +372,7 @@ class CloudAccountService {
    * to the currently authenticated persistent UID — preserving local progress & preventing duplicate accounts!
    */
   async signInOrLinkProvider(providerId: AuthProviderId): Promise<CloudSyncResult> {
+    if (this.cloudOperationInProgress) return { ok: false, message: 'Bir bulut işlemi sürüyor. Tekrar dene.' };
     const platform = getNativePlatform();
     if (providerId === 'play_games' && platform === 'ios') {
       return {
@@ -434,223 +475,135 @@ class CloudAccountService {
 
   private async fetchCloudEnvelope(uid: string): Promise<SaveEnvelope | null> {
     if (!this.db || !this.firestoreMod) return null;
-    const { doc, getDoc } = this.firestoreMod;
-    const ref = doc(this.db, 'users', uid, 'saves', 'profile');
-    const snap = await getDoc(ref);
-    if (!snap.exists()) return null;
-    const data = snap.data() as Partial<SaveEnvelope> | undefined;
-    if (!data || !data.profile) return null;
-    return {
-      schemaVersion: typeof data.schemaVersion === 'number' ? data.schemaVersion : 1,
-      revision: typeof data.revision === 'number' ? data.revision : 1,
-      updatedAt: typeof data.updatedAt === 'number' ? data.updatedAt : Date.now(),
-      deviceId: typeof data.deviceId === 'string' ? data.deviceId : 'cloud',
-      platform: data.platform === 'android' || data.platform === 'ios' ? data.platform : 'web',
-      appVersion: typeof data.appVersion === 'string' ? data.appVersion : '2.0.0',
-      profile: data.profile,
-    };
+    const { doc, getDocFromServer } = this.firestoreMod;
+    const snap = await getDocFromServer(doc(this.db, 'users', uid, 'saves', 'profile'));
+    return snap.exists() ? decodeCloudEnvelope(snap.data()) : null;
   }
 
-  private async uploadEnvelopeToCloud(uid: string, envelope: SaveEnvelope, writeBackupSlot: boolean): Promise<void> {
-    const { doc, setDoc } = this.firestoreMod;
-    const cleanPayload = JSON.parse(JSON.stringify(envelope)) as SaveEnvelope;
-    const mainRef = doc(this.db, 'users', uid, 'saves', 'profile');
-    await setDoc(mainRef, cleanPayload, { merge: false });
-
-    if (writeBackupSlot) {
-      const slot = this.meta.backupSlotIdx % 3;
-      const backupRef = doc(this.db, 'users', uid, 'backups', `snap_${slot}`);
-      await setDoc(backupRef, cleanPayload, { merge: false });
-      this.meta.backupSlotIdx = (slot + 1) % 3;
-    }
-
+  private async recordSync(uid: string, cloud: SaveEnvelope, local: SaveEnvelope): Promise<void> {
+    const [cloudDigest, localDigest] = await Promise.all([digestSave(cloud), digestSave(local.profile)]);
+    this.assertCurrentAccount(uid);
     const now = Date.now();
+    this.meta.baseline = { uid, cloudDigest, localDigest };
     this.meta.lastSyncedAt = now;
-    this.meta.lastSyncedRevision = envelope.revision;
-    this.meta.pendingSync = false;
+    this.meta.lastSyncedRevision = local.revision;
+    this.meta.pendingSync = loadSaveEnvelope().revision > local.revision;
     writeCloudMeta(this.meta);
     this.lastAutoSyncMs = now;
-    this.patchState({
-      status: 'synced',
-      lastSyncedAt: now,
-      pendingSync: false,
-      lastError: null,
-    });
+    this.patchState({ status: 'synced', lastSyncedAt: now, pendingSync: this.meta.pendingSync, lastError: null });
   }
 
-  /**
-   * Smart sign-in synchronization:
-   * - First link with empty cloud → preserves & uploads local progress automatically.
-   * - Newer/richer cloud save (e.g. reinstall or Android ↔ iOS migration) → saves local safety backup & restores cleanly.
-   * - Diverged offline progress → returns conflict summary with smart per-career merge recommendation.
-   */
+  private async uploadEnvelopeToCloud(
+    uid: string, envelope: SaveEnvelope, expectedCloud: SaveEnvelope | null, writeBackupSlot: boolean,
+  ): Promise<SaveEnvelope> {
+    const { doc, runTransaction } = this.firestoreMod;
+    const cleanPayload: SaveEnvelope = {
+      ...JSON.parse(JSON.stringify(envelope)),
+      revision: Math.max(envelope.revision, (expectedCloud?.revision ?? 0) + 1),
+    };
+    const mainRef = doc(this.db, 'users', uid, 'saves', 'profile');
+    const slot = this.meta.backupSlotIdx % 3;
+    const backupRef = doc(this.db, 'users', uid, 'backups', `snap_${slot}`);
+    const expected = canonicalSaveJson(expectedCloud);
+    await runTransaction(this.db, async (transaction: {
+      get(ref: typeof mainRef): Promise<{ exists(): boolean; data(): Partial<SaveEnvelope> }>;
+      set(ref: typeof mainRef, data: SaveEnvelope): void;
+    }) => {
+      const snapshot = await transaction.get(mainRef);
+      this.assertCurrentAccount(uid);
+      const current = snapshot.exists() ? decodeCloudEnvelope(snapshot.data()) : null;
+      if (canonicalSaveJson(current) !== expected) throw new CloudSaveChangedError();
+      transaction.set(mainRef, cleanPayload);
+      if (writeBackupSlot) transaction.set(backupRef, cleanPayload);
+    });
+    this.assertCurrentAccount(uid);
+    if (writeBackupSlot) this.meta.backupSlotIdx = (slot + 1) % 3;
+    return cleanPayload;
+  }
+
+  private syncError(err: unknown): CloudSyncResult {
+    const msg = err instanceof CloudSaveChangedError
+      ? 'Yerel kayıt, bulut yedeği veya hesap değişti. Yedekleri yeniden karşılaştırıp tekrar dene.'
+      : formatAuthErrorTr(err);
+    this.patchState({ status: 'error', lastError: msg });
+    return { ok: false, message: msg };
+  }
+
   async syncOnSignIn(): Promise<CloudSyncResult> {
-    if (!this.auth?.currentUser || !this.db) {
-      return { ok: false, message: 'Önce bir hesap bağlamalısın.' };
-    }
-    if (!this.state.online) {
-      this.patchState({ status: 'offline' });
-      return { ok: false, message: 'İnternet yok — çevrimdışı yerel kaydın kullanılıyor.' };
-    }
-
-    this.patchState({ status: 'syncing', lastError: null });
-    try {
-      const uid = this.auth.currentUser.uid as string;
-      const localEnv = loadSaveEnvelope();
-      const cloudEnv = await this.fetchCloudEnvelope(uid);
-
-      if (!cloudEnv) {
-        await this.uploadEnvelopeToCloud(uid, localEnv, true);
-        return {
-          ok: true,
-          message: 'Mevcut yerel Taksi ve TAG ilerlemen güvenle buluta yedeklendi!',
-        };
-      }
-
-      const evalRes = evaluateSaveConflict(localEnv, cloudEnv);
-      if (evalRes.action === 'in_sync') {
-        this.meta.lastSyncedAt = Date.now();
-        this.meta.lastSyncedRevision = Math.max(localEnv.revision, cloudEnv.revision);
-        this.meta.pendingSync = false;
-        writeCloudMeta(this.meta);
-        this.patchState({ status: 'synced', lastSyncedAt: this.meta.lastSyncedAt, pendingSync: false });
-        return { ok: true, message: 'Bulut kaydın cihazınla zaten güncel.' };
-      }
-
-      if (evalRes.action === 'use_local') {
-        await this.uploadEnvelopeToCloud(uid, localEnv, true);
-        return { ok: true, message: 'Daha güncel olan yerel kaydın buluta aktarıldı!' };
-      }
-
-      if (evalRes.action === 'use_cloud') {
-        saveLocalSafetyBackup(localEnv);
-        const restored = saveProfileFromEnvelope(cloudEnv);
-        this.meta.lastSyncedAt = Date.now();
-        this.meta.lastSyncedRevision = cloudEnv.revision;
-        this.meta.pendingSync = false;
-        writeCloudMeta(this.meta);
-        this.patchState({ status: 'synced', lastSyncedAt: this.meta.lastSyncedAt, pendingSync: false });
-        for (const cb of this.profileListeners) cb(restored, 'Buluttaki güncel ilerlemen geri yüklendi!');
-        return {
-          ok: true,
-          message: 'Buluttaki daha güncel Taksi & TAG kaydın otomatik geri yüklendi!',
-          updatedProfile: restored,
-        };
-      }
-
-      this.patchState({ status: 'conflict' });
-      return {
-        ok: false,
-        message: 'Cihazdaki ve buluttaki kayıtlar farklı ilerlemeler içeriyor. Nasıl birleştireceğini seç.',
-        conflict: evalRes.conflict,
-      };
-    } catch (err) {
-      const msg = formatAuthErrorTr(err);
-      this.patchState({ status: 'error', lastError: msg });
-      return { ok: false, message: msg };
-    }
+    return this.compareAndSync('sign_in');
   }
 
   async backupNow(silent = false): Promise<CloudSyncResult> {
-    if (!this.state.configured) {
-      return { ok: false, message: 'Firebase yapılandırması aktif değil; yerel kaydın cihazda güvende.' };
-    }
-    if (!this.state.online) {
-      this.meta.pendingSync = true;
-      writeCloudMeta(this.meta);
-      this.patchState({ status: 'offline', pendingSync: true });
-      return { ok: false, message: 'Çevrimdışısın — bağlantı gelince otomatik yedeklenecek.' };
-    }
-    if (!this.auth?.currentUser || !this.db) {
-      return { ok: false, message: 'Buluta yedeklemek için önce bir hesap bağlamalısın.' };
-    }
-
-    this.patchState({ status: 'syncing', lastError: null });
-    try {
-      const uid = this.auth.currentUser.uid as string;
-      const localEnv = loadSaveEnvelope();
-      const cloudEnv = await this.fetchCloudEnvelope(uid);
-      if (cloudEnv) {
-        const check = evaluateSaveConflict(localEnv, cloudEnv);
-        if (check.action === 'use_cloud' || check.action === 'conflict') {
-          this.patchState({ status: 'conflict' });
-          return {
-            ok: false,
-            message: 'Bulutta daha yeni veya farklı bir kayıt bulundu. Eski verinin üzerine yazılmaması için seçim yap.',
-            conflict: check.conflict ?? {
-              localRevision: localEnv.revision,
-              cloudRevision: cloudEnv.revision,
-              localUpdatedAt: localEnv.updatedAt,
-              cloudUpdatedAt: cloudEnv.updatedAt,
-              localSummary: `Yerel rev.${localEnv.revision}`,
-              cloudSummary: `Bulut rev.${cloudEnv.revision}`,
-              recommended: 'merge_best',
-              localEnvelope: localEnv,
-              cloudEnvelope: cloudEnv,
-            },
-          };
-        }
-      }
-      await this.uploadEnvelopeToCloud(uid, localEnv, !silent);
-      return { ok: true, message: 'Taksi ve TAG kariyerlerin buluta yedeklendi!' };
-    } catch (err) {
-      const msg = formatAuthErrorTr(err);
-      this.patchState({ status: 'error', lastError: msg });
-      return { ok: false, message: msg };
-    }
+    return this.compareAndSync('backup', silent);
   }
 
   async restoreFromCloud(): Promise<CloudSyncResult> {
+    return this.compareAndSync('restore');
+  }
+
+  private async compareAndSync(mode: 'sign_in' | 'backup' | 'restore', silent = false): Promise<CloudSyncResult> {
     if (!this.state.configured || !this.auth?.currentUser || !this.db) {
-      return { ok: false, message: 'Buluttan geri yüklemek için giriş yapmış olmalısın.' };
+      return { ok: false, message: 'Bulut yedekleri için önce bir hesap bağlamalısın.' };
     }
     if (!this.state.online) {
-      return { ok: false, message: 'İnternet bağlantısı olmadan buluttan geri yükleme yapılamaz.' };
+      return { ok: false, message: 'Bulut yedekleri için internet bağlantısı gerekir.' };
+    }
+    if (this.cloudOperationInProgress) return { ok: false, message: 'Bir bulut işlemi sürüyor. Tekrar dene.' };
+    if (this.meta.deletionPendingUid === this.auth.currentUser.uid) {
+      return { ok: false, message: 'Hesap silme işlemi tamamlanmayı bekliyor. Hesap silmeyi tekrar dene.' };
     }
 
+    this.cloudOperationInProgress = true;
     this.patchState({ status: 'syncing', lastError: null });
     try {
       const uid = this.auth.currentUser.uid as string;
-      const localEnv = loadSaveEnvelope();
-      const cloudEnv = await this.fetchCloudEnvelope(uid);
-      if (!cloudEnv) {
-        this.patchState({ status: 'idle' });
-        return { ok: false, message: 'Bu hesap için bulutta kayıtlı bir yedek bulunamadı.' };
+      const local = loadSaveEnvelope();
+      const cloud = await this.fetchCloudEnvelope(uid);
+      this.assertCurrentAccount(uid);
+      if (!cloud) {
+        if (mode === 'restore') {
+          this.patchState({ status: 'idle' });
+          return { ok: false, message: 'Bu hesap için bulut yedeği bulunamadı.' };
+        }
+        const uploaded = await this.uploadEnvelopeToCloud(uid, local, null, !silent);
+        await this.recordSync(uid, uploaded, local);
+        return { ok: true, message: 'Taksi ve TAG kariyerlerin buluta yedeklendi!' };
       }
 
-      const check = evaluateSaveConflict(localEnv, cloudEnv);
-      if (check.action === 'use_local' || check.action === 'conflict') {
-        this.patchState({ status: 'conflict' });
-        return {
-          ok: false,
-          message: 'Cihazındaki ilerleme buluttakinden farklı veya daha yeni. Çakışma çözümünü seç.',
-          conflict: check.conflict ?? {
-            localRevision: localEnv.revision,
-            cloudRevision: cloudEnv.revision,
-            localUpdatedAt: localEnv.updatedAt,
-            cloudUpdatedAt: cloudEnv.updatedAt,
-            localSummary: `Yerel rev.${localEnv.revision}`,
-            cloudSummary: `Bulut rev.${cloudEnv.revision}`,
-            recommended: 'merge_best',
-            localEnvelope: localEnv,
-            cloudEnvelope: cloudEnv,
-          },
-        };
+      const comparison = evaluateSaveConflict(local, cloud);
+      if (comparison.action === 'in_sync') {
+        await this.recordSync(uid, cloud, local);
+        return { ok: true, message: 'Yerel kayıt ve bulut yedeği aynı.' };
       }
 
-      saveLocalSafetyBackup(localEnv);
-      const restored = saveProfileFromEnvelope(cloudEnv);
-      this.meta.lastSyncedAt = Date.now();
-      this.meta.lastSyncedRevision = cloudEnv.revision;
-      this.meta.pendingSync = false;
-      writeCloudMeta(this.meta);
-      this.patchState({ status: 'synced', lastSyncedAt: this.meta.lastSyncedAt, pendingSync: false });
-      for (const cb of this.profileListeners) cb(restored, 'Bulut yedeğin başarıyla geri yüklendi!');
-      return { ok: true, message: 'Bulut yedeğin başarıyla geri yüklendi!', updatedProfile: restored };
+      const baseline = this.meta.baseline;
+      if (baseline?.uid === uid) {
+        if (mode !== 'restore' && baseline.cloudDigest === await digestSave(cloud)) {
+          this.assertCurrentAccount(uid);
+          const uploaded = await this.uploadEnvelopeToCloud(uid, local, cloud, !silent);
+          await this.recordSync(uid, uploaded, local);
+          return { ok: true, message: 'Taksi ve TAG kariyerlerin buluta yedeklendi!' };
+        }
+        if (mode !== 'backup' && baseline.localDigest === await digestSave(local.profile)) {
+          this.assertCurrentAccount(uid);
+          this.assertLocalSaveUnchanged(local);
+          saveLocalSafetyBackup(local);
+          const restored = saveProfileFromEnvelope(cloud);
+          await this.recordSync(uid, cloud, loadSaveEnvelope());
+          const message = 'Bulut yedeğin başarıyla geri yüklendi!';
+          for (const cb of this.profileListeners) cb(restored, message);
+          return { ok: true, message, updatedProfile: restored };
+        }
+      }
+
+      const conflict = comparison.conflict!;
+      this.conflictOwners.set(conflict, uid);
+      this.patchState({ status: 'conflict' });
+      return { ok: false, message: 'Cihazdaki ve buluttaki kayıtlar farklı. Kullanmak istediğin kaydı seç.', conflict };
     } catch (err) {
-      const msg = formatAuthErrorTr(err);
-      this.patchState({ status: 'error', lastError: msg });
-      return { ok: false, message: msg };
+      return this.syncError(err);
+    } finally {
+      this.cloudOperationInProgress = false;
     }
   }
 
@@ -661,10 +614,13 @@ class CloudAccountService {
     if (!this.auth?.currentUser || !this.db) {
       return { ok: false, message: 'Hesap oturumu bulunamadı.' };
     }
+    if (this.cloudOperationInProgress) return { ok: false, message: 'Bir bulut işlemi sürüyor. Tekrar dene.' };
+    this.cloudOperationInProgress = true;
     this.patchState({ status: 'syncing', lastError: null });
     try {
       const uid = this.auth.currentUser.uid as string;
-      saveLocalSafetyBackup(conflict.localEnvelope);
+      if (this.conflictOwners.get(conflict) !== uid || this.meta.deletionPendingUid === uid) throw new CloudSaveChangedError();
+      this.assertLocalSaveUnchanged(conflict.localEnvelope);
 
       let finalEnvelope: SaveEnvelope;
       if (strategy === 'use_local') {
@@ -689,8 +645,12 @@ class CloudAccountService {
         };
       }
 
-      const savedProfile = saveProfileFromEnvelope(finalEnvelope);
-      await this.uploadEnvelopeToCloud(uid, finalEnvelope, true);
+      const uploaded = await this.uploadEnvelopeToCloud(uid, finalEnvelope, conflict.cloudEnvelope, true);
+      this.assertLocalSaveUnchanged(conflict.localEnvelope);
+      saveLocalSafetyBackup(conflict.localEnvelope);
+      const savedProfile = saveProfileFromEnvelope(uploaded);
+      await this.recordSync(uid, uploaded, loadSaveEnvelope());
+      this.conflictOwners.delete(conflict);
       const note =
         strategy === 'merge_best'
           ? 'Taksi ve TAG kariyerlerinin en güncel kısımları akıllıca birleştirildi!'
@@ -700,9 +660,9 @@ class CloudAccountService {
       for (const cb of this.profileListeners) cb(savedProfile, note);
       return { ok: true, message: note, updatedProfile: savedProfile };
     } catch (err) {
-      const msg = formatAuthErrorTr(err);
-      this.patchState({ status: 'error', lastError: msg });
-      return { ok: false, message: msg };
+      return this.syncError(err);
+    } finally {
+      this.cloudOperationInProgress = false;
     }
   }
 
@@ -720,6 +680,7 @@ class CloudAccountService {
   }
 
   async signOutAccount(): Promise<CloudSyncResult> {
+    if (this.cloudOperationInProgress) return { ok: false, message: 'Bir bulut işlemi sürüyor. Tekrar dene.' };
     if (!this.auth || !this.firebaseAuthMod) {
       this.patchState({ mode: 'guest', uid: null, displayName: null, email: null, linkedProviders: [] });
       return { ok: true, message: 'Misafir moduna geçildi. Yerel kayıtların cihazda korunuyor.' };
@@ -744,7 +705,7 @@ class CloudAccountService {
   }
 
   /**
-   * Secure App Store & Google Play compliant account deletion:
+   * Deletes the signed-in user’s Firestore data before requesting Auth deletion.
    * 1. Deletes Firestore per-user saves & rolling backups (`users/{uid}/saves/profile`, `backups/snap_0..2`).
    * 2. Calls configured Sign in with Apple token revocation endpoint if user linked Apple.
    * 3. Permanently deletes the Firebase Authentication account.
@@ -758,19 +719,43 @@ class CloudAccountService {
       return { ok: false, message: 'Hesap silme işlemi için internet bağlantısı gerekir.' };
     }
 
+    if (this.cloudOperationInProgress) return { ok: false, message: 'Bir bulut işlemi sürüyor. Tekrar dene.' };
+    this.cloudOperationInProgress = true;
     this.patchState({ status: 'syncing', lastError: null });
     try {
       const user = this.auth.currentUser;
       const uid = user.uid as string;
       const hadApple = mapFirebaseProviders(user.providerData).includes('apple');
 
-      // 1. Optional Apple Sign-In token revocation hook (required by App Store Guideline 5.1.1(v))
+      const { doc, writeBatch } = this.firestoreMod;
+      const paths = [
+        doc(this.db, 'users', uid, 'saves', 'profile'),
+        doc(this.db, 'users', uid, 'backups', 'snap_0'),
+        doc(this.db, 'users', uid, 'backups', 'snap_1'),
+        doc(this.db, 'users', uid, 'backups', 'snap_2'),
+      ];
+      this.assertCurrentAccount(uid);
+      const batch = writeBatch(this.db);
+      for (const ref of paths) batch.delete(ref);
+      try {
+        await batch.commit();
+      } catch {
+        const message = 'Bulut yedekleri silinemedi. Hesabın duruyor. Bağlantını kontrol edip tekrar dene.';
+        this.patchState({ status: 'error', lastError: message });
+        return { ok: false, message };
+      }
+
+      this.assertCurrentAccount(uid);
+
+      this.meta.deletionPendingUid = uid;
+      writeCloudMeta(this.meta);
+      // Keep the existing optional Apple revocation integration.
       const env = (import.meta as unknown as { env?: Record<string, string | undefined> }).env ?? {};
       const revokeEndpoint = (env.VITE_APPLE_REVOKE_ENDPOINT ?? '').trim();
       if (hadApple && revokeEndpoint) {
         try {
           const idToken = await user.getIdToken();
-          await fetch(revokeEndpoint, {
+          const response = await fetch(revokeEndpoint, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -778,24 +763,17 @@ class CloudAccountService {
             },
             body: JSON.stringify({ uid }),
           });
+          if (!response.ok) throw new Error();
         } catch {
-          // Non-blocking fallback: still proceed with Firestore & Auth deletion
+          throw new Error('Apple bağlantısı kaldırılamadı. Hesap silmeyi tekrar dene.');
         }
       }
 
-      // 2. Purge all user documents in Firestore
-      const { doc, deleteDoc } = this.firestoreMod;
-      const paths = [
-        doc(this.db, 'users', uid, 'saves', 'profile'),
-        doc(this.db, 'users', uid, 'backups', 'snap_0'),
-        doc(this.db, 'users', uid, 'backups', 'snap_1'),
-        doc(this.db, 'users', uid, 'backups', 'snap_2'),
-      ];
-      await Promise.allSettled(paths.map((ref) => deleteDoc(ref)));
-
-      // 3. Delete Firebase Auth account
+      this.assertCurrentAccount(uid);
       await this.firebaseAuthMod.deleteUser(user);
+      this.meta.deletionPendingUid = undefined;
 
+      this.meta.baseline = undefined;
       this.meta.lastSyncedAt = null;
       this.meta.lastSyncedRevision = 0;
       this.meta.pendingSync = false;
@@ -822,6 +800,8 @@ class CloudAccountService {
       const msg = formatAuthErrorTr(err);
       this.patchState({ status: 'error', lastError: msg });
       return { ok: false, message: msg };
+    } finally {
+      this.cloudOperationInProgress = false;
     }
   }
 }

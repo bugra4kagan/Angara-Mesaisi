@@ -1046,7 +1046,7 @@ export function hydrateBossState(career: CareerMode, raw?: Partial<BossCareerSta
     if (!src || typeof src !== 'object') return out;
     for (const [vid, val] of Object.entries(src)) {
       if (!vid.startsWith(prefix) || typeof val !== 'number' || !Number.isFinite(val)) continue;
-      out[vid] = Math.max(0, Math.min(100, Math.round(val * 10) / 10));
+      out[vid] = Math.max(0, Math.min(100, val));
     }
     return out;
   };

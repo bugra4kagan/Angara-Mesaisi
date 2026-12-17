@@ -8,6 +8,7 @@ import {
   VehicleDef,
   WeatherMood,
 } from '../types/game';
+import { worldDistToKm } from './mapScale';
 import { VEHICLE_CLASS_META } from './vehicles';
 
 // ==================== 1. ANKARA FUEL STATIONS (ANGARA PETROL · VERIFIED ROADSIDE LOTS) ====================
@@ -145,7 +146,7 @@ export const CAR_WASHES: CarWashDef[] = [
 // ==================== 3. PERSISTENT VEHICLE METRIC HELPERS (0..100%) ====================
 export function clampPercent(val: number, fallback = 100): number {
   if (!Number.isFinite(val)) return fallback;
-  return Math.max(0, Math.min(100, Math.round(val * 10) / 10));
+  return Math.max(0, Math.min(100, val));
 }
 
 export function getVehicleFuel(boss: BossCareerState | undefined | null, vehicleId: string): number {
@@ -229,10 +230,10 @@ export function computeFuelStepDrain(params: {
   const { vehicle, movedWorldUnits, dt, throttle, nitroActive, maintenancePct } = params;
   const prof = getVehicleFuelProfile(vehicle);
   const maint = getMaintenancePerformanceImpact(maintenancePct);
-  const kmMoved = Math.max(0, movedWorldUnits) / 255; // calibrated to compact Ankara map (255u = 1 km)
+  const kmMoved = worldDistToKm(movedWorldUnits);
 
   let driveDrain = kmMoved * prof.perKmPct;
-  if (throttle > 0.35 && movedWorldUnits > 0.01) {
+  if (throttle > 0.35) {
     driveDrain *= 1 + (prof.accelMultiplier - 1) * Math.min(1, throttle);
   }
   if (nitroActive) {
@@ -265,7 +266,7 @@ export function computeRefuelQuote(
   }
   if (mode === 'roadside_paid') {
     const added = Math.min(100 - cur, ROADSIDE_FUEL_PAID_PCT);
-    const target = Math.min(100, Math.round((cur + added) * 10) / 10);
+    const target = Math.min(100, cur + added);
     const cost = Math.max(24, Math.round(added * 0.92 * tankScale + 12));
     const litersAdded = Math.round(((added / 100) * tankLiters) * 10) / 10;
     const mobilePerLiter = litersAdded > 0 ? Math.round((cost / litersAdded) * 100) / 100 : pricePerLiter;
@@ -279,7 +280,7 @@ export function computeRefuelQuote(
 
   const desiredAdd = mode === 'partial_25' ? 25 : mode === 'partial_50' ? 50 : missing;
   const addedPct = Math.min(missing, desiredAdd);
-  const targetFuel = Math.min(100, Math.round((cur + addedPct) * 10) / 10);
+  const targetFuel = Math.min(100, cur + addedPct);
   const litersAdded = Math.round(((addedPct / 100) * tankLiters) * 10) / 10;
   // Balanced pricing: full starter tank ~₺58–₺65; partial +25% ~₺15–₺18
   const cost = Math.max(8, Math.round(addedPct * stationPricePerPct * tankScale));
@@ -293,7 +294,7 @@ export function computeMaintenanceWear(params: {
   nitroActive: boolean;
   weather: WeatherMood;
 }): number {
-  const kmMoved = Math.max(0, params.movedWorldUnits) / 255;
+  const kmMoved = worldDistToKm(params.movedWorldUnits);
   if (kmMoved <= 0) return 0;
   const maintFactor = Math.max(0.85, Math.min(1.65, (params.vehicle.maintenancePerKm ?? 5) / 5.5));
   const weatherMult =
@@ -314,7 +315,7 @@ export function computeMaintenanceServiceQuote(
   if (missing <= 0.5) return { cost: 0, targetMaintenance: 100, restoredPoints: 0 };
 
   const restoredPoints = mode === 'partial' ? Math.min(missing, Math.max(30, Math.round(missing * 0.55))) : missing;
-  const targetMaintenance = Math.min(100, Math.round((cur + restoredPoints) * 10) / 10);
+  const targetMaintenance = Math.min(100, cur + restoredPoints);
   const clsMult = VEHICLE_CLASS_META[vehicle.vehicleClass ?? 'economy']?.fareMultiplier ?? 1.0;
   // Balanced: full 0->100% service ~₺75 starter, ~₺135 VIP; OSTİM -20% applies!
   const basePerPoint = 0.78 * Math.pow(clsMult, 1.3);
@@ -396,7 +397,7 @@ export function computeCleanlinessLoss(params: {
   dt: number;
   weather: WeatherMood;
 }): number {
-  const kmMoved = Math.max(0, params.movedWorldUnits) / 255;
+  const kmMoved = worldDistToKm(params.movedWorldUnits);
   const wx = getWeatherCityEffect(params.weather);
   const driveDirt = kmMoved * 1.65 * wx.dirtRateMult;
   // Gentle splash/rain settling even at low speed in rain/snow
@@ -423,7 +424,7 @@ export function computeCarWashQuote(
   if (mode === 'standard') {
     return {
       cost: Math.round(baseStd * sizeMult),
-      targetCleanliness: Math.min(100, Math.round(cur + 55)),
+      targetCleanliness: Math.min(100, cur + 55),
     };
   }
   return {

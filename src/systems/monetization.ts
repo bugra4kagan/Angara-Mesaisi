@@ -21,11 +21,7 @@ import { getNativePlatform } from './nativeBridge';
 
 export const MONETIZATION_POLICY_VERSION = 'v1-2026-12';
 
-/**
- * Production monetization is STRICTLY DISABLED by default.
- * Real ad units and real store billing never run unless explicitly enabled via external build-time
- * configuration AND backed by verified native Capacitor plugins + server receipt validation.
- */
+/** Local sandbox configuration. */
 export interface MonetizationRuntimeConfig {
   productionEnabled: boolean;
   sandboxEnabled: boolean;
@@ -33,29 +29,17 @@ export interface MonetizationRuntimeConfig {
   allowInterstitials: false;
   allowSubscriptions: false;
   allowRandomizedPaidRewards: false;
-  receiptVerifyEndpoint: string | null;
-}
-
-function readEnvFlag(name: string): string | undefined {
-  try {
-    const metaEnv = (import.meta as unknown as { env?: Record<string, string | undefined> })?.env;
-    return metaEnv?.[name];
-  } catch {
-    return undefined;
-  }
 }
 
 export function getMonetizationConfig(): MonetizationRuntimeConfig {
-  const prodFlag = readEnvFlag('VITE_MONETIZATION_PROD_ENABLED') === 'true';
-  const receiptUrl = readEnvFlag('VITE_RECEIPT_VERIFY_URL') || null;
+  // This client supports sandbox activity only. Production requires a separate server-backed flow.
   return {
-    productionEnabled: prodFlag,
-    sandboxEnabled: !prodFlag,
+    productionEnabled: false,
+    sandboxEnabled: true,
     allowBanners: false,
     allowInterstitials: false,
     allowSubscriptions: false,
     allowRandomizedPaidRewards: false,
-    receiptVerifyEndpoint: receiptUrl,
   };
 }
 
@@ -257,7 +241,7 @@ export interface RewardedAdResult {
   status: RewardedAdOutcomeStatus;
   placement: RewardedAdPlacement;
   sessionId: string;
-  rewardVerified: boolean;
+  sandboxRewardGranted: boolean;
   messageTr: string;
 }
 
@@ -272,7 +256,6 @@ export interface RewardedAdAdapter {
     completed: boolean;
     cancelled?: boolean;
     unavailable?: boolean;
-    verificationToken?: string;
     error?: string;
   }>;
 }
@@ -330,7 +313,6 @@ export class CapacitorRewardedAdAdapter implements RewardedAdAdapter {
     completed: boolean;
     cancelled?: boolean;
     unavailable?: boolean;
-    verificationToken?: string;
     error?: string;
   }> {
     const plugin = getNativeAdMobPlugin();
@@ -351,7 +333,6 @@ export class CapacitorRewardedAdAdapter implements RewardedAdAdapter {
       if (reward && (typeof reward.amount === 'number' ? reward.amount > 0 : true)) {
         return {
           completed: true,
-          verificationToken: `admob_test_${params.sessionId}_${Date.now()}`,
         };
       }
       return { completed: false, cancelled: true };
@@ -387,7 +368,6 @@ export class SandboxRewardedAdAdapter implements RewardedAdAdapter {
     completed: boolean;
     cancelled?: boolean;
     unavailable?: boolean;
-    verificationToken?: string;
     error?: string;
   }> {
     this.lastSafetyOptions = params.safety;
@@ -402,7 +382,6 @@ export class SandboxRewardedAdAdapter implements RewardedAdAdapter {
     }
     return {
       completed: true,
-      verificationToken: `sandbox_verified_${params.sessionId}`,
     };
   }
 }
@@ -467,33 +446,6 @@ export interface StoreBillingAdapter {
   verifyReceipt(receipt: PurchaseReceiptPayload): Promise<{ valid: boolean; reason?: string }>;
 }
 
-interface CapacitorPurchasesPluginLike {
-  getProducts?(opts: { productIdentifiers: string[] }): Promise<{
-    products?: Array<{ identifier: string; priceString?: string; currencyCode?: string }>;
-  }>;
-  purchaseProduct?(opts: { productIdentifier: string }): Promise<{
-    transactionId?: string;
-    pending?: boolean;
-    receipt?: string;
-  }>;
-  restorePurchases?(): Promise<{
-    transactions?: Array<{ productIdentifier: string; transactionId: string; receipt?: string }>;
-  }>;
-}
-
-function getNativePurchasesPlugin(): CapacitorPurchasesPluginLike | null {
-  try {
-    const plugins = (Capacitor as unknown as { Plugins?: Record<string, unknown> })?.Plugins;
-    const purchases = plugins?.NativePurchases as CapacitorPurchasesPluginLike | undefined;
-    if (purchases && typeof purchases.purchaseProduct === 'function') {
-      return purchases;
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
-
 export class SandboxStoreBillingAdapter implements StoreBillingAdapter {
   readonly name = 'sandbox_mock_billing';
   public nextPurchaseOutcome: 'purchased' | 'pending' | 'cancelled' | 'failed' = 'purchased';
@@ -512,26 +464,6 @@ export class SandboxStoreBillingAdapter implements StoreBillingAdapter {
   }
 
   async fetchProductListings(productIds: string[]): Promise<StoreProductListing[]> {
-    const nativePlugin = getNativePurchasesPlugin();
-    const platform = getNativePlatform();
-    if (nativePlugin?.getProducts && getMonetizationConfig().productionEnabled) {
-      try {
-        const res = await nativePlugin.getProducts({ productIdentifiers: productIds });
-        const byId = new Map((res.products ?? []).map((p) => [p.identifier, p]));
-        return productIds.map((id) => {
-          const hit = byId.get(id);
-          return {
-            productId: id,
-            localizedPrice: hit?.priceString ?? null,
-            currencyCode: hit?.currencyCode ?? null,
-            availableForPurchase: Boolean(hit),
-            source: platform === 'ios' ? 'apple_storekit' : 'google_play',
-          };
-        });
-      } catch {
-        // Fall through cleanly to unpriced sandbox listing
-      }
-    }
     return productIds.map((productId) => ({
       productId,
       localizedPrice: null,
@@ -563,7 +495,7 @@ export class SandboxStoreBillingAdapter implements StoreBillingAdapter {
     if (this.nextPurchaseOutcome === 'pending') {
       return { status: 'pending', receipt };
     }
-    this.sandboxOwnedReceipts.push(receipt);
+    this.sandboxOwnedReceipts.push({ ...receipt });
     return { status: 'purchased', receipt };
   }
 
@@ -575,7 +507,7 @@ export class SandboxStoreBillingAdapter implements StoreBillingAdapter {
   }> {
     return {
       ok: true,
-      receipts: [...this.sandboxOwnedReceipts],
+      receipts: this.sandboxOwnedReceipts.map((receipt) => ({ ...receipt })),
       pending: [],
     };
   }
@@ -590,30 +522,12 @@ export class SandboxStoreBillingAdapter implements StoreBillingAdapter {
     if (!getCosmeticProduct(receipt.productId)) {
       return { valid: false, reason: 'unknown_product' };
     }
-    const cfg = getMonetizationConfig();
-    if (cfg.productionEnabled) {
-      if (!cfg.receiptVerifyEndpoint) {
-        return { valid: false, reason: 'missing_server_receipt_validator' };
-      }
-      // Production path: server-side verification hook (Google Play Developer API / Apple App Store Server API)
-      try {
-        const res = await fetch(cfg.receiptVerifyEndpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(receipt),
-        });
-        if (!res.ok) return { valid: false, reason: `http_${res.status}` };
-        const data = (await res.json()) as { valid?: boolean; reason?: string };
-        return { valid: Boolean(data.valid), reason: data.reason };
-      } catch {
-        return { valid: false, reason: 'verification_network_error' };
-      }
-    }
-    // Sandbox validation ensures non-empty signed sandbox receipt token
-    return {
-      valid: receipt.receiptToken.startsWith('sandbox_sig_'),
-      reason: receipt.receiptToken.startsWith('sandbox_sig_') ? undefined : 'invalid_sandbox_signature',
-    };
+    const valid = receipt.platform === 'sandbox' && this.sandboxOwnedReceipts.some((issued) =>
+      issued.transactionId === receipt.transactionId &&
+      issued.productId === receipt.productId &&
+      issued.receiptToken === receipt.receiptToken
+    );
+    return { valid, reason: valid ? undefined : 'unknown_sandbox_receipt' };
   }
 }
 
@@ -733,7 +647,7 @@ export class MonetizationManager {
         status: 'blocked_context',
         placement,
         sessionId,
-        rewardVerified: false,
+        sandboxRewardGranted: false,
         messageTr: 'Sürüş veya yolcu sohbeti sırasında reklam gösterilemez.',
       };
     }
@@ -743,7 +657,7 @@ export class MonetizationManager {
         status: 'busy',
         placement,
         sessionId,
-        rewardVerified: false,
+        sandboxRewardGranted: false,
         messageTr: 'Zaten devam eden bir ödüllü reklam isteği var.',
       };
     }
@@ -754,7 +668,7 @@ export class MonetizationManager {
         status: 'offline',
         placement,
         sessionId,
-        rewardVerified: false,
+        sandboxRewardGranted: false,
         messageTr: 'Çevrimdışı moddasın — reklamlar internet gerektirir. Ücretsiz oyun deneyimi kesintisiz devam eder.',
       };
     }
@@ -764,7 +678,7 @@ export class MonetizationManager {
         status: 'consent_required',
         placement,
         sessionId,
-        rewardVerified: false,
+        sandboxRewardGranted: false,
         messageTr: 'Ödüllü reklamlar için önce Gizlilik & Reklam Tercihleri onayı gereklidir.',
       };
     }
@@ -775,7 +689,7 @@ export class MonetizationManager {
         status: 'limit_reached',
         placement,
         sessionId,
-        rewardVerified: false,
+        sandboxRewardGranted: false,
         messageTr: `Bugünkü ${REWARDED_PLACEMENTS[placement].titleTr} hakkın doldu (${quota.used}/${quota.limit}). Yarın yenilenir.`,
       };
     }
@@ -791,20 +705,20 @@ export class MonetizationManager {
             status: 'unavailable',
             placement,
             sessionId,
-            rewardVerified: false,
+            sandboxRewardGranted: false,
             messageTr: 'Şu anda uygun ödüllü reklam bulunamadı. Daha sonra tekrar deneyebilirsin.',
           };
         }
       }
 
       const showRes = await this.adAdapter.showRewarded({ placement, sessionId, safety });
-      if (!showRes.completed || !showRes.verificationToken) {
+      if (!showRes.completed) {
         if (showRes.cancelled) {
           return {
             status: 'cancelled',
             placement,
             sessionId,
-            rewardVerified: false,
+            sandboxRewardGranted: false,
             messageTr: 'Reklam tamamlanmadan kapatıldı — ödül verilmedi.',
           };
         }
@@ -813,7 +727,7 @@ export class MonetizationManager {
             status: 'unavailable',
             placement,
             sessionId,
-            rewardVerified: false,
+            sandboxRewardGranted: false,
             messageTr: 'Şu anda gösterilecek ödüllü reklam hazır değil. Ücretsiz oyuna devam edebilirsin.',
           };
         }
@@ -821,47 +735,36 @@ export class MonetizationManager {
           status: 'failed',
           placement,
           sessionId,
-          rewardVerified: false,
+          sandboxRewardGranted: false,
           messageTr: 'Reklam yüklenirken bağlantı sorunu oluştu. Ödül verilmedi.',
         };
       }
 
-      return this.consumeVerifiedRewardCallback(profile, placement, sessionId, showRes.verificationToken, onVerifiedReward, now);
+      return this.#grantSandboxReward(profile, placement, sessionId, onVerifiedReward, now);
     } finally {
       this.activeAdSessionId = null;
     }
   }
 
   /**
-   * Idempotent reward consumer — strictly prevents duplicate/replayed callbacks from granting rewards twice.
+   * Grants a local sandbox benefit after the active test session completes.
    */
-  consumeVerifiedRewardCallback(
+  #grantSandboxReward(
     profile: PlayerProfile,
     placement: RewardedAdPlacement,
     sessionId: string,
-    verificationToken: string,
     onVerifiedReward: (sessionId: string) => void,
     now = new Date()
   ): RewardedAdResult {
     const mon = hydrateMonetizationState(profile.monetization, now);
     profile.monetization = mon;
 
-    if (!verificationToken || verificationToken.trim().length < 6) {
-      return {
-        status: 'failed',
-        placement,
-        sessionId,
-        rewardVerified: false,
-        messageTr: 'Reklam ödül doğrulaması geçersiz — ödül verilmedi.',
-      };
-    }
-
     if (this.inMemoryConsumedSessions.has(sessionId) || mon.consumedRewardSessions.includes(sessionId)) {
       return {
         status: 'duplicate_blocked',
         placement,
         sessionId,
-        rewardVerified: false,
+        sandboxRewardGranted: false,
         messageTr: 'Bu reklam ödülü daha önce tanımlandı (tekrar engellendi).',
       };
     }
@@ -872,7 +775,7 @@ export class MonetizationManager {
         status: 'limit_reached',
         placement,
         sessionId,
-        rewardVerified: false,
+        sandboxRewardGranted: false,
         messageTr: 'Günlük ödüllü reklam sınırına ulaşıldı.',
       };
     }
@@ -891,7 +794,7 @@ export class MonetizationManager {
       status: 'rewarded',
       placement,
       sessionId,
-      rewardVerified: true,
+      sandboxRewardGranted: true,
       messageTr: `${REWARDED_PLACEMENTS[placement].icon} ${REWARDED_PLACEMENTS[placement].titleTr} başarıyla tanımlandı!`,
     };
   }
@@ -981,6 +884,9 @@ export class MonetizationManager {
     this.activePurchaseProductId = productId;
     try {
       const res = await this.billingAdapter.purchaseProduct(productId);
+      if (res.receipt && (res.receipt.platform !== 'sandbox' || res.receipt.productId !== productId)) {
+        return { status: 'verification_failed', productId, messageTr: 'Deneme makbuzu bu ürünle eşleşmiyor.' };
+      }
       if (res.status === 'cancelled') {
         return { status: 'cancelled', productId, messageTr: 'İşlem kullanıcı tarafından iptal edildi.' };
       }
@@ -1074,6 +980,7 @@ export class MonetizationManager {
 
     const restored: string[] = [];
     for (const receipt of res.receipts) {
+      if (receipt.platform !== 'sandbox' || !getCosmeticProduct(receipt.productId)) continue;
       const verify = await this.billingAdapter.verifyReceipt(receipt);
       if (!verify.valid) continue;
       if (!mon.ownedCosmeticPacks.includes(receipt.productId)) {

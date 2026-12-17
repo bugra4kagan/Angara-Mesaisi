@@ -472,7 +472,8 @@ export function loadProfile(): PlayerProfile {
 
     monetization.syncCosmeticEntitlements(merged);
     applySlotToProfileView(merged, preferred);
-    saveProfile(merged);
+    // Hydration and migration are reads of the same progress.
+    saveProfile(merged, true);
     return merged;
   } catch {
     return createDefaultProfile();
@@ -877,11 +878,19 @@ function summarizeEnvelopeTr(env: SaveEnvelope): string {
   return `Taksi: ${tTrips} sefer (₺${tMoney}) · TAG: ${gTrips} sefer (₺${gMoney})`;
 }
 
+/** Stable JSON representation for comparing saves across Firestore and local storage. */
+export function canonicalSaveJson(value: unknown): string {
+  return JSON.stringify(value, (_key, item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
+    return Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]]));
+  });
+}
+
 export function evaluateSaveConflict(
   localEnv: SaveEnvelope,
   cloudEnv: SaveEnvelope
 ): {
-  action: 'in_sync' | 'use_local' | 'use_cloud' | 'conflict';
+  action: 'in_sync' | 'conflict';
   conflict?: SaveConflictSummary;
 } {
   const localScore = computeProfileProgressScore(localEnv.profile);
@@ -891,32 +900,11 @@ export function evaluateSaveConflict(
   const localTag = computeCareerProgressScore(localEnv.profile.careers?.tag);
   const cloudTag = computeCareerProgressScore(cloudEnv.profile.careers?.tag);
 
-  if (
-    localEnv.revision === cloudEnv.revision &&
-    Math.abs(localScore - cloudScore) < 1 &&
-    Math.abs(localEnv.updatedAt - cloudEnv.updatedAt) < 1500
-  ) {
+  if (canonicalSaveJson(localEnv.profile) === canonicalSaveJson(cloudEnv.profile)) {
     return { action: 'in_sync' };
   }
 
-  // Fresh/empty local install vs non-empty cloud save (reinstall or new device migration!)
-  if (localScore <= 1500 && cloudScore > localScore + 60) {
-    return { action: 'use_cloud' };
-  }
-  // Empty cloud vs active local progress (first-time account link!)
-  if (cloudScore <= 1500 && localScore > cloudScore + 60) {
-    return { action: 'use_local' };
-  }
-
-  // Strictly dominant in BOTH careers & newer revision -> safe automatic sync
-  if (localEnv.revision >= cloudEnv.revision && localTaxi >= cloudTaxi && localTag >= cloudTag) {
-    return { action: 'use_local' };
-  }
-  if (cloudEnv.revision >= localEnv.revision && cloudTaxi >= localTaxi && cloudTag >= localTag) {
-    return { action: 'use_cloud' };
-  }
-
-  // Diverged offline progress (e.g., played Taxi on Android and TAG on iOS) -> smart conflict dialog!
+  // Progress scores help recommend a resolution. They cannot establish common history.
   const recommended =
     (localTaxi > cloudTaxi && cloudTag > localTag) || (cloudTaxi > localTaxi && localTag > cloudTag)
       ? 'merge_best'

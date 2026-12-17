@@ -4,6 +4,7 @@ import {
   computeShortestRoute,
   getDistrictById,
   getRoadNameAt,
+  worldDistToKm,
 } from '../src/data/ankaraMapData';
 import { analyzeGpsProgress } from '../src/systems/gpsNavigation';
 
@@ -31,6 +32,8 @@ const taxiStart = analyzeGpsProgress({
   recalculating: false,
 });
 assert(taxiStart.guidance.active, 'Taxi GPS activates immediately after pickup');
+assert(taxiStart.guidance.remainingMeters === Math.round(worldDistToKm(taxiStart.remainingWorld) * 1000),
+  'GPS guidance uses the same distance conversion as fares and fuel');
 assert(taxiStart.guidance.markerKind === 'dropoff_red', 'Taxi destination uses RED drop-off marker');
 assert(taxiStart.guidance.remainingMeters > 500, `Remaining distance calculated (${taxiStart.guidance.remainingDistanceText}, ETA ${taxiStart.guidance.etaText})`);
 assert(taxiStart.guidance.instruction.length > 8, `Turkish turn instruction generated: "${taxiStart.guidance.instruction}"`);

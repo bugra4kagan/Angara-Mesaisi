@@ -1,7 +1,7 @@
 import { getRoadNameAt, pointToSegmentDistSq } from '../data/ankaraMapData';
 import { GpsGuidanceState, GpsTurnType, NavRoutePoint } from '../types/game';
 
-const METERS_PER_WORLD_UNIT = 1000 / 300; // Calibrated to Central Ankara (300 world units = 1 km)
+import { worldDistToKm } from '../data/mapScale';
 
 export function formatTurkishDistance(meters: number): string {
   if (meters < 1000) {
@@ -103,7 +103,7 @@ export function analyzeGpsProgress(params: {
       trimmedRoute[i + 1].z - trimmedRoute[i].z
     );
   }
-  const remainingMeters = Math.max(0, Math.round(remainingWorld * METERS_PER_WORLD_UNIT));
+  const remainingMeters = Math.max(0, Math.round(worldDistToKm(remainingWorld) * 1000));
 
   // 3. Detect upcoming geometric road turn along the trimmed polyline!
   let turnType: GpsTurnType = 'straight';
@@ -164,7 +164,7 @@ export function analyzeGpsProgress(params: {
 
   // 4. Compose natural Turkish turn-by-turn instruction!
   let instruction = `${cleanStreet} boyunca devam et.`;
-  const distToTurnMeters = Math.max(10, Math.round((distToTurnWorld * METERS_PER_WORLD_UNIT) / 10) * 10);
+  const distToTurnMeters = Math.max(10, Math.round((worldDistToKm(distToTurnWorld) * 1000) / 10) * 10);
 
   if (recalculating) {
     instruction = 'Rota yeniden hesaplanıyor...';

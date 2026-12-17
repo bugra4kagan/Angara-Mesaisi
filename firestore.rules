@@ -24,7 +24,9 @@ service cloud.firestore {
     // Per-user primary save document (contains independent Taxi & TAG career slots + settings)
     match /users/{userId}/saves/profile {
       allow read: if isOwner(userId);
-      allow create, update: if isOwner(userId) && isValidSaveEnvelope();
+      allow create: if isOwner(userId) && isValidSaveEnvelope();
+      allow update: if isOwner(userId) && isValidSaveEnvelope()
+        && request.resource.data.revision > resource.data.revision;
       allow delete: if isOwner(userId);
     }
 
