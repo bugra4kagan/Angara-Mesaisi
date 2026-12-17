@@ -127,6 +127,7 @@ export interface CustomNavTarget {
   z: number;
   districtId: DistrictId;
   landmarkId?: string;
+  serviceId?: string;
 }
 
 export type GpsTurnType =
@@ -1023,6 +1024,7 @@ export interface GameHudSnapshot {
   estimatedRepairCost?: number;
   nearRepairShop?: { id: string; name: string; district: DistrictId; discountPct: number } | null;
   nearFuelStation?: { id: string; name: string; district: DistrictId; pricePerPct: number } | null;
+  driveInService?: { kind: 'fuel' | 'wash' | 'repair'; label: string; progress: number } | null;
   nearCarWash?: { id: string; name: string; district: DistrictId; standardPrice: number; fullPrice: number } | null;
   activeRoadworksCount?: number;
 }

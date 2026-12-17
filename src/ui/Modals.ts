@@ -2350,7 +2350,7 @@ export class ModalManager {
     btnCol.style.flexDirection = 'column';
     btnCol.style.gap = '8px';
 
-    if (opts.damagePct > 0) {
+    if (opts.damagePct > 0 && opts.shopName) {
       const fullBtn = document.createElement('button');
       fullBtn.type = 'button';
       const canFull = opts.money >= qFull.cost;
@@ -2379,7 +2379,8 @@ export class ModalManager {
         btnCol.appendChild(partBtn);
       }
 
-      if (opts.isBreakdown || opts.money < qPartial.cost) {
+    }
+    if (opts.isBreakdown) {
         const emergBtn = document.createElement('button');
         emergBtn.type = 'button';
         emergBtn.className = 'comic-btn comic-btn--dark';
@@ -2390,7 +2391,6 @@ export class ModalManager {
           dialog.close();
         });
         btnCol.appendChild(emergBtn);
-      }
     }
 
     if (!opts.isBreakdown && opts.onMaintain && maintPct < 98) {
@@ -2526,37 +2526,12 @@ export class ModalManager {
     let isFilling = false;
     const allActionBtns: HTMLButtonElement[] = [];
 
-    const runAnimatedRefuel = (
-      mode: 'partial_25' | 'partial_50' | 'full' | 'roadside_paid' | 'roadside_free',
-      targetFuel: number,
-      litersAdded: number,
-      cost: number
-    ) => {
+    const startRefuel = (mode: 'partial_25' | 'partial_50' | 'full' | 'roadside_paid' | 'roadside_free') => {
       if (isFilling) return;
       isFilling = true;
-      allActionBtns.forEach((b) => {
-        b.disabled = true;
-      });
-      sound.playClick();
-      const startFuel = curFuel;
-      const startTime = performance.now();
-      const durationMs = 680;
-      gaugeFill.style.background = 'linear-gradient(90deg, #f59e0b, #22c55e)';
-
-      const step = (now: number) => {
-        const p = Math.min(1, (now - startTime) / durationMs);
-        const shown = Math.round(startFuel + (targetFuel - startFuel) * p);
-        gaugeFill.style.width = `${shown}%`;
-        gaugeLabel.style.color = '#15803d';
-        gaugeLabel.textContent = `⛽ Yakıt dolduruluyor... %${shown} (+${litersAdded.toFixed(1)} L${cost > 0 ? ` · ₺${cost}` : ' · Ücretsiz'})`;
-        if (p < 1) {
-          requestAnimationFrame(step);
-        } else {
-          opts.onRefuel(mode);
-          dialog.close();
-        }
-      };
-      requestAnimationFrame(step);
+      allActionBtns.forEach((button) => { button.disabled = true; });
+      opts.onRefuel(mode);
+      dialog.close();
     };
 
     if (opts.isEmpty) {
@@ -2569,7 +2544,7 @@ export class ModalManager {
       paidBtn.disabled = !canPaid;
       paidBtn.addEventListener('click', () => {
         if (!canPaid) return;
-        runAnimatedRefuel('roadside_paid', qPaid.targetFuel, qPaid.litersAdded, qPaid.cost);
+        startRefuel('roadside_paid');
       });
       allActionBtns.push(paidBtn);
       btnCol.appendChild(paidBtn);
@@ -2580,7 +2555,7 @@ export class ModalManager {
       const qFree = computeRefuelQuote(opts.vehicle, opts.fuelPct, 'roadside_free', price);
       freeBtn.textContent = `🚚 ÜCRETSİZ ACİL YAKIT DESTEĞİ (+%${ROADSIDE_FUEL_FREE_PCT} · +${qFree.litersAdded.toFixed(1)} L · ₺0)`;
       freeBtn.addEventListener('click', () => {
-        runAnimatedRefuel('roadside_free', qFree.targetFuel, qFree.litersAdded, 0);
+        startRefuel('roadside_free');
       });
       allActionBtns.push(freeBtn);
       btnCol.appendChild(freeBtn);
@@ -2605,7 +2580,7 @@ export class ModalManager {
         b.disabled = !can;
         b.addEventListener('click', () => {
           if (!can) return;
-          runAnimatedRefuel(mode, quote.targetFuel, quote.litersAdded, quote.cost);
+          startRefuel(mode);
         });
         allActionBtns.push(b);
         btnCol.appendChild(b);
@@ -2898,11 +2873,12 @@ export class ModalManager {
     fuelBtn.className = 'comic-btn comic-btn--yellow';
     fuelBtn.style.fontSize = '12.5px';
     fuelBtn.style.padding = '7px 6px';
-    fuelBtn.textContent = opts.nearFuelStation ? '⛽ YAKIT AL' : '⛽ EN YAKIN PETROL';
+    const fuelEmpty = (opts.fuelPct ?? 100) <= 0.05;
+    fuelBtn.textContent = fuelEmpty ? '⛽ ACİL YAKIT' : opts.nearFuelStation ? '⛽ YAKIT AL' : '⛽ EN YAKIN PETROL';
     fuelBtn.addEventListener('click', () => {
       sound.playClick();
       dialog.close();
-      if (opts.nearFuelStation && opts.onOpenFuel) opts.onOpenFuel();
+      if ((fuelEmpty || opts.nearFuelStation) && opts.onOpenFuel) opts.onOpenFuel();
       else opts.onNavigateService?.('fuel');
     });
 
@@ -2921,7 +2897,7 @@ export class ModalManager {
     quickSvcRow.append(fuelBtn, washBtn);
     actionCol.appendChild(quickSvcRow);
 
-    if (dmg > 0) {
+    if (dmg > 0 && opts.shopName) {
       const fullBtn = document.createElement('button');
       fullBtn.type = 'button';
       const canFull = opts.money >= qFull.cost;
@@ -2950,21 +2926,31 @@ export class ModalManager {
         actionCol.appendChild(partBtn);
       }
 
-      if (dmg >= 95 || opts.money < qPartial.cost) {
-        const emBtn = document.createElement('button');
-        emBtn.type = 'button';
-        emBtn.className = 'comic-btn comic-btn--dark';
-        emBtn.textContent = `ÜCRETSİZ ACİL YOL YARDIM (%${EMERGENCY_RECOVERY_DAMAGE_TARGET} Geçici Onarım)`;
-        emBtn.addEventListener('click', () => {
-          sound.playClick();
-          opts.onRepair('emergency');
-          dialog.close();
-        });
-        actionCol.appendChild(emBtn);
-      }
+    }
+    if ((opts.damagePct ?? 0) >= 100) {
+      const recover = document.createElement('button');
+      recover.type = 'button';
+      recover.className = 'comic-btn comic-btn--dark';
+      recover.textContent = '🚚 ÜCRETSİZ ACİL YOL YARDIMI';
+      recover.addEventListener('click', () => {
+        opts.onRepair('emergency');
+        dialog.close();
+      });
+      actionCol.appendChild(recover);
+    }
+    if (!opts.shopName && (dmg > 0 || maint < 98)) {
+      const navigate = document.createElement('button');
+      navigate.type = 'button';
+      navigate.className = 'comic-btn comic-btn--orange';
+      navigate.textContent = '🔧 EN YAKIN SERVİSE GİT';
+      navigate.addEventListener('click', () => {
+        dialog.close();
+        opts.onNavigateService?.('repair');
+      });
+      actionCol.appendChild(navigate);
     }
 
-    if (opts.onMaintain && maint < 98) {
+    if (opts.shopName && opts.onMaintain && maint < 98) {
       const mFullBtn = document.createElement('button');
       mFullBtn.type = 'button';
       const canMFull = opts.money >= mFull.cost;

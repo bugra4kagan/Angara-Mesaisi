@@ -478,7 +478,6 @@ export class HudView {
     this.repairBtn.className = 'konus-btn is-hidden';
     this.repairBtn.style.background = '#ea580c';
     this.repairBtn.style.color = '#ffffff';
-    this.repairBtn.setAttribute('aria-label', 'Tamirhane ve yol yardımı aç');
     this.repairBtn.textContent = '🔧 SERVİS';
     isolateHudTouch(this.repairBtn);
     this.repairBtn.addEventListener('click', (e) => {
@@ -933,8 +932,17 @@ export class HudView {
     this.vehicleStatusBtn.textContent = `${healthIcon}%${health}`;
 
     // Contextual 1-tap service action chip (shows prominent action when vehicle stops inside marked station zone!)
-    const isStoppedAtService = snap.speedKmh <= 5;
-    if (snap.nearFuelStation) {
+    const isStoppedAtService = snap.speedKmh === 0;
+    this.repairBtn.style.removeProperty('background-image');
+    if (snap.driveInService) {
+      const progress = Math.floor(snap.driveInService.progress * 100);
+      this.repairBtn.classList.remove('is-hidden');
+      this.repairBtn.disabled = true;
+      this.repairBtn.textContent = `${snap.driveInService.label} %${progress}`;
+      this.repairBtn.style.background = '#17334b';
+      this.repairBtn.style.backgroundImage = `linear-gradient(90deg, #147952 ${progress}%, transparent ${progress}%)`;
+      this.repairBtn.style.borderColor = '#bfe8dd';
+    } else if (snap.nearFuelStation) {
       this.activeServiceMode = 'fuel';
       this.repairBtn.classList.remove('is-hidden');
       this.repairBtn.style.background = isStoppedAtService ? '#dc2626' : '#7f1d1d';
@@ -950,7 +958,7 @@ export class HudView {
       this.repairBtn.style.borderColor = '#bae6fd';
       this.repairBtn.disabled = !isStoppedAtService;
       this.repairBtn.textContent = isStoppedAtService
-        ? `🚿 OTO YIKAMA (%${clean})`
+        ? `🚿 YIKAMAYI BAŞLAT (%${clean})`
         : '🚿 YIKAMA İÇİN DUR';
     } else if (snap.nearRepairShop || dmg >= 70) {
       this.activeServiceMode = 'repair';

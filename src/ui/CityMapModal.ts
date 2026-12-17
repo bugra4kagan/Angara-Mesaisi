@@ -1,4 +1,6 @@
+import { SERVICE_LOTS } from '../data/serviceLots';
 import {
+  getServiceAccess,
   ANKARA_DISTRICTS,
   ANKARA_LANDMARKS,
   ANKARA_OSM_ATTRIBUTION,
@@ -9,6 +11,7 @@ import {
   computeShortestRoute,
   getDistrictAtPosition,
   getNearestRoadSegment,
+  worldDistToKm,
 } from '../data/ankaraMapData';
 import {
   ActiveRide,
@@ -405,20 +408,15 @@ export class CityMapModal {
     }
 
     // 1b. Check Fuel Stations, Car Washes & Repair Shops
-    const servicePois: Array<{ label: string; x: number; z: number; district: CustomNavTarget['districtId'] }> = [
-      ...FUEL_STATIONS.map((f) => ({ label: `⛽ ${f.name}`, x: f.x, z: f.z, district: f.district })),
-      ...CAR_WASHES.map((w) => ({ label: `🚿 ${w.name}`, x: w.x, z: w.z, district: w.district })),
-      ...REPAIR_SHOPS.map((s) => ({ label: `🔧 ${s.name}`, x: s.x, z: s.z, district: s.district })),
-    ];
-    for (const sp of servicePois) {
-      if (Math.hypot(sp.x - wx, sp.z - wz) < tapWorldTolerance) {
+    for (const lot of SERVICE_LOTS) {
+      const { station } = lot;
+      if (Math.hypot(station.x - wx, station.z - wz) < tapWorldTolerance) {
         sound.playClick();
-        const seg = getNearestRoadSegment(sp.x, sp.z);
         this.previewDestination({
-          label: sp.label,
-          x: seg.projX,
-          z: seg.projZ,
-          districtId: sp.district,
+          label: station.name,
+          ...getServiceAccess(lot).entrance,
+          districtId: station.district,
+          serviceId: station.id,
         });
         return;
       }
@@ -443,6 +441,14 @@ export class CityMapModal {
     const route = computeShortestRoute(this.state.playerX, this.state.playerZ, target.x, target.z, blocked);
     this.previewRoute = route.points;
     this.previewDistKm = route.distanceKm;
+    const lot = target.serviceId ? SERVICE_LOTS.find((entry) => entry.station.id === target.serviceId) : undefined;
+    if (lot) {
+      const { roadX, roadZ, entrance } = getServiceAccess(lot);
+      const last = route.points.at(-1);
+      if (last) this.previewDistKm += worldDistToKm(Math.hypot(last.x - roadX, last.z - roadZ));
+      this.previewDistKm += worldDistToKm(Math.hypot(entrance.x - roadX, entrance.z - roadZ));
+      this.previewRoute = [...route.points, { x: roadX, z: roadZ, nodeId: -1 }, { ...entrance, nodeId: -1 }];
+    }
     this.previewRoadSummary = route.roadNames.slice(0, 3).join(' → ');
     this.syncInfoBar();
     this.draw();
@@ -511,26 +517,21 @@ export class CityMapModal {
         this.quickChipsWrap.appendChild(btn);
       }
     } else if (this.chipMode === 'services') {
-      const items: Array<{ label: string; x: number; z: number; district: CustomNavTarget['districtId'] }> = [
-        ...FUEL_STATIONS.map((f) => ({ label: `⛽ ${f.name}`, x: f.x, z: f.z, district: f.district })),
-        ...CAR_WASHES.map((w) => ({ label: `🚿 ${w.name}`, x: w.x, z: w.z, district: w.district })),
-        ...REPAIR_SHOPS.map((s) => ({ label: `🔧 ${s.name}`, x: s.x, z: s.z, district: s.district })),
-      ];
-      for (const item of items) {
+      for (const lot of SERVICE_LOTS) {
+        const item = lot.station;
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'map-quick-chip';
-        btn.textContent = item.label;
+        btn.textContent = item.name;
         btn.addEventListener('click', () => {
           sound.playClick();
           this.viewX = item.x;
           this.viewZ = item.z;
           this.zoom = Math.max(this.zoom, 0.34);
-          const seg = getNearestRoadSegment(item.x, item.z);
           this.previewDestination({
-            label: item.label,
-            x: seg.projX,
-            z: seg.projZ,
+            label: item.name,
+            ...getServiceAccess(lot).entrance,
+            serviceId: item.id,
             districtId: item.district,
           });
         });

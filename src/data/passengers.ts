@@ -1,3 +1,8 @@
+import zeynepodtuPortrait from '../assets/portraits/dialogue/young-passenger.webp';
+import ardakpssPortrait from '../assets/portraits/dialogue/student.webp';
+import sibelogretmenPortrait from '../assets/portraits/dialogue/civil-servant.webp';
+import yusufesnafPortrait from '../assets/portraits/dialogue/shopkeeper.webp';
+import rizaamcaPortrait from '../assets/portraits/dialogue/retiree.webp';
 import { DistrictId, PassengerArchetype, PortraitSpec } from '../types/game';
 
 function p(
@@ -102,6 +107,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'student',
     '#b83b5e',
     {
+      imageUrl: zeynepodtuPortrait,
       skin: '#f2c8ab', hairColor: '#3d251e', hairStyle: 'ponytail', shirtColor: '#a82c48', accentColor: '#f0e7d8',
       hat: 'none', glasses: 'round', facialHair: 'none', accessory: 'headphones', age: 'young', gender: 'f', bgColor: '#f5d9cf',
     },
@@ -190,6 +196,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'retiree',
     '#6c7a62',
     {
+      imageUrl: rizaamcaPortrait,
       skin: '#e7bea0', hairColor: '#d0d2d6', hairStyle: 'short', shirtColor: '#76826b', accentColor: '#4c3e32',
       hat: 'flatcap', glasses: 'round', facialHair: 'mustache', accessory: 'none', age: 'senior', gender: 'm', bgColor: '#ebe4d1',
     },
@@ -929,6 +936,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'student',
     '#52658f',
     {
+      imageUrl: ardakpssPortrait,
       skin: '#f0c6a4', hairColor: '#2d241e', hairStyle: 'short', shirtColor: '#4c5f87', accentColor: '#dfe5f2',
       hat: 'none', glasses: 'square', facialHair: 'stubble', accessory: 'none', age: 'young', gender: 'm', bgColor: '#e2e8f5',
     },
@@ -1144,6 +1152,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'civil_servant',
     '#4c9466',
     {
+      imageUrl: sibelogretmenPortrait,
       skin: '#f2c8aa', hairColor: '#593622', hairStyle: 'wavy', shirtColor: '#4c9164', accentColor: '#fff5d9',
       hat: 'none', glasses: 'round', facialHair: 'none', accessory: 'none', age: 'adult', gender: 'f', bgColor: '#e0f0e5',
     },
@@ -1273,6 +1282,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'retiree',
     '#87643e',
     {
+      imageUrl: yusufesnafPortrait,
       skin: '#e0b088', hairColor: '#bab6ae', hairStyle: 'short', shirtColor: '#7c5d3a', accentColor: '#e8d8b5',
       hat: 'flatcap', glasses: 'none', facialHair: 'beard', accessory: 'none', age: 'senior', gender: 'm', bgColor: '#efe6d5',
     },

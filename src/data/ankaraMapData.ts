@@ -1,3 +1,4 @@
+import { SERVICE_LOTS, serviceLocal, serviceWorld, type ServiceLot } from './serviceLots';
 import { worldDistToKm } from './mapScale';
 export { worldDistToKm } from './mapScale';
 import osmBundleRaw from './ankaraOsmMap.json';
@@ -2265,11 +2266,10 @@ function isClearOfExistingBuildings(
 
 // Service station exclusion zones (6 Angara Petrol stations, 4 Car Washes, 3 Repair Shops):
 // Guarantees ZERO OSM/infill buildings or street props ever intrude onto forecourts, pumps, or entrances!
-const SERVICE_EXCLUSION_LOTS: Array<{ x: number; z: number; r: number }> = [
-  ...FUEL_STATIONS.map((f) => ({ x: f.x, z: f.z, r: 16.5 })),
-  ...CAR_WASHES.map((w) => ({ x: w.x, z: w.z, r: 13.0 })),
-  ...REPAIR_SHOPS.map((s) => ({ x: s.x, z: s.z, r: 14.0 })),
-];
+const SERVICE_EXCLUSION_LOTS = SERVICE_LOTS.map((lot) => ({
+  x: lot.station.x, z: lot.station.z,
+  r: Math.hypot(lot.halfWidth, lot.back) + 1.2,
+}));
 
 export function isInsideServiceStationLot(x: number, z: number, pad = 0): boolean {
   for (let i = 0; i < SERVICE_EXCLUSION_LOTS.length; i++) {
@@ -2811,6 +2811,39 @@ const LEGITIMATE_VEHICLE_BAYS: Array<{ x: number; z: number; radius: number }> =
   { x: 10.7, z: -711.2, radius: 12.0 },   // Ulus Meydanı turnaround bay
 ];
 
+const serviceAccessCache = new Map<ServiceLot, ReturnType<typeof computeServiceAccess>>();
+
+function computeServiceAccess(lot: ServiceLot) {
+  const station = lot.station;
+  const road = getNearestRoadSegment(station.entryX ?? station.x, station.entryZ ?? station.z);
+  const localRoad = serviceLocal(lot, road.projX, road.projZ);
+  const apronEnd = Math.max(lot.front + 0.5, localRoad.z - road.edge.width / 2 + 0.3);
+  const entrance = serviceWorld(lot, localRoad.x * 0.5, apronEnd - 0.55);
+  return { roadX: road.projX, roadZ: road.projZ, localRoad, apronEnd, entrance };
+}
+
+export function getServiceAccess(lot: ServiceLot) {
+  let access = serviceAccessCache.get(lot);
+  if (!access) {
+    access = computeServiceAccess(lot);
+    serviceAccessCache.set(lot, access);
+  }
+  return access;
+}
+
+export function isServiceDriveable(x: number, z: number, margin = 0.9): boolean {
+  for (const lot of SERVICE_LOTS) {
+    if (Math.abs(x - lot.station.x) > 23 || Math.abs(z - lot.station.z) > 23) continue;
+    const local = serviceLocal(lot, x, z);
+    if (local.z >= lot.back + margin && local.z <= lot.front && Math.abs(local.x) <= lot.halfWidth - margin) return true;
+    if (local.z < lot.front - margin) continue;
+    const access = getServiceAccess(lot);
+    const t = Math.max(0, Math.min(1, (local.z - lot.front) / (access.localRoad.z - lot.front)));
+    if (local.z <= access.localRoad.z && Math.abs(local.x - access.localRoad.x * t) <= 4.9 - margin) return true;
+  }
+  return false;
+}
+
 export interface RoadBoundaryResult {
   clamped: boolean;
   x: number;
@@ -2824,7 +2857,8 @@ export interface RoadBoundaryResult {
  * Prevents vehicles (including at full Nitro speed!) from driving across grass, parks,
  * sidewalks, fountains or off-road spaces while preserving smooth multi-way intersection turning.
  */
-export function constrainPointToDrivableRoad(x: number, z: number, carHalfWidth = 0.85): RoadBoundaryResult {
+export function constrainPointToDrivableRoad(x: number, z: number, carHalfWidth = 0.85, allowService = false): RoadBoundaryResult {
+  if (allowService && isServiceDriveable(x, z, carHalfWidth)) return { clamped: false, x, z, nx: 0, nz: 0 };
   // 1. Legitimate vehicle-accessible parking / drop-off bays
   for (let i = 0; i < LEGITIMATE_VEHICLE_BAYS.length; i++) {
     const bay = LEGITIMATE_VEHICLE_BAYS[i];

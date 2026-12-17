@@ -241,7 +241,13 @@ function bootstrap(): void {
     const veh = sim.getActiveVehicle();
     const boss = hydrateBossState(career, profile.boss ?? profile.careers?.[career]?.boss);
     const fuelPct = getVehicleFuel(boss, veh.id);
-    const st = latestHudSnap?.nearFuelStation ?? null;
+    const fuelLot = sim.getParkedService('fuel');
+    const st = fuelLot?.kind === 'fuel' ? fuelLot.station : null;
+    if (!isEmpty && !st) {
+      sim.navigateToNearestService('fuel');
+      return;
+    }
+    resetAllTouchAndInputs();
     modals.openFuelStationModal({
       vehicle: veh,
       fuelPct,
@@ -271,8 +277,13 @@ function bootstrap(): void {
     const veh = sim.getActiveVehicle();
     const boss = hydrateBossState(career, profile.boss ?? profile.careers?.[career]?.boss);
     const cleanPct = getVehicleCleanliness(boss, veh.id);
-    const nearW = latestHudSnap?.nearCarWash ?? null;
-    const washDef = nearW ? CAR_WASHES.find((w) => w.id === nearW.id) ?? CAR_WASHES[0] : CAR_WASHES[0];
+    const washLot = sim.getParkedService('wash');
+    if (washLot?.kind !== 'wash') {
+      sim.navigateToNearestService('wash');
+      return;
+    }
+    const washDef = washLot.station;
+    resetAllTouchAndInputs();
     modals.openCarWashModal({
       vehicle: veh,
       cleanlinessPct: cleanPct,
@@ -303,7 +314,8 @@ function bootstrap(): void {
     const fuelPct = getVehicleFuel(boss, veh.id);
     const maintPct = getVehicleMaintenance(boss, veh.id);
     const cleanPct = getVehicleCleanliness(boss, veh.id);
-    const shop = latestHudSnap?.nearRepairShop ?? null;
+    const shopLot = sim.getParkedService('repair');
+    const shop = shopLot?.kind === 'repair' ? shopLot.station : null;
     const nearFuel = latestHudSnap?.nearFuelStation ?? null;
     const nearW = latestHudSnap?.nearCarWash ?? null;
     const washDef = nearW ? CAR_WASHES.find((w) => w.id === nearW.id) ?? null : null;
@@ -330,7 +342,7 @@ function bootstrap(): void {
       onMaintain: (mode) => {
         sim.serviceActiveVehicleMaintenance(mode, shop?.discountPct ?? 0);
       },
-      onOpenFuel: () => openFuelStationModal(false),
+      onOpenFuel: () => openFuelStationModal(fuelPct <= 0.05),
       onOpenWash: () => openCarWashModal(),
       onNavigateService: (kind) => sim.navigateToNearestService(kind),
       onOpenStore: () => openStoreModal(),
@@ -574,7 +586,8 @@ function bootstrap(): void {
     },
     onVehicleBreakdown: (vehicle, damagePct) => {
       resetAllTouchAndInputs();
-      const shop = latestHudSnap?.nearRepairShop ?? null;
+      const lot = sim.getParkedService('repair');
+      const shop = lot?.kind === 'repair' ? lot.station : null;
       const boss = hydrateBossState(lastSessionConfig.career, profile.boss ?? profile.careers?.[lastSessionConfig.career]?.boss);
       modals.openRepairShopModal({
         vehicle,
@@ -620,6 +633,7 @@ function bootstrap(): void {
   });
 
   function returnToMainMenu(): void {
+    sim.cancelDriveInService();
     sim.saveCurrentProgress();
     inGame = false;
     dialogueModal.close();

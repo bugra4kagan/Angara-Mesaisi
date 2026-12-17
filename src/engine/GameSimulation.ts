@@ -1,3 +1,4 @@
+import { SERVICE_LOTS, hitsServiceStructure, vehicleInServiceBay, serviceVehicleSize, type ServiceLot } from '../data/serviceLots';
 import {
   ANKARA_DISTRICTS,
   ANKARA_LANDMARKS,
@@ -24,6 +25,8 @@ import {
   formatDistrictText,
   generateSidewalkAnchors,
   getBuildingsNear,
+  getServiceAccess,
+  isServiceDriveable,
   getChunkCoords,
   getChunkData,
   getDistrictAtPosition,
@@ -60,7 +63,6 @@ import {
 } from '../data/vehicles';
 import {
   EMERGENCY_RECOVERY_DAMAGE_TARGET,
-  REPAIR_SHOPS,
   clampVehicleDamage,
   computeBusinessShiftSettlement,
   computeRepairCost,
@@ -73,8 +75,6 @@ import {
 } from '../data/bossProgression';
 import {
   AMBIENT_CITY_NOTICES,
-  CAR_WASHES,
-  FUEL_STATIONS,
   LIVING_DISTRICT_EVENTS,
   clampPercent,
   computeCarWashQuote,
@@ -391,6 +391,19 @@ export class GameSimulation {
   private callbacks: SimulationCallbacks;
 
   private running = false;
+  private driveInService: {
+    lot: ServiceLot;
+    career: CareerMode;
+    vehicleId: string;
+    profile: PlayerProfile;
+    label: string;
+    duration: number;
+    elapsed: number;
+    cost: number;
+    expense: keyof ExpenseLedger;
+    apply: () => void;
+    wash?: { from: number; to: number };
+  } | null = null;
   private paused = false;
   private tabHidden = false;
   private dialogueActive = false;
@@ -954,7 +967,7 @@ export class GameSimulation {
     // Clear custom waypoint when reached!
     if (!this.activeRide && !this.rival && this.customNavTarget) {
       const d = Math.hypot(this.customNavTarget.x - this.playerX, this.customNavTarget.z - this.playerZ);
-      if (d < 22) {
+      if (d < (this.customNavTarget.serviceId ? 3.5 : 22)) {
         const lbl = this.customNavTarget.label;
         this.customNavTarget = null;
         this.activeRoute = [];
@@ -998,6 +1011,13 @@ export class GameSimulation {
     const blockedIds = this.getBlockedRoadworkEdgeIds();
     const route = computeShortestRoute(this.playerX, this.playerZ, targetX, targetZ, blockedIds);
     this.activeRoute = route.points;
+    const serviceId = markerKind === 'custom_blue' ? this.customNavTarget?.serviceId : undefined;
+    const lot = serviceId ? SERVICE_LOTS.find((entry) => entry.station.id === serviceId) : undefined;
+    if (lot) {
+      const access = getServiceAccess(lot);
+      this.activeRoute = [...route.points, { x: access.roadX, z: access.roadZ, nodeId: -1 },
+        { x: access.entrance.x, z: access.entrance.z, nodeId: -1 }];
+    }
     this.lastRouteCalcSec = this.elapsedSec;
     this.lastRouteDestKey = destKey;
 
@@ -1043,15 +1063,89 @@ export class GameSimulation {
     return out;
   }
 
+  cancelDriveInService(): void {
+    if (!this.driveInService) return;
+    this.driveInService = null;
+    this.clearInputs();
+    this.pushHudSnapshot();
+  }
+
+  getParkedService(kind?: ServiceLot['kind']): ServiceLot | null {
+    if (this.driveInService || this.dialogueActive || Math.abs(this.playerSpeed) > 0.16) return null;
+    const vehicle = this.getActiveVehicle();
+    return SERVICE_LOTS.find((lot) =>
+      (!kind || lot.kind === kind) &&
+      Math.abs(this.playerX - lot.station.x) < 9 && Math.abs(this.playerZ - lot.station.z) < 9 &&
+      vehicleInServiceBay(lot, this.playerX, this.playerZ, this.playerAngle, vehicle)
+    ) ?? null;
+  }
+
+  private startDriveInService(
+    lot: ServiceLot, label: string, duration: number, cost: number, expense: keyof ExpenseLedger,
+    apply: () => void, wash?: { from: number; to: number },
+  ): void {
+    this.clearInputs();
+    this.playerSpeed = 0;
+    this.nitroActive = false;
+    sound.silenceEngine();
+    this.driveInService = {
+      lot, label, duration, cost, expense, apply, wash, elapsed: 0,
+      career: this.career, vehicleId: this.getActiveVehicle().id, profile: this.profile,
+    };
+    this.callbacks.onToast(`${label} başladı.`, 'green');
+    this.pushHudSnapshot();
+  }
+
+  private advanceDriveInService(dt: number): void {
+    const service = this.driveInService;
+    if (!service) return;
+    const vehicle = this.getActiveVehicle();
+    if (service.profile !== this.profile || service.career !== this.career ||
+        service.vehicleId !== vehicle.id || this.profile.money < service.cost ||
+        !vehicleInServiceBay(service.lot, this.playerX, this.playerZ, this.playerAngle, vehicle)) {
+      this.driveInService = null;
+      this.clearInputs();
+      this.callbacks.onToast('Servis iptal edildi. Ücret alınmadı.', 'gold');
+      this.pushHudSnapshot();
+      return;
+    }
+
+    service.elapsed += dt;
+    if (service.elapsed < service.duration) return;
+    this.driveInService = null;
+    this.clearInputs();
+    // Commit the service and its debit together before publishing or saving the profile.
+    service.apply();
+    if (service.cost > 0) {
+      this.recordExpense(service.expense, service.cost, service.label);
+    } else {
+      this.persistShiftSnapshot();
+      this.callbacks.onProfileChanged(this.profile);
+    }
+    sound.playCash();
+    this.callbacks.onToast(`Servis tamamlandı · ₺${service.cost}`, 'green');
+    this.pushHudSnapshot();
+  }
+
+  private rejectService<T extends object>(value: T, message: string): T & { ok: false; cost: number; message: string } {
+    this.callbacks.onToast(message, 'gold');
+    return { ...value, ok: false, cost: 0, message };
+  }
+
   refuelActiveVehicle(
     mode: 'partial_25' | 'partial_50' | 'full' | 'roadside_paid' | 'roadside_free',
-    pricePerPct = 0.62
+    _pricePerPct = 0.62
   ): { ok: boolean; cost: number; newFuel: number; message: string } {
     const veh = this.getActiveVehicle();
     const boss = this.getBossState();
     if (!boss.vehicleFuel) boss.vehicleFuel = {};
     const curFuel = getVehicleFuel(boss, veh.id);
-    const quote = computeRefuelQuote(veh, curFuel, mode, pricePerPct);
+    const roadside = mode === 'roadside_paid' || mode === 'roadside_free';
+    const lot = this.getParkedService('fuel');
+    if (this.driveInService || (roadside ? curFuel > 0.05 : lot?.kind !== 'fuel')) {
+      return this.rejectService({ newFuel: curFuel }, 'Yakıt almak için pompaya girip dur.');
+    }
+    const quote = computeRefuelQuote(veh, curFuel, mode, lot?.kind === 'fuel' ? lot.station.pricePerPct : 0.62);
     if (quote.addedPct <= 0.4) {
       this.fuelEmptyPromptOpen = false;
       this.paused = false;
@@ -1065,13 +1159,22 @@ export class GameSimulation {
         message: `Yetersiz bakiye (₺${quote.cost} gerekir). Ücretsiz Acil Yakıt Desteği ile istasyona ulaşabilirsin.`,
       };
     }
+    if (!roadside && lot?.kind === 'fuel') {
+      this.startDriveInService(lot, 'Akaryakıt', 2.4, quote.cost, 'fuel', () => {
+        boss.vehicleFuel![veh.id] = quote.targetFuel;
+        this.lowFuelWarnLevel = 0;
+        this.fuelEmptyPromptOpen = false;
+        this.paused = false;
+      });
+      return { ok: true, cost: quote.cost, newFuel: curFuel, message: 'Yakıt dolumu başladı.' };
+    }
+    boss.vehicleFuel[veh.id] = quote.targetFuel;
     if (quote.cost > 0) {
       sound.playCash();
       this.recordExpense('fuel', quote.cost, mode === 'roadside_paid' ? 'Yol Yardım Yakıt' : 'Akaryakıt', '#f87171');
     } else {
       sound.playClick();
     }
-    boss.vehicleFuel[veh.id] = quote.targetFuel;
     if (quote.targetFuel > 22) this.lowFuelWarnLevel = 0;
     else if (quote.targetFuel > 11) this.lowFuelWarnLevel = 20;
     this.fuelEmptyPromptOpen = false;
@@ -1089,75 +1192,35 @@ export class GameSimulation {
     return { ok: true, cost: quote.cost, newFuel: quote.targetFuel, message: msg };
   }
 
-  serviceActiveVehicleMaintenance(
-    mode: 'partial' | 'full',
-    discountPct = 0
-  ): { ok: boolean; cost: number; newMaintenance: number; message: string } {
+  serviceActiveVehicleMaintenance(mode: 'partial' | 'full', _discountPct = 0) {
     const veh = this.getActiveVehicle();
     const boss = this.getBossState();
-    if (!boss.vehicleMaintenance) boss.vehicleMaintenance = {};
     const curMaint = getVehicleMaintenance(boss, veh.id);
-    const quote = computeMaintenanceServiceQuote(veh, curMaint, mode, discountPct);
-    if (quote.cost <= 0) {
-      return { ok: true, cost: 0, newMaintenance: curMaint, message: 'Aracın mekanik bakımı zaten çok iyi!' };
-    }
-    if (this.profile.money < quote.cost) {
-      return {
-        ok: false,
-        cost: quote.cost,
-        newMaintenance: curMaint,
-        message: `Yetersiz bakiye (₺${quote.cost} gerekir).`,
-      };
-    }
-    sound.playCash();
-    this.recordExpense('maintenance', quote.cost, 'Periyodik Bakım', '#ffd070');
-    boss.vehicleMaintenance[veh.id] = quote.targetMaintenance;
-    if (this.lastMaintWarnVehicle === veh.id && quote.targetMaintenance >= 50) {
-      this.lastMaintWarnVehicle = '';
-    }
-    saveProfile(this.profile);
-    this.callbacks.onProfileChanged(this.profile);
-    this.pushHudSnapshot();
-    const msg =
-      mode === 'full'
-        ? `🛠️ Tam periyodik bakım tamamlandı (-₺${quote.cost})! Motor performansı %100.`
-        : `🛠️ Kısmi bakım yapıldı (-₺${quote.cost})! Yeni bakım durumu: %${Math.round(quote.targetMaintenance)}.`;
-    this.callbacks.onToast(msg, 'green');
-    return { ok: true, cost: quote.cost, newMaintenance: quote.targetMaintenance, message: msg };
+    const lot = this.getParkedService('repair');
+    if (lot?.kind !== 'repair') return this.rejectService({ newMaintenance: curMaint }, 'Bakım için servis garajına girip dur.');
+    const quote = computeMaintenanceServiceQuote(veh, curMaint, mode, lot.station.discountPct);
+    if (!quote.cost) return { ok: true, cost: 0, newMaintenance: curMaint, message: 'Araç bakımlı.' };
+    if (this.profile.money < quote.cost) return this.rejectService({ newMaintenance: curMaint }, 'Bakım için bakiye yetersiz.');
+    this.startDriveInService(lot, 'Periyodik Bakım', 3.5, quote.cost, 'maintenance', () => {
+      (boss.vehicleMaintenance ??= {})[veh.id] = quote.targetMaintenance;
+      if (quote.targetMaintenance >= 50) this.lastMaintWarnVehicle = '';
+    });
+    return { ok: true, cost: quote.cost, newMaintenance: curMaint, message: 'Bakım başladı.' };
   }
 
-  washActiveVehicle(
-    mode: 'standard' | 'full',
-    wash?: CarWashDef | null
-  ): { ok: boolean; cost: number; newCleanliness: number; message: string } {
+  washActiveVehicle(mode: 'standard' | 'full', _wash?: CarWashDef | null) {
     const veh = this.getActiveVehicle();
     const boss = this.getBossState();
-    if (!boss.vehicleCleanliness) boss.vehicleCleanliness = {};
     const curClean = getVehicleCleanliness(boss, veh.id);
-    const quote = computeCarWashQuote(veh, curClean, mode, wash);
-    if (quote.cost <= 0) {
-      return { ok: true, cost: 0, newCleanliness: curClean, message: 'Araç zaten pırıl pırıl!' };
-    }
-    if (this.profile.money < quote.cost) {
-      return {
-        ok: false,
-        cost: quote.cost,
-        newCleanliness: curClean,
-        message: `Yetersiz bakiye (₺${quote.cost} gerekir).`,
-      };
-    }
-    sound.playCash();
-    this.recordExpense('carWash', quote.cost, 'Oto Yıkama', '#38bdf8');
-    boss.vehicleCleanliness[veh.id] = quote.targetCleanliness;
-    saveProfile(this.profile);
-    this.callbacks.onProfileChanged(this.profile);
-    this.pushHudSnapshot();
-    const msg =
-      mode === 'full'
-        ? `🚿 Detaylı oto kuaför tamamlandı (-₺${quote.cost})! Araç pırıl pırıl (%100).`
-        : `🚿 Köpüklü dış yıkama tamamlandı (-₺${quote.cost})! Temizlik: %${Math.round(quote.targetCleanliness)}.`;
-    this.callbacks.onToast(msg, 'green');
-    return { ok: true, cost: quote.cost, newCleanliness: quote.targetCleanliness, message: msg };
+    const lot = this.getParkedService('wash');
+    if (lot?.kind !== 'wash') return this.rejectService({ newCleanliness: curClean }, 'Yıkama için tünelin içinde dur.');
+    const quote = computeCarWashQuote(veh, curClean, mode, lot.station);
+    if (!quote.cost) return { ok: true, cost: 0, newCleanliness: curClean, message: 'Araç zaten temiz.' };
+    if (this.profile.money < quote.cost) return this.rejectService({ newCleanliness: curClean }, 'Yıkama için bakiye yetersiz.');
+    this.startDriveInService(lot, 'Oto Yıkama', 5, quote.cost, 'carWash', () => {
+      (boss.vehicleCleanliness ??= {})[veh.id] = quote.targetCleanliness;
+    }, { from: curClean, to: quote.targetCleanliness });
+    return { ok: true, cost: quote.cost, newCleanliness: curClean, message: 'Yıkama başladı.' };
   }
 
   /**
@@ -1169,7 +1232,20 @@ export class GameSimulation {
     const boss = this.getBossState();
     if (!boss.vehicleFuel) boss.vehicleFuel = {};
     const curFuel = getVehicleFuel(boss, veh.id);
-    const nextFuel = Math.min(100, Math.round(curFuel + addPct));
+    const lot = this.getParkedService('fuel');
+    if (this.driveInService || (curFuel > 0.05 && !lot)) {
+      return this.rejectService({ newFuel: curFuel }, 'Yakıt desteği için pompada dur.');
+    }
+    const nextFuel = Math.min(100, curFuel + addPct);
+    if (lot) {
+      this.startDriveInService(lot, 'Akaryakıt', 2.4, 0, 'fuel', () => {
+        (boss.vehicleFuel ??= {})[veh.id] = nextFuel;
+        this.lowFuelWarnLevel = 0;
+        this.fuelEmptyPromptOpen = false;
+        this.paused = false;
+      });
+      return { ok: true, newFuel: curFuel, message: 'Yakıt dolumu başladı.' };
+    }
     boss.vehicleFuel[veh.id] = nextFuel;
     if (nextFuel > 22) this.lowFuelWarnLevel = 0;
     else if (nextFuel > 11) this.lowFuelWarnLevel = 20;
@@ -1190,15 +1266,13 @@ export class GameSimulation {
   applyRewardedFreeCarWash(): { ok: boolean; newCleanliness: number; message: string } {
     const veh = this.getActiveVehicle();
     const boss = this.getBossState();
-    if (!boss.vehicleCleanliness) boss.vehicleCleanliness = {};
-    boss.vehicleCleanliness[veh.id] = 100;
-    sound.playCash();
-    saveProfile(this.profile);
-    this.callbacks.onProfileChanged(this.profile);
-    this.pushHudSnapshot();
-    const msg = `🚿 Ödüllü reklam tamamlandı! ${veh.name} ücretsiz yıkandı (%100 pırıl pırıl).`;
-    this.callbacks.onToast(msg, 'green');
-    return { ok: true, newCleanliness: 100, message: msg };
+    const lot = this.getParkedService('wash');
+    const from = getVehicleCleanliness(boss, veh.id);
+    if (!lot) return this.rejectService({ newCleanliness: from }, 'Yıkama için tünelin içinde dur.');
+    this.startDriveInService(lot, 'Oto Yıkama', 5, 0, 'carWash', () => {
+      (boss.vehicleCleanliness ??= {})[veh.id] = 100;
+    }, { from, to: 100 });
+    return { ok: true, newCleanliness: from, message: 'Yıkama başladı.' };
   }
 
   /**
@@ -1220,33 +1294,25 @@ export class GameSimulation {
   }
 
   navigateToNearestService(kind: 'fuel' | 'wash' | 'repair'): void {
-    const list =
-      kind === 'fuel'
-        ? FUEL_STATIONS.map((f) => ({ label: `⛽ ${f.name}`, x: f.entryX ?? f.x, z: f.entryZ ?? f.z, district: f.district }))
-        : kind === 'wash'
-        ? CAR_WASHES.map((w) => ({ label: `🚿 ${w.name}`, x: w.entryX ?? w.x, z: w.entryZ ?? w.z, district: w.district }))
-        : REPAIR_SHOPS.map((s) => ({ label: `🔧 ${s.name}`, x: s.entryX ?? s.x, z: s.entryZ ?? s.z, district: s.district }));
-    let best = list[0];
-    let bestD = Infinity;
-    for (const item of list) {
-      const d = Math.hypot(item.x - this.playerX, item.z - this.playerZ);
-      if (d < bestD) {
-        bestD = d;
-        best = item;
-      }
+    let nearest: ServiceLot | null = null;
+    let distance = Infinity;
+    for (const lot of SERVICE_LOTS) {
+      if (lot.kind !== kind) continue;
+      const { entrance } = getServiceAccess(lot);
+      const d = Math.hypot(entrance.x - this.playerX, entrance.z - this.playerZ);
+      if (d < distance) { nearest = lot; distance = d; }
     }
-    if (!best) return;
-    const seg = getNearestRoadSegment(best.x, best.z);
+    if (!nearest) return;
     this.setCustomNavTarget({
-      label: best.label,
-      x: seg.projX,
-      z: seg.projZ,
-      districtId: best.district,
+      ...getServiceAccess(nearest).entrance,
+      label: nearest.station.name,
+      districtId: nearest.station.district,
+      serviceId: nearest.station.id,
     });
-    this.callbacks.onToast(`GPS rota ayarlandı: ${best.label}`, 'gold');
   }
 
   startSession(career: CareerMode, sessionMode: SessionMode, difficulty: Difficulty, skipInitialSave = false): void {
+    this.driveInService = null;
     this.career = career;
     this.profile.preferredCareer = career;
 
@@ -1398,6 +1464,7 @@ export class GameSimulation {
 
   switchCareerMidRun(newCareer: CareerMode): void {
     if (this.career === newCareer) return;
+    this.driveInService = null;
     this.persistShiftSnapshot();
     this.profile = switchCareerProfile(this.profile, newCareer);
     this.fleetRideCompleted = false;
@@ -1435,6 +1502,7 @@ export class GameSimulation {
   }
 
   stop(): void {
+    this.driveInService = null;
     this.running = false;
     stopSpeaking();
     document.removeEventListener('visibilitychange', this.handleVisibilityChange);
@@ -2976,13 +3044,15 @@ export class GameSimulation {
     const dt = rawDt > 0.12 ? 1 / 60 : Math.min(0.05, Math.max(0.001, rawDt));
     this.lastFrameMs = nowMs;
 
-    const simFrozen = this.paused || this.dialogueActive;
+    const activeService = this.driveInService;
+    if (activeService) this.advanceDriveInService(Math.max(0, rawDt));
+    const simFrozen = this.paused || this.dialogueActive || Boolean(activeService);
     if (!simFrozen) {
       this.stepSimulation(dt);
     }
 
     // Throttle background 3D WebGL rendering behind paused/dialogue overlays to ~15 FPS to prevent mobile thermal throttling
-    const shouldRender3D = !simFrozen || nowMs - this.lastPausedRenderMs >= 66;
+    const shouldRender3D = !simFrozen || Boolean(activeService) || nowMs - this.lastPausedRenderMs >= 66;
     if (shouldRender3D) {
       if (simFrozen) this.lastPausedRenderMs = nowMs;
       const dest = this.getCurrentDestinationVisual();
@@ -3020,7 +3090,13 @@ export class GameSimulation {
         customization: this.profile.customization,
         customPlate: getEffectiveVehiclePlate(activeVehRender, bossRender, this.profile.customization),
         vehicleDamage: getVehicleDamage(bossRender, activeVehRender.id),
-        vehicleCleanliness: getVehicleCleanliness(bossRender, activeVehRender.id),
+        vehicleCleanliness: this.driveInService?.wash
+          ? this.driveInService.wash.from + (this.driveInService.wash.to - this.driveInService.wash.from) *
+            (this.driveInService.elapsed / this.driveInService.duration)
+          : getVehicleCleanliness(bossRender, activeVehRender.id),
+        driveInService: this.driveInService ? {
+          id: this.driveInService.lot.station.id, progress: this.driveInService.elapsed / this.driveInService.duration,
+        } : null,
         roadworks: this.activeRoadworks,
         cameraSettings: this.profile.camera,
         trafficCars: this.trafficCars,
@@ -3328,7 +3404,7 @@ export class GameSimulation {
     // Optional Gentle Lane-Following Assistance (never resists intentional turns or U-turns!)
     let lanePushX = 0;
     let lanePushZ = 0;
-    if (driving.drivingAssist && this.playerSpeed > 2.8 && Math.abs(steerInput) < (usingTouch ? 0.16 : 0.14)) {
+    if (driving.drivingAssist && this.playerSpeed > 2.8 && !isServiceDriveable(this.playerX, this.playerZ) && Math.abs(steerInput) < (usingTouch ? 0.16 : 0.14)) {
       const seg = getNearestRoadSegment(this.playerX, this.playerZ);
       const edge = seg.edge;
       const distFromRoadCenter = Math.hypot(this.playerX - seg.projX, this.playerZ - seg.projZ);
@@ -3380,11 +3456,19 @@ export class GameSimulation {
     let hitCurbThisFrame = false;
 
     for (let s = 0; s < subSteps; s++) {
-      this.playerX += stepDx;
-      this.playerZ += stepDz;
+      const nextX = this.playerX + stepDx;
+      const nextZ = this.playerZ + stepDz;
+      if (SERVICE_LOTS.some((lot) => Math.abs(nextX - lot.station.x) < 14 &&
+          Math.abs(nextZ - lot.station.z) < 14 && hitsServiceStructure(lot, nextX, nextZ, this.playerAngle, veh))) {
+        this.playerSpeed = 0;
+        this.smoothThrottle = 0;
+        break;
+      }
+      this.playerX = nextX;
+      this.playerZ = nextZ;
       this.resolveBuildingCollisions();
 
-      const curb = constrainPointToDrivableRoad(this.playerX, this.playerZ, 0.9);
+      const curb = constrainPointToDrivableRoad(this.playerX, this.playerZ, isServiceDriveable(this.playerX, this.playerZ) ? serviceVehicleSize(veh).halfWidth : 0.9, true);
       if (curb.clamped) {
         this.playerX = curb.x;
         this.playerZ = curb.z;
@@ -3644,53 +3728,35 @@ export class GameSimulation {
     }
   }
 
-  repairActiveVehicle(
-    mode: 'partial' | 'full' | 'emergency',
-    discountPct = 0
-  ): { ok: boolean; cost: number; newDamage: number; message: string } {
+  repairActiveVehicle(mode: 'partial' | 'full' | 'emergency', _discountPct = 0) {
     const veh = this.getActiveVehicle();
     const boss = this.getBossState();
     const curDmg = getVehicleDamage(boss, veh.id);
     if (mode === 'emergency') {
+      if (this.driveInService || curDmg < 100) {
+        return this.rejectService({ newDamage: curDmg }, 'Acil yol yardımı yalnızca araç arızalandığında kullanılabilir.');
+      }
       const target = Math.min(curDmg, EMERGENCY_RECOVERY_DAMAGE_TARGET);
       boss.vehicleDamage[veh.id] = target;
       this.breakdownPromptOpen = false;
       this.paused = false;
-      saveProfile(this.profile);
+      this.persistShiftSnapshot();
       this.callbacks.onProfileChanged(this.profile);
       this.pushHudSnapshot();
-      const msg = `🚚 Ücretsiz Acil Yol Yardım tamamlandı! Araç geçici onarımla yola devam edebilir (Hasar: %${Math.round(target)}).`;
-      this.callbacks.onToast(msg, 'gold');
-      return { ok: true, cost: 0, newDamage: target, message: msg };
+      const message = 'Acil yol yardımı tamamlandı.';
+      this.callbacks.onToast(message, 'gold');
+      return { ok: true, cost: 0, newDamage: target, message };
     }
-    const quote = computeRepairCost(veh, curDmg, mode, discountPct);
-    if (quote.cost <= 0) {
+    const lot = this.getParkedService('repair');
+    if (lot?.kind !== 'repair') return this.rejectService({ newDamage: curDmg }, 'Onarım için servis garajına girip dur.');
+    const quote = computeRepairCost(veh, curDmg, mode, lot.station.discountPct);
+    if (!quote.cost) return { ok: true, cost: 0, newDamage: curDmg, message: 'Araç hasarsız.' };
+    if (this.profile.money < quote.cost) return this.rejectService({ newDamage: curDmg }, 'Onarım için bakiye yetersiz.');
+    this.startDriveInService(lot, 'Tamirhane', 4, quote.cost, 'maintenance', () => {
+      boss.vehicleDamage[veh.id] = quote.targetDamage;
       this.breakdownPromptOpen = false;
-      this.paused = false;
-      return { ok: true, cost: 0, newDamage: curDmg, message: 'Araç zaten sapasağlam!' };
-    }
-    if (this.profile.money < quote.cost) {
-      return {
-        ok: false,
-        cost: quote.cost,
-        newDamage: curDmg,
-        message: `Yetersiz bakiye (₺${quote.cost} gerekir). Acil Ücretsiz Kurtarma seçeneğini kullanabilirsin.`,
-      };
-    }
-    sound.playCash();
-    this.recordExpense('maintenance', quote.cost, 'Tamirhane', '#ffd070');
-    boss.vehicleDamage[veh.id] = quote.targetDamage;
-    this.breakdownPromptOpen = false;
-    this.paused = false;
-    saveProfile(this.profile);
-    this.callbacks.onProfileChanged(this.profile);
-    this.pushHudSnapshot();
-    const msg =
-      mode === 'full'
-        ? `🔧 Tam onarım tamamlandı (-₺${quote.cost})! Araç sıfır gibi (%0 hasar).`
-        : `🔧 Kısmi onarım tamamlandı (-₺${quote.cost})! Yeni hasar: %${Math.round(quote.targetDamage)}.`;
-    this.callbacks.onToast(msg, 'green');
-    return { ok: true, cost: quote.cost, newDamage: quote.targetDamage, message: msg };
+    });
+    return { ok: true, cost: quote.cost, newDamage: curDmg, message: 'Onarım başladı.' };
   }
 
   /**
@@ -6548,6 +6614,7 @@ export class GameSimulation {
   private finishQuickDay(): void {
     if (this.shiftCompleted) return;
     this.shiftCompleted = true;
+    this.cancelDriveInService();
     this.paused = true;
     const boss = this.getBossState();
     const homeProp = boss.homePropertyId ? getPropertyById(boss.homePropertyId) : undefined;
@@ -6631,24 +6698,10 @@ export class GameSimulation {
     const curFuel = getVehicleFuel(bossHud, activeVehHud.id);
     const curMaint = getVehicleMaintenance(bossHud, activeVehHud.id);
     const curClean = getVehicleCleanliness(bossHud, activeVehHud.id);
-    const nearShop =
-      REPAIR_SHOPS.find(
-        (s) =>
-          Math.hypot(this.playerX - (s.entryX ?? s.x), this.playerZ - (s.entryZ ?? s.z)) <= 15.5 ||
-          Math.hypot(this.playerX - s.x, this.playerZ - s.z) <= 14.5
-      ) ?? null;
-    const nearFuel =
-      FUEL_STATIONS.find(
-        (s) =>
-          Math.hypot(this.playerX - (s.entryX ?? s.x), this.playerZ - (s.entryZ ?? s.z)) <= 16.5 ||
-          Math.hypot(this.playerX - s.x, this.playerZ - s.z) <= 15.5
-      ) ?? null;
-    const nearWash =
-      CAR_WASHES.find(
-        (s) =>
-          Math.hypot(this.playerX - (s.entryX ?? s.x), this.playerZ - (s.entryZ ?? s.z)) <= 14.5 ||
-          Math.hypot(this.playerX - s.x, this.playerZ - s.z) <= 13.5
-      ) ?? null;
+    const parkedService = this.getParkedService();
+    const nearShop = parkedService?.kind === 'repair' ? parkedService.station : null;
+    const nearFuel = parkedService?.kind === 'fuel' ? parkedService.station : null;
+    const nearWash = parkedService?.kind === 'wash' ? parkedService.station : null;
     const estRepair = computeRepairCost(activeVehHud, curDamage, 'full', nearShop?.discountPct ?? 0).cost;
 
     const snap: GameHudSnapshot = {
@@ -6700,6 +6753,11 @@ export class GameSimulation {
       lifetimeAccidents: bossHud.lifetimeAccidents ?? 0,
       vehicleAccidents: getVehicleAccidents(bossHud, activeVehHud.id),
       estimatedRepairCost: estRepair,
+      driveInService: this.driveInService ? {
+        kind: this.driveInService.lot.kind,
+        label: this.driveInService.label,
+        progress: this.driveInService.elapsed / this.driveInService.duration,
+      } : null,
       nearRepairShop: nearShop
         ? { id: nearShop.id, name: nearShop.name, district: nearShop.district, discountPct: nearShop.discountPct }
         : null,

@@ -1,9 +1,9 @@
 import { CareerMode, PortraitMood, PortraitSpec } from '../types/game';
-import driverUstaImg from '../assets/portraits/driver_usta.jpg';
-import driverGencImg from '../assets/portraits/driver_genc.jpg';
-import driverKasketImg from '../assets/portraits/driver_kasket.jpg';
-import driverAblaImg from '../assets/portraits/driver_abla.jpg';
-import driverGozlukImg from '../assets/portraits/driver_gozluk.jpg';
+import driverUstaImg from '../assets/portraits/dialogue/taxi-driver.webp';
+import driverGencImg from '../assets/portraits/dialogue/tag-driver.webp';
+import driverKasketImg from '../assets/portraits/dialogue/veteran-driver.webp';
+import driverAblaImg from '../assets/portraits/dialogue/woman-driver.webp';
+import driverGozlukImg from '../assets/portraits/dialogue/glasses-driver.webp';
 import driverDayiImg from '../assets/portraits/driver_dayi.jpg';
 import driverModernImg from '../assets/portraits/driver_modern.jpg';
 

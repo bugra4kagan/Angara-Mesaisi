@@ -1,3 +1,4 @@
+import { GARAGE_WALLS, SERVICE_LOTS, serviceLocal, serviceWorld, type ServiceLot } from '../data/serviceLots';
 import { CROSSWALK_HALF_DEPTH, CROSSWALK_STRIPE_WIDTH, findCrosswalk } from './roadMarkings';
 import * as THREE from 'three';
 import {
@@ -14,6 +15,7 @@ import {
   TrafficLightNode,
   WorldBuilding,
   getAnkaraElevation,
+  getServiceAccess,
   getBuildingsNear,
   getChunkCoords,
   getChunkData,
@@ -81,6 +83,7 @@ export interface WorldRenderInput {
   customPlate?: { text: string; accentHex: string };
   vehicleDamage?: number;
   vehicleCleanliness?: number;
+  driveInService?: { id: string; progress: number } | null;
   roadworks?: ActiveRoadwork[];
   cameraSettings: CameraSettings;
   trafficCars: TrafficCarRenderState[];
@@ -1498,6 +1501,15 @@ export class CityRenderer {
   private playerPaintTargets: Array<{ mat: THREE.MeshLambertMaterial; baseHex: number }> = [];
   private lastAppliedCleanliness = -1;
   private serviceStationsGroup!: THREE.Group;
+  private readonly serviceVisuals: Array<{
+    lot: ServiceLot;
+    roof: THREE.Object3D[];
+    shutter?: THREE.Mesh;
+    brush?: THREE.Group;
+  }> = [];
+  private serviceSpray!: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
+  private fuelHose!: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>;
+  private serviceFoam!: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private serviceNightGlowMats: THREE.MeshLambertMaterial[] = [];
   private serviceGroundLightMats: THREE.MeshBasicMaterial[] = [];
   private roadworkPool: THREE.Group[] = [];
@@ -2062,12 +2074,6 @@ export class CityRenderer {
       emissive: '#9a3412',
       emissiveIntensity: 0.4,
     });
-    const pumpBayGroundMat = new THREE.MeshBasicMaterial({
-      map: this.createStationSignTexture(256, 128, '#fef08a', '#dc2626', '⛽ YAKIT', 'DUR & DOLDUR'),
-      transparent: true,
-      opacity: 0.9,
-      depthWrite: false,
-    });
     this.serviceNightGlowMats.push(
       ledStripMat,
       shopWindowGlowMat,
@@ -2082,20 +2088,6 @@ export class CityRenderer {
       repairTopSignMat
     );
 
-    const fuelZoneMat = new THREE.MeshBasicMaterial({
-      color: '#facc15',
-      transparent: true,
-      opacity: 0.52,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
-    const fuelZoneOutlineMat = new THREE.MeshBasicMaterial({
-      color: '#dc2626',
-      transparent: true,
-      opacity: 0.78,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    });
     const washZoneMat = new THREE.MeshBasicMaterial({
       color: '#38bdf8',
       transparent: true,
@@ -2121,7 +2113,6 @@ export class CityRenderer {
 
     // Shared geometries (sized & layered so canopy, pumps, hoses, signage & market are ALL readable in 2.5D!)
     const padGeo = new THREE.BoxGeometry(22.0, 0.14, 16.4);
-    const apronGeo = new THREE.BoxGeometry(19.6, 0.12, 6.2);
     const canopyMainGeo = new THREE.BoxGeometry(13.4, 0.84, 5.2);
     const canopyOutlineGeo = new THREE.BoxGeometry(13.72, 0.98, 5.52);
     const canopyTrimGeo = new THREE.BoxGeometry(13.56, 0.22, 5.36);
@@ -2149,10 +2140,28 @@ export class CityRenderer {
     const totemPostGeo = new THREE.BoxGeometry(0.24, 7.6, 0.24);
     const totemBoardGeo = new THREE.BoxGeometry(2.3, 5.4, 0.34);
     const totemOutGeo = new THREE.BoxGeometry(2.48, 5.58, 0.46);
-    const arrowGeo = new THREE.PlaneGeometry(1.3, 2.4);
-    arrowGeo.rotateX(-Math.PI / 2);
     const lightPoolGeo = new THREE.CircleGeometry(8.5, 20);
     lightPoolGeo.rotateX(-Math.PI / 2);
+
+    const lotById = new Map(SERVICE_LOTS.map((lot) => [lot.station.id, lot]));
+    const addPaving = (group: THREE.Group, lot: ServiceLot, padGeometry: THREE.BoxGeometry): void => {
+      const pad = new THREE.Mesh(padGeometry, forecourtMat);
+      pad.position.set(0, 0.04, (lot.front + lot.back) / 2);
+      pad.scale.set(lot.halfWidth * 2 / padGeometry.parameters.width, 1, (lot.front - lot.back) / padGeometry.parameters.depth);
+      group.add(pad);
+      const { apronEnd, localRoad } = getServiceAccess(lot);
+      const length = apronEnd - lot.front + 0.6;
+      const apron = new THREE.Mesh(new THREE.BoxGeometry(9.8, 0.12, length), apronMat);
+      apron.position.set(localRoad.x * 0.35, 0.035, apronEnd - length / 2);
+      group.add(apron);
+    };
+    const addParkingGuides = (group: THREE.Group, lot: ServiceLot, material: THREE.Material): void => {
+      for (const side of [-1, 1]) {
+        const guide = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.012, lot.bay.depth), material);
+        guide.position.set(lot.bay.x + side * lot.bay.width / 2, 0.145, lot.bay.z);
+        group.add(guide);
+      }
+    };
 
     // 1. ALL 6 REDESIGNED 3D ANGARA PETROL STATIONS
     for (const fs of FUEL_STATIONS) {
@@ -2161,25 +2170,12 @@ export class CityRenderer {
       grp.position.set(fs.x, elev + 0.05, fs.z);
       grp.rotation.y = fs.rot ?? 0;
 
-      // Dedicated paved concrete forecourt + asphalt entrance/exit apron flush with road (+Z)
-      const pad = new THREE.Mesh(padGeo, forecourtMat);
-      pad.position.set(0, 0.07, -0.4);
-      const apron = new THREE.Mesh(apronGeo, apronMat);
-      apron.position.set(0, 0.05, 8.8);
-      grp.add(pad, apron);
-
-      // Painted entrance/exit guide markings + clearly marked pump refueling bay zone (at z = +5.2, open sky!)
-      const arrowIn = new THREE.Mesh(arrowGeo, safetyYellowMat);
-      arrowIn.position.set(6.8, 0.16, 7.8);
-      const arrowOut = new THREE.Mesh(arrowGeo, chromeMat);
-      arrowOut.position.set(-6.8, 0.16, 7.8);
-      const zoneOuter = new THREE.Mesh(new THREE.PlaneGeometry(7.2, 3.8).rotateX(-Math.PI / 2), fuelZoneOutlineMat);
-      zoneOuter.position.set(0, 0.155, 5.2);
-      const zoneInner = new THREE.Mesh(new THREE.PlaneGeometry(6.5, 3.2).rotateX(-Math.PI / 2), pumpBayGroundMat);
-      zoneInner.position.set(0, 0.164, 5.2);
+      const lot = lotById.get(fs.id)!;
+      addPaving(grp, lot, padGeo);
+      addParkingGuides(grp, lot, safetyYellowMat);
       const lightPool = new THREE.Mesh(lightPoolGeo, nightLightPoolMat);
-      lightPool.position.set(0, 0.17, 2.4);
-      grp.add(arrowIn, arrowOut, zoneOuter, zoneInner, lightPool);
+      lightPool.position.set(0, 0.145, 0.5);
+      grp.add(lightPool);
 
       // Proper illuminated canopy supported by 4 sturdy columns (centered at z = +0.5)
       const canopyZ = 0.5;
@@ -2203,12 +2199,15 @@ export class CityRenderer {
       fBack.position.set(0, canopyY + 0.04, canopyZ - 2.63);
       fBack.rotation.y = Math.PI;
       grp.add(fFront, fBack);
+      const roofParts = [canopyOut, canopy, canopyTrim, topSign, ceiling, fFront, fBack];
+      this.serviceVisuals.push({ lot, roof: roofParts });
 
       // Nighttime under-canopy LED light strips
       for (const lz of [-1.2, 1.2]) {
         const strip = new THREE.Mesh(ledStripGeo, ledStripMat);
         strip.position.set(0, canopyY - 0.46, canopyZ + lz);
         grp.add(strip);
+        roofParts.push(strip);
       }
 
       // 4 sturdy steel columns with yellow/navy safety bases
@@ -2222,29 +2221,33 @@ export class CityRenderer {
         }
       }
 
-      // Concrete pump island + 3 detailed fuel pumps placed right at canopy front edge (z = +2.85) so pumps & hoses are clearly visible!
-      const pumpZ = 2.85;
       const island = new THREE.Mesh(islandGeo, islandCurbMat);
-      island.position.set(0, 0.24, pumpZ);
+      island.rotation.y = Math.PI / 2;
+      island.scale.x = 5.6 / 10.2;
+      island.position.set(-3.25, 0.24, 0.45);
       grp.add(island);
 
-      for (const px of [-3.3, 0, 3.3]) {
-        const pOut = new THREE.Mesh(pumpOutGeo, OUTLINE_MAT);
-        pOut.position.set(px, 1.32, pumpZ);
-        const pBody = new THREE.Mesh(pumpBodyGeo, px === 0 ? petrolRedMat : steelNavyMat);
-        pBody.position.set(px, 1.32, pumpZ);
-        const pCap = new THREE.Mesh(pumpCapGeo, safetyYellowMat);
-        pCap.position.set(px, 2.42, pumpZ);
-        const pScr = new THREE.Mesh(pumpScreenGeo, pumpScreenMat);
-        pScr.position.set(px, 1.72, pumpZ);
+      for (const z of [-1.3, 0.45, 2.2]) {
+        const pump = new THREE.Group();
+        pump.position.set(-3.25, 0, z);
+        pump.rotation.y = Math.PI / 2;
+        for (const [geometry, material, y] of [
+          [pumpOutGeo, OUTLINE_MAT, 1.32], [pumpBodyGeo, petrolRedMat, 1.32],
+          [pumpCapGeo, safetyYellowMat, 2.42], [pumpScreenGeo, pumpScreenMat, 1.72],
+        ] as const) {
+          const mesh = new THREE.Mesh(geometry, material);
+          mesh.position.y = y;
+          pump.add(mesh);
+        }
         const hose = new THREE.Mesh(pumpHoseGeo, hoseMat);
-        hose.position.set(px + 0.62, 1.36, pumpZ);
+        hose.position.set(0.58, 1.36, 0);
         hose.rotation.z = -Math.PI * 0.55;
-        grp.add(pOut, pBody, pCap, pScr, hose);
+        pump.add(hose);
+        grp.add(pump);
       }
 
       // Small convenience store building (ANGARA MARKET) at the rear of the forecourt (z = -6.0)
-      const shopZ = -6.0;
+      const shopZ = -7.1;
       const shopOut = new THREE.Mesh(shopOutGeo, OUTLINE_MAT);
       shopOut.position.set(0, 1.98, shopZ);
       const shopBody = new THREE.Mesh(shopBodyGeo, shopWallMat);
@@ -2295,7 +2298,6 @@ export class CityRenderer {
       opacity: 0.45,
     });
     const washPadGeo = new THREE.BoxGeometry(15.2, 0.14, 12.8);
-    const washApronGeo = new THREE.BoxGeometry(13.0, 0.12, 4.8);
     const washRoofGeo = new THREE.BoxGeometry(8.8, 0.78, 7.6);
     const washRoofOutGeo = new THREE.BoxGeometry(9.08, 0.9, 7.88);
     const washTopSignGeo = new THREE.PlaneGeometry(8.0, 4.4);
@@ -2309,16 +2311,9 @@ export class CityRenderer {
       grp.position.set(cw.x, elev + 0.05, cw.z);
       grp.rotation.y = cw.rot ?? 0;
 
-      const pad = new THREE.Mesh(washPadGeo, forecourtMat);
-      pad.position.set(0, 0.07, -0.3);
-      const apron = new THREE.Mesh(washApronGeo, apronMat);
-      apron.position.set(0, 0.05, 6.8);
-      const wZone = new THREE.Mesh(new THREE.PlaneGeometry(5.6, 3.8).rotateX(-Math.PI / 2), washZoneMat);
-      wZone.position.set(0, 0.16, 3.8);
-      const wPool = new THREE.Mesh(lightPoolGeo, nightLightPoolMat);
-      wPool.scale.set(0.68, 1, 0.68);
-      wPool.position.set(0, 0.17, 1.5);
-      grp.add(pad, apron, wZone, wPool);
+      const lot = lotById.get(cw.id)!;
+      addPaving(grp, lot, washPadGeo);
+      addParkingGuides(grp, lot, washZoneMat);
 
       // Drive-through arched wash bay with 4 columns, glass splash walls & foam brush roller
       const bayZ = -0.8;
@@ -2335,9 +2330,20 @@ export class CityRenderer {
       signB.rotation.y = Math.PI;
       const strip = new THREE.Mesh(new THREE.BoxGeometry(6.8, 0.08, 0.34), ledStripMat);
       strip.position.set(0, 4.02, bayZ);
+      const brush = new THREE.Group();
+      brush.position.set(0, 3.15, bayZ);
       const roller = new THREE.Mesh(washRollerGeo, washBrushMat);
-      roller.position.set(0, 3.25, bayZ);
-      grp.add(roofOut, roof, wTopSign, signF, signB, strip, roller);
+      brush.add(roller);
+      const bristleGeometry = new THREE.BoxGeometry(5.1, 0.15, 0.16);
+      for (let i = 0; i < 8; i++) {
+        const angle = i * Math.PI / 4;
+        const bristle = new THREE.Mesh(bristleGeometry, i % 2 === 0 ? washLightMat : washBlueMat);
+        bristle.rotation.x = angle;
+        bristle.position.set(0, Math.cos(angle) * 0.49, Math.sin(angle) * 0.49);
+        brush.add(bristle);
+      }
+      grp.add(roofOut, roof, wTopSign, signF, signB, strip, brush);
+      this.serviceVisuals.push({ lot, roof: [roofOut, roof, wTopSign, signF, signB, strip], brush });
 
       for (const sx of [-3.6, 3.6]) {
         for (const sz of [-2.9, 2.9]) {
@@ -2367,13 +2373,8 @@ export class CityRenderer {
     const repairOrangeMat = new THREE.MeshLambertMaterial({ color: '#ea580c' });
     const repairDoorMat = new THREE.MeshLambertMaterial({ color: '#334155' });
     const repairPadGeo = new THREE.BoxGeometry(16.6, 0.14, 13.4);
-    const repairApronGeo = new THREE.BoxGeometry(14.0, 0.12, 5.0);
-    const garageBodyGeo = new THREE.BoxGeometry(12.2, 4.3, 5.8);
-    const garageOutGeo = new THREE.BoxGeometry(12.5, 4.46, 6.1);
     const repairTopSignGeo = new THREE.PlaneGeometry(10.6, 4.2);
     repairTopSignGeo.rotateX(-Math.PI / 2);
-    const bayDoorGeo = new THREE.BoxGeometry(4.2, 3.1, 0.16);
-    const bollardGeo = new THREE.CylinderGeometry(0.18, 0.2, 0.95, 7);
 
     for (const rs of REPAIR_SHOPS) {
       const grp = new THREE.Group();
@@ -2381,45 +2382,33 @@ export class CityRenderer {
       grp.position.set(rs.x, elev + 0.05, rs.z);
       grp.rotation.y = rs.rot ?? 0;
 
-      const pad = new THREE.Mesh(repairPadGeo, forecourtMat);
-      pad.position.set(0, 0.07, -0.3);
-      const apron = new THREE.Mesh(repairApronGeo, apronMat);
-      apron.position.set(0, 0.05, 7.2);
-      const rZone = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 3.8).rotateX(-Math.PI / 2), repairZoneMat);
-      rZone.position.set(0, 0.16, 3.6);
-      const rPool = new THREE.Mesh(lightPoolGeo, nightLightPoolMat);
-      rPool.scale.set(0.72, 1, 0.72);
-      rPool.position.set(0, 0.17, 2.2);
-      grp.add(pad, apron, rZone, rPool);
-
-      const gZ = -2.8;
-      const gOut = new THREE.Mesh(garageOutGeo, OUTLINE_MAT);
-      gOut.position.set(0, 2.25, gZ);
-      const gBody = new THREE.Mesh(garageBodyGeo, shopWallMat);
-      gBody.position.set(0, 2.25, gZ);
-      const gBand = new THREE.Mesh(new THREE.BoxGeometry(12.36, 0.62, 5.96), repairOrangeMat);
-      gBand.position.set(0, 4.05, gZ);
-      const gTopSign = new THREE.Mesh(repairTopSignGeo, repairTopSignMat);
-      gTopSign.position.set(0, 4.43, gZ);
-      const gSign = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.25, 0.28), repairSignMat);
-      gSign.position.set(0, 4.95, gZ + 2.65);
-      const bayLight = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.12, 0.28), ledStripMat);
-      bayLight.position.set(0, 3.52, gZ + 3.04);
-      grp.add(gOut, gBody, gBand, gTopSign, gSign, bayLight);
-
-      for (const bx of [-2.9, 2.9]) {
-        const door = new THREE.Mesh(bayDoorGeo, repairDoorMat);
-        door.position.set(bx, 1.65, gZ + 2.92);
-        const header = new THREE.Mesh(new THREE.BoxGeometry(4.4, 0.24, 0.22), safetyYellowMat);
-        header.position.set(bx, 3.25, gZ + 2.95);
-        grp.add(door, header);
+      const lot = lotById.get(rs.id)!;
+      addPaving(grp, lot, repairPadGeo);
+      addParkingGuides(grp, lot, repairZoneMat);
+      for (const wall of GARAGE_WALLS) {
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(wall.width, 4, wall.depth), shopWallMat);
+        mesh.position.set(wall.x, 2.05, wall.z);
+        grp.add(mesh);
       }
 
-      for (const bx of [-5.8, 0, 5.8]) {
-        const bol = new THREE.Mesh(bollardGeo, safetyYellowMat);
-        bol.position.set(bx, 0.55, gZ + 3.55);
-        grp.add(bol);
+      const garageRoof = new THREE.Mesh(new THREE.BoxGeometry(12.5, 0.38, 7.8), OUTLINE_MAT);
+      garageRoof.position.set(0, 4.1, -3.05);
+      const fascia = new THREE.Mesh(new THREE.BoxGeometry(12.45, 0.55, 0.5), repairOrangeMat);
+      fascia.position.set(0, 3.98, 0.69);
+      const top = new THREE.Mesh(repairTopSignGeo, repairTopSignMat);
+      top.position.set(0, 4.31, -3.05);
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(7.2, 1.25, 0.28), repairSignMat);
+      sign.position.set(0, 4.83, 0.65);
+      const door = new THREE.Mesh(new THREE.BoxGeometry(6.4, 3.58, 0.14), repairDoorMat);
+      door.position.set(0, 1.83, 0.61);
+      const slat = new THREE.BoxGeometry(6.38, 0.042, 0.055);
+      for (let y = -1.55; y < 1.65; y += 0.26) {
+        const rib = new THREE.Mesh(slat, steelNavyMat);
+        rib.position.set(0, y, 0.09);
+        door.add(rib);
       }
+      grp.add(garageRoof, fascia, top, sign, door);
+      this.serviceVisuals.push({ lot, roof: [garageRoof, fascia, top, sign], shutter: door });
 
       this.serviceStationsGroup.add(grp);
     }
@@ -2430,6 +2419,27 @@ export class CityRenderer {
     for (const group of this.serviceStationsGroup.children) {
       this.stationBounds.push({ group, box: new THREE.Box3().setFromObject(group).expandByScalar(2) });
     }
+
+    const makeServiceParticles = (count: number, color: string, size: number) => {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(count * 3), 3).setUsage(THREE.DynamicDrawUsage));
+      const points = new THREE.Points(geo, new THREE.PointsMaterial({
+        color, size, transparent: true, opacity: 0.8, depthWrite: false,
+      }));
+      points.visible = false;
+      points.frustumCulled = false;
+      this.scene.add(points);
+      return points;
+    };
+    this.serviceSpray = makeServiceParticles(48, '#a2e8ff', 0.14);
+    this.serviceFoam = makeServiceParticles(26, '#f4ffff', 0.27);
+
+    const hoseGeometry = new THREE.BufferGeometry();
+    hoseGeometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(36), 3).setUsage(THREE.DynamicDrawUsage));
+    this.fuelHose = new THREE.Line(hoseGeometry, new THREE.LineBasicMaterial({ color: '#181421' }));
+    this.fuelHose.frustumCulled = false;
+    this.fuelHose.visible = false;
+    this.scene.add(this.fuelHose);
 
     // Pooled temporary roadwork props (max 2 active: 3 lightweight cones + striped barrier + warning sign)
     const coneGeo = new THREE.ConeGeometry(0.38, 1.05, 6);
@@ -2588,6 +2598,74 @@ export class CityRenderer {
     if (nowMs - this.lastDprChangeMs < 6000) return;
 
     this.setGraphicsQuality(nextTier, false);
+  }
+
+  private updateServiceVisuals(input: WorldRenderInput): void {
+    this.serviceSpray.visible = false;
+    this.serviceFoam.visible = false;
+    this.fuelHose.visible = false;
+    for (const { lot, roof, shutter, brush } of this.serviceVisuals) {
+      const point = serviceLocal(lot, input.playerX, input.playerZ);
+      const inside = Math.abs(point.x) < (lot.kind === 'wash' ? 4.25 : 6.25) &&
+        point.z > (lot.kind === 'repair' ? -7.3 : -4.5) && point.z < (lot.kind === 'repair' ? 0.95 : 3.55);
+      for (const part of roof) part.visible = !inside;
+      if (shutter) {
+        const approaching = Math.abs(point.x) < 6.4 && point.z > -7.2 && point.z < 10.5;
+        const target = approaching ? 5.7 : 1.83;
+        shutter.position.y = approaching && point.z < 4
+          ? target : THREE.MathUtils.damp(shutter.position.y, target, 8, input.dt);
+        shutter.visible = !inside;
+      }
+      const phase = input.driveInService?.id === lot.station.id ? input.driveInService.progress : null;
+      if (brush) {
+        brush.rotation.x = phase === null ? 0 : phase * Math.PI * 18;
+        brush.position.z = phase === null ? -0.8 : -0.8 + Math.sin(phase * Math.PI * 4) * 2.15;
+      }
+      if (phase === null) continue;
+      const elevation = getAnkaraElevation(input.playerX, input.playerZ);
+      if (lot.kind === 'fuel') {
+        this.fuelHose.visible = true;
+        const from = serviceWorld(lot, -2.65, lot.bay.z);
+        const to = serviceWorld(lot, point.x - 1, point.z - 0.8);
+        const pos = this.fuelHose.geometry.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < pos.count; i++) {
+          const t = i / (pos.count - 1);
+          const slack = Math.sin(t * Math.PI) * (0.46 + Math.sin(phase * Math.PI * 6) * 0.025);
+          pos.setXYZ(i, THREE.MathUtils.lerp(from.x, to.x, t), elevation + 1.42 - 0.35 * t - slack,
+            THREE.MathUtils.lerp(from.z, to.z, t));
+        }
+        pos.needsUpdate = true;
+        continue;
+      }
+      if (lot.kind === 'repair') {
+        const pos = this.serviceSpray.geometry.getAttribute('position') as THREE.BufferAttribute;
+        this.serviceSpray.visible = true;
+        this.serviceSpray.material.color.setHex(0xffc26d);
+        this.serviceSpray.material.opacity = 0.95;
+        for (let i = 0; i < pos.count; i++) {
+          const t = (phase * 9 + i * 0.17) % 1;
+          const theta = i * 2.39996;
+          pos.setXYZ(i, input.playerX + Math.cos(theta) * t * 1.15, elevation + 0.95 + t * (1 - t),
+            input.playerZ + Math.cos(input.playerAngle) * 1.7 + Math.sin(theta) * t);
+        }
+        pos.needsUpdate = true;
+        continue;
+      }
+      this.serviceSpray.material.color.setHex(0xa2e8ff);
+      this.serviceSpray.material.opacity = 0.8;
+      for (const [particles, foam] of [[this.serviceSpray, false], [this.serviceFoam, true]] as const) {
+        particles.visible = true;
+        const pos = particles.geometry.getAttribute('position') as THREE.BufferAttribute;
+        for (let i = 0; i < pos.count; i++) {
+          const t = (phase * (foam ? 4 : 12) + i * 0.137) % 1;
+          const theta = i * 2.39996;
+          pos.setXYZ(i, input.playerX + Math.cos(theta) * (foam ? 1.6 : 2.5) * t,
+            elevation + (foam ? 0.4 + 0.7 * t : 3.35 * (1 - t)),
+            input.playerZ + Math.sin(theta) * (foam ? 2.65 : 3.5) * t);
+        }
+        pos.needsUpdate = true;
+      }
+    }
   }
 
   private buildRadarSigns(): void {
@@ -4743,6 +4821,7 @@ export class CityRenderer {
     if (this.contextLost) return;
     this.updateAdaptiveResolution(input.dt || 0.016, input.paused);
     this.ensurePlayerMesh(input.vehicle, input.career, input.customization, input.customPlate);
+    this.updateServiceVisuals(input);
     const dmg = input.vehicleDamage ?? 0;
     const steamGroup = this.playerCarMesh?.getObjectByName('damageSteamGroup');
     if (steamGroup) {
