@@ -32,11 +32,63 @@ import { DialogueModal } from './ui/DialogueModal';
 import { ModalManager } from './ui/Modals';
 import { CityMapModal } from './ui/CityMapModal';
 import { renderPixelIconHtml } from './art/pixelIcons';
+import { createPreferencesAdapter, nativeSaveVault } from './systems/nativeSaveVault';
 
-function bootstrap(): void {
+// Resolves after the browser has painted (with a fallback for hidden tabs where rAF is paused)
+function nextPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      resolve();
+    };
+    requestAnimationFrame(() => window.setTimeout(finish, 0));
+    window.setTimeout(finish, 120);
+  });
+}
+
+function settleWithin(task: Promise<unknown> | undefined, ms: number): Promise<void> {
+  return Promise.race([Promise.resolve(task).then(() => undefined, () => undefined), new Promise<void>((r) => window.setTimeout(r, ms))]);
+}
+
+async function bootstrap(): Promise<void> {
   const appRoot = document.getElementById('app');
   if (!appRoot) return;
 
+  // Portrait-first 9:16 mobile stage shell
+  const shell = document.createElement('main');
+  shell.className = 'game-shell';
+  appRoot.appendChild(shell);
+
+  // Branded Angara Mesaisi Comic Loading Screen, driven by real initialization steps
+  const loadingScreen = document.createElement('div');
+  loadingScreen.className = 'loading-screen';
+  loadingScreen.innerHTML = `
+    <div>${renderPixelIconHtml('taxi_car', 56)}</div>
+    <div class="loading-logo">ANGARA<br/>MESAİSİ</div>
+    <div class="loading-bar-track" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="loading-bar-fill" id="load-fill" style="width:4%"></div></div>
+    <div class="loading-caption" id="load-caption" aria-live="polite">Angara sokakları hazırlanıyor, gardaşım...</div>
+  `;
+  shell.appendChild(loadingScreen);
+  const loadFill = loadingScreen.querySelector('#load-fill') as HTMLElement | null;
+  const loadTrack = loadingScreen.querySelector('.loading-bar-track') as HTMLElement | null;
+  const loadCaption = loadingScreen.querySelector('#load-caption') as HTMLElement | null;
+  const setBootProgress = async (percent: number, caption: string): Promise<void> => {
+    if (loadFill) loadFill.style.width = `${percent}%`;
+    loadTrack?.setAttribute('aria-valuenow', String(percent));
+    if (loadCaption) loadCaption.textContent = caption;
+    await nextPaint();
+  };
+
+  await setBootProgress(10, 'Yazı tipleri yükleniyor...');
+  await settleWithin(document.fonts?.ready, 2500);
+
+  await setBootProgress(22, 'Kayıtların kontrol ediliyor...');
+  // Native-only Preferences vault: restores a lost/corrupted local save before it is read
+  await nativeSaveVault.init(await createPreferencesAdapter());
+
+  await setBootProgress(34, 'Sürücü profili yükleniyor...');
   let profile = loadProfile();
   // Lazy non-blocking offline-first cloud account initialization (no-op if offline or unconfigured)
   void cloudAccount.init();
@@ -49,22 +101,6 @@ function bootstrap(): void {
     ambienceVolume: profile.voice.ambienceVolume ?? 0.45,
   });
   sound.setMusicMode('menu');
-
-  // Portrait-first 9:16 mobile stage shell
-  const shell = document.createElement('main');
-  shell.className = 'game-shell';
-  appRoot.appendChild(shell);
-
-  // Branded Angara Mesaisi Comic Loading Screen
-  const loadingScreen = document.createElement('div');
-  loadingScreen.className = 'loading-screen';
-  loadingScreen.innerHTML = `
-    <div>${renderPixelIconHtml('taxi_car', 56)}</div>
-    <div class="loading-logo">ANGARA<br/>MESAİSİ</div>
-    <div class="loading-bar-track"><div class="loading-bar-fill" id="load-fill"></div></div>
-    <div class="loading-caption">Angara sokakları hazırlanıyor, gardaşım...</div>
-  `;
-  shell.appendChild(loadingScreen);
 
   const canvasHost = document.createElement('div');
   canvasHost.className = 'canvas-host';
@@ -539,6 +575,7 @@ function bootstrap(): void {
   let cachedStageH = canvasHost.clientHeight || 780;
   let cachedShellRect = shell.getBoundingClientRect();
 
+  await setBootProgress(55, 'Angara sokakları kuruluyor...');
   const sim = new GameSimulation(canvasHost, profile, {
     onHudUpdate: (snap) => {
       latestHudSnap = snap;
@@ -777,6 +814,7 @@ function bootstrap(): void {
       resetAllTouchAndInputs();
       sound.suspend();
       if (inGame) sim.saveCurrentProgress();
+      void nativeSaveVault.flush();
     } else {
       sound.resume();
       syncViewportSize();
@@ -803,6 +841,7 @@ function bootstrap(): void {
         sim.saveCurrentProgress();
         sim.setPaused(true);
       }
+      void nativeSaveVault.flush();
     },
     onResume: () => {
       sound.resume();
@@ -892,6 +931,7 @@ function bootstrap(): void {
   (window as unknown as { __angaraPerf?: () => ReturnType<typeof sim.renderer.getPerformanceStats> }).__angaraPerf =
     () => sim.renderer.getPerformanceStats();
 
+  await setBootProgress(85, 'Şehrin ışıkları yakılıyor...');
   // Render initial Ankara 2.5D backdrop & smoothly dismiss loading screen
   sim.renderer.render({
     dt: 0.016,
@@ -919,12 +959,14 @@ function bootstrap(): void {
     safeZone: null,
   });
 
-  const fill = loadingScreen.querySelector('#load-fill') as HTMLElement | null;
-  if (fill) fill.style.width = '100%';
+  await setBootProgress(100, 'Hazır! Mesai başlıyor...');
   window.setTimeout(() => {
     loadingScreen.classList.add('is-done');
     window.setTimeout(() => loadingScreen.remove(), 280);
-  }, 260);
+  }, 180);
 }
 
-bootstrap();
+bootstrap().catch(() => {
+  const caption = document.getElementById('load-caption');
+  if (caption) caption.textContent = 'Oyun başlatılamadı. Uygulamayı kapatıp yeniden aç.';
+});

@@ -1,0 +1,46 @@
+name: Release Verification (APK + AAB + iOS Simulator)
+
+# Builds every release target from ONE commit (github.sha is shared by all called jobs).
+# Run it from the Actions tab on main, or push a version tag such as v2.0.1.
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-verify-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  android:
+    name: Android APK + AAB
+    uses: ./.github/workflows/android-build.yml
+    with:
+      build_release_aab: true
+    secrets: inherit
+
+  ios:
+    name: iOS Simulator
+    uses: ./.github/workflows/ios-build.yml
+
+  summary:
+    name: Same-commit release summary
+    needs: [android, ios]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Record results
+        run: |
+          {
+            echo "## Release verification for ${GITHUB_SHA}"
+            echo "- Android APK + AAB: ${{ needs.android.result }}"
+            echo "- iOS Simulator: ${{ needs.ios.result }}"
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "${{ needs.android.result }}" != "success" ] || [ "${{ needs.ios.result }}" != "success" ]; then
+            echo "One or more release targets failed for ${GITHUB_SHA}"
+            exit 1
+          fi

@@ -590,6 +590,64 @@ function writeLocalSaveMeta(meta: LocalSaveMeta): void {
   }
 }
 
+// ==================== RAW SAVE ACCESS (native Preferences vault layer) ====================
+type SaveCommitListener = (rawMainSave: string, revision: number) => void;
+let saveCommitListener: SaveCommitListener | null = null;
+
+/** Called after every successful local save with the exact committed main-save JSON. */
+export function setSaveCommitListener(listener: SaveCommitListener | null): void {
+  saveCommitListener = listener;
+}
+
+export function readRawMainSave(): string | null {
+  try {
+    return getSafeStorage()?.getItem(STORAGE_KEY) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Writes a vault payload back as the main save, quarantining any unreadable local payload first. */
+export function restoreRawMainSave(raw: string, revision: number): boolean {
+  const ls = getSafeStorage();
+  if (!ls) return false;
+  try {
+    const current = ls.getItem(STORAGE_KEY);
+    if (current && scoreRawSave(current) === null) ls.setItem(CORRUPT_SAVE_QUARANTINE_KEY, current);
+    ls.setItem(STORAGE_KEY, raw);
+    const meta = readLocalSaveMeta();
+    writeLocalSaveMeta({ revision: Math.max(meta.revision, revision), updatedAt: Date.now() });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Progress score of a raw main save, or null when it is not a readable save object. */
+export function scoreRawSave(raw: string | null): number | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    const score = computeProfileProgressScore(parsed as PlayerProfile);
+    return Number.isFinite(score) ? score : 0;
+  } catch {
+    return null;
+  }
+}
+
+let freshScoreCache: number | null = null;
+/** Score of a brand-new profile; saves at or below it carry no progress worth protecting. */
+export function freshProfileScore(): number {
+  if (freshScoreCache === null) {
+    const p = createDefaultProfile();
+    syncProfileToActiveCareer(p);
+    const score = computeProfileProgressScore(p);
+    freshScoreCache = Number.isFinite(score) ? score : 0;
+  }
+  return freshScoreCache;
+}
+
 export function saveProfile(profile: PlayerProfile, skipRevisionBump = false): void {
   const ls = getSafeStorage();
   try {
@@ -603,6 +661,14 @@ export function saveProfile(profile: PlayerProfile, skipRevisionBump = false): v
       if (!skipRevisionBump) {
         const cur = readLocalSaveMeta();
         writeLocalSaveMeta({ revision: cur.revision + 1, updatedAt: Date.now() });
+      }
+      const committed = ls.getItem(STORAGE_KEY);
+      if (committed && saveCommitListener) {
+        try {
+          saveCommitListener(committed, readLocalSaveMeta().revision);
+        } catch {
+          // Mirror failures never block local saving.
+        }
       }
     }
   } catch {

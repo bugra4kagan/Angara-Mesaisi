@@ -14,13 +14,15 @@
     "cap:sync:ios": "npx cap sync ios",
     "cap:sync:all": "npx cap sync",
     "preview": "vite preview",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "verify": "node scripts/run-verify.mjs"
   },
   "dependencies": {
     "@capacitor/android": "^7.6.11",
     "@capacitor/app": "^7.1.2",
     "@capacitor/core": "^7.6.11",
     "@capacitor/ios": "^7.6.11",
+    "@capacitor/preferences": "^7.0.4",
     "@capacitor/status-bar": "^7.0.6",
     "@fontsource/baloo-2": "^5.3.1",
     "@fontsource/barlow-condensed": "^5.3.1",
