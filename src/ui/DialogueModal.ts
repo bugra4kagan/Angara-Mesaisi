@@ -247,6 +247,7 @@ export class DialogueModal {
   }
 
   open(session: DialogueSession, career: CareerMode, driverPortraitId?: string, frame: PortraitFrameId = 'none'): void {
+    const opening = !this.currentSession;
     this.currentSession = session;
     this.currentCareer = career;
 
@@ -356,12 +357,17 @@ export class DialogueModal {
     }
 
     this.root.classList.add('is-open');
+    if (opening) {
+      this.panel.scrollTop = 0;
+      this.choicesWrap.parentElement!.scrollTop = 0;
+    }
     this.bindViewportListener();
     this.syncMobileKeyboardOffset();
   }
 
   close(): void {
     this.freeChatInput.blur();
+    this.freeChatInput.value = '';
     this.stopMic();
     this.unbindViewportListener();
     this.currentSession = null;

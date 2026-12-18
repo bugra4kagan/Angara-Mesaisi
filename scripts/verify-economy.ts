@@ -27,14 +27,15 @@ const routes = ANKARA_LANDMARKS.flatMap((l) => {
 });
 assert(routes.length >= 4);
 
+const shifts = 500;
 function simulate(legacy: boolean) {
   seed = 981478;
   for (const career of ['taxi', 'tag'] as const) {
     const models = VEHICLES.filter((v) => v.career === career);
     const classes = [models[0], models[2], models.at(-1)!];
-    const totals = { gross: 0, fuel: 0, maintenance: 0, washing: 0, license: 0, stand: 0, rent: 0, business: 0, net: 0 };
+    const totals = { gross: 0, tips: 0, fleetIncome: 0, fuel: 0, maintenance: 0, washing: 0, license: 0, stand: 0, rent: 0, business: 0, net: 0 };
     const starterNet: number[] = [];
-    for (let shift = 0; shift < 100; shift++) {
+    for (let shift = 0; shift < shifts; shift++) {
       const vehicle = classes[shift % 3];
       const difficulty = (['easy', 'medium', 'hard'] as const)[Math.floor(shift / 3) % 3];
       const trips = (difficulty === 'easy' ? 6 : difficulty === 'medium' ? 5 : 4) + Math.floor(random() * 2);
@@ -50,7 +51,7 @@ function simulate(legacy: boolean) {
           skill: 1.03, shiftSalary: 110, totalEarned: 0 });
       }
 
-      let gross = 0;
+      let gross = 0, tips = 0;
       let drain = 0;
       let wear = 0;
       let dirt = 0;
@@ -66,6 +67,7 @@ function simulate(legacy: boolean) {
         const fare = career === 'taxi' ? meter : Math.round((42 + route.quoteKm * 35) * zoneMultiplier * cls.fareMultiplier);
         const tip = computeRealisticRideTip({ baseFare: fare, satisfaction: 84, crashCount: 0, hardBrakeCount: 1,
           chattedCount: 1, tipGenerosity: 1, vehicleTipBonus: vehicle.tipBonus ?? 0, rng: random }).tip;
+        tips += tip;
         gross += Math.round(fare + tip);
         const drive = { vehicle, movedWorldUnits: (route.km + 0.35) * WORLD_UNITS_PER_KM, weather, nitroActive: false };
         wear += computeMaintenanceWear(drive);
@@ -89,13 +91,13 @@ function simulate(legacy: boolean) {
       gross += (fleetNet + settlement.salaries + settlement.maintenance) * fleetSettlements;
       const business = (settlement.salaries + settlement.maintenance) * fleetSettlements;
       const net = gross - fuel - maintenance - washing - license - stand - rent - business;
-      for (const [key, val] of Object.entries({ gross, fuel, maintenance, washing, license, stand, rent, business, net })) {
+      for (const [key, val] of Object.entries({ gross, tips, fleetIncome: fleetNet * fleetSettlements, fuel, maintenance, washing, license, stand, rent, business, net })) {
         totals[key as keyof typeof totals] += val;
       }
       if (vehicle === classes[0] && !rent) starterNet.push(net);
     }
     console.log(legacy ? 'before' : 'after', career, 'mean TL per shift',
-      Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, Math.round(v / 100)])),
+      Object.fromEntries(Object.entries(totals).map(([k, v]) => [k, Math.round(v / shifts)])),
       'starter net range', Math.min(...starterNet), Math.max(...starterNet));
     if (!legacy) assert(Math.min(...starterNet) > 0);
     const upgrade = models.find((v) => v.price > 0)!;

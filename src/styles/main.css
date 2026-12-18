@@ -932,7 +932,7 @@ li {
   position: relative;
   z-index: 2;
   margin-top: auto;
-  padding: 10px 14px max(14px, env(safe-area-inset-bottom, 14px));
+  padding: 10px 14px max(14px, var(--safe-bottom));
   display: flex;
   flex-direction: column;
   gap: 9px;
@@ -1363,7 +1363,7 @@ li {
   grid-template-columns: repeat(3, 1fr);
   background: var(--navy);
   border-top: 3px solid var(--amber);
-  padding: 7px 10px max(9px, env(safe-area-inset-bottom, 9px));
+  padding: 7px 10px max(9px, var(--safe-bottom));
   gap: 8px;
 }
 
@@ -1591,7 +1591,7 @@ li {
 .hud-body {
   position: relative;
   flex: 1;
-  padding: 10px 10px max(12px, env(safe-area-inset-bottom, 12px));
+  padding: 10px 10px max(12px, var(--safe-bottom));
 }
 
 /* Ankara Blue Municipal Street-Sign District Entry Banner! */
@@ -2473,6 +2473,7 @@ li {
 
 /* Ankara Municipal Blue Street-Sign Dialogue Header! */
 .comic-location-header {
+  flex-shrink: 0;
   background: var(--ankara-blue);
   color: #ffffff;
   border-bottom: 3px solid var(--ink);
@@ -2506,6 +2507,8 @@ li {
 }
 
 .comic-panel-inner {
+  min-height: 0;
+  overflow-wrap: anywhere;
   padding: 10px 11px 12px;
   overflow-y: auto;
   display: flex;
@@ -2685,6 +2688,7 @@ li {
 }
 
 .free-chat-bar {
+  flex-shrink: 0;
   display: flex;
   gap: 6px;
   align-items: center;
@@ -4197,3 +4201,19 @@ body {
 }
 
 .premium-action, .premium-restore { min-height: 40px; }
+
+@media (max-height: 640px) {
+  .comic-portraits-row {
+    width: min(100%, 190px);
+    align-self: center;
+  }
+  .portrait-name-tag {
+    max-width: calc(100% - 8px);
+    left: 4px;
+    padding: 1px 3px;
+    font-size: 10px;
+    line-height: 1.05;
+  }
+  .comic-panel-inner { gap: 6px; padding: 7px; }
+  .choice-btn { padding: 5px 7px; }
+}

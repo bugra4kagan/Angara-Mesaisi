@@ -432,12 +432,6 @@ function bootstrap(): void {
         sim.updateProfile(profile);
         mainMenu.updateProfile(profile);
 
-  cloudAccount.onProfileRestored((restored, note) => {
-    profile = restored;
-    sim.updateProfile(restored);
-    mainMenu.updateProfile(restored);
-    hud.showToast(note, 'green');
-  });
         inGame = true;
         mainMenu.setVisible(false);
         hud.setVisible(true);
@@ -643,12 +637,6 @@ function bootstrap(): void {
     hud.setVisible(false);
     mainMenu.updateProfile(profile);
 
-  cloudAccount.onProfileRestored((restored, note) => {
-    profile = restored;
-    sim.updateProfile(restored);
-    mainMenu.updateProfile(restored);
-    hud.showToast(note, 'green');
-  });
     mainMenu.setVisible(true);
     if (pendingUpdateReload) {
       pendingUpdateReload = false;

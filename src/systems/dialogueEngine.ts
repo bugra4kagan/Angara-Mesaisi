@@ -88,9 +88,10 @@ function hasAny(norm: string, keywords: string[]): boolean {
     const nk = normalizeTr(k);
     if (!nk) return false;
     if (nk.length <= 3) {
-      const padded = ` ${norm} `;
+      const padded = ` ${norm.replace(/\?/g, " ")} `;
       return padded.includes(` ${nk} `);
     }
+    if (nk === 'hava') return /\bhava(?!liman)/.test(norm);
     return norm.includes(nk);
   });
 }
@@ -2530,7 +2531,7 @@ export function evaluateFreeConversation(
   // 1. Editable learned responses (if any exist in legacy profile)
   for (const item of context.learnedResponses ?? []) {
     const trig = normalizeTr(item.trigger);
-    if (trig && (norm === trig || norm.includes(trig))) {
+    if (trig && (norm === trig || ` ${norm.replace(/\?/g, " ")} `.includes(` ${trig} `))) {
       return {
         reply: item.reply,
         mood: 'happy',
@@ -2886,7 +2887,7 @@ export function evaluateFreeConversation(
       ],
     };
     const pool = rudeReplies[passenger.personality] ?? rudeReplies.default;
-    return finish(pickFresh(pool, seed, used), 'chat', 'rude', 'annoyed', -16);
+    return finish(pick(pool), 'chat', 'rude', 'annoyed', -16);
   }
 
   // 5. Explicit topic matchers run FIRST so a new player message is ALWAYS answered immediately (never overridden by an older pending topic!)
@@ -3000,7 +3001,7 @@ export function evaluateFreeConversation(
       ],
     };
     const pool = byPers[passenger.personality] ?? byPers.default;
-    return finish(pickFresh(pool, seed, used), 'chat', 'traffic', 'happy', 8);
+    return finish(pick(pool), 'chat', 'traffic', 'happy', 8);
   }
 
   // 11. Money, fare, tip, expenses, economy
@@ -3034,7 +3035,7 @@ export function evaluateFreeConversation(
         followUpTopic: 'ankara',
       },
     ];
-    return finish(pickFresh(pool, seed, used), 'chat', 'money', 'happy', 9);
+    return finish(pick(pool), 'chat', 'money', 'happy', 9);
   }
 
   // 12. Weather / Ankara Kar, Yağmur, Sis & Ayaz!
@@ -3092,7 +3093,7 @@ export function evaluateFreeConversation(
               followUpTopic: 'weather',
             },
           ];
-    return finish(pickFresh(pool, seed, used), 'chat', 'weather', 'happy', 10);
+    return finish(pick(pool), 'chat', 'weather', 'happy', 10);
   }
 
   // 13. Football (Ankaragücü, Gençlerbirliği & Başkent Derbisi!)
@@ -3119,7 +3120,7 @@ export function evaluateFreeConversation(
           { key: 'fb_d1', text: `Ankara’da maç günü stat etrafında korna senfonisi oluyor ${pAddrFb}, haha! Sen sıkı takip ediyor musun Başkent takımlarını?`, delta: 9, followUpTopic: 'football' },
           { key: 'fb_d2', text: `Ankaragücü de Gençlerbirliği de kazanınca şehirde herkesin yüzü gülüyor ${pAddrFb}, o hava çok hoşuma gidiyor!`, delta: 10, followUpTopic: 'ankara' },
         ];
-    return finish(pickFresh(pool, seed, used), 'chat', 'football', 'happy', 11);
+    return finish(pick(pool), 'chat', 'football', 'happy', 11);
   }
 
   // 13B. Living Ankara City Events (Weddings, Concerts, Holidays, Airport, Lost Property)
@@ -3129,7 +3130,7 @@ export function evaluateFreeConversation(
       { key: 'ev_wed1', text: `Ankara düğününde misket çalmadan olur mu hiç ${pAddrEv}! Konvoy kornaları bile şehre ayrı neşe katıyor!`, followUpTopic: 'wedding' },
       { key: 'ev_wed2', text: `Çok şükür sarsmadan götürüyorsun ${pAddrEv}, düğün kıyafeti kırışmadan salona inelim yeter!`, followUpTopic: 'music' },
     ];
-    return finish(pickFresh(pool, seed, used), 'chat', 'wedding', 'happy', 11);
+    return finish(pick(pool), 'chat', 'wedding', 'happy', 11);
   }
   if (hasAny(norm, ['konser', 'cso', 'congresium', 'tiyatro', 'sahne', 'bilet'])) {
     const pAddrEv = resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory);
@@ -3137,7 +3138,7 @@ export function evaluateFreeConversation(
       { key: 'ev_con1', text: `CSO Ada ve Congresium akşamları Ankara’yı bambaşka canlandırıyor ${pAddrEv}! Sen de fırsat buldukça konsere gider misin?`, followUpTopic: 'concert' },
       { key: 'ev_con2', text: `Canlı müzik dinlemek bütün haftanın yorgunluğunu alıyor ${pAddrEv}, iyi ki vaktinde yetiştiriyorsun!`, followUpTopic: 'music' },
     ];
-    return finish(pickFresh(pool, seed, used), 'chat', 'concert', 'happy', 11);
+    return finish(pick(pool), 'chat', 'concert', 'happy', 11);
   }
   if (hasAny(norm, ['bayram', 'baklava', 'tatil', '29 ekim', '23 nisan', 'cumhuriyet', 'ziyaret'])) {
     const pAddrEv = resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory);
@@ -3145,7 +3146,7 @@ export function evaluateFreeConversation(
       { key: 'ev_hol1', text: `İyi bayramlar ${pAddrEv}! Başkent’te bayram sabahları çay, baklava ve büyükleri ziyaret bambaşka güzel!`, followUpTopic: 'holiday' },
       { key: 'ev_hol2', text: `Resmi tatillerde Anıtkabir ve Kızılay dolup taşıyor ${pAddrEv}, insanın içi açılıyor gerçekten!`, followUpTopic: 'ankara' },
     ];
-    return finish(pickFresh(pool, seed, used), 'chat', 'holiday', 'happy', 12);
+    return finish(pick(pool), 'chat', 'holiday', 'happy', 12);
   }
   if (hasAny(norm, ['esenboga', 'ucak', 'ucus', 'havalimani', 'valiz', 'bavul', 'terminal'])) {
     const pAddrEv = resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory);
@@ -3153,7 +3154,7 @@ export function evaluateFreeConversation(
       { key: 'ev_air1', text: `Esenboğa yolu uzun ama senin gibi sakin şoförle hiç yormuyor ${pAddrEv}, uçuşa rahat yetişeceğiz!`, followUpTopic: 'airport' },
       { key: 'ev_air2', text: `Valizleri yerleştirirken gösterdiğin özen yeter ${pAddrEv}, Ankara’nın misafirperverliği işte bu!`, followUpTopic: 'ankara' },
     ];
-    return finish(pickFresh(pool, seed, used), 'chat', 'airport', 'happy', 11);
+    return finish(pick(pool), 'chat', 'airport', 'happy', 11);
   }
   if (hasAny(norm, ['unutulan', 'emanet', 'telefon', 'cuzdan', 'canta', 'buldum', 'getirdim', 'teslim'])) {
     const pAddrEv = resolvePassengerAddressToDriver(passenger, context.driverAge ?? 36, context.memory);
@@ -3161,7 +3162,7 @@ export function evaluateFreeConversation(
       { key: 'ev_lost1', text: `Allah razı olsun ${pAddrEv}! Senin gibi dürüst Ankara esnafı oldukça bu şehrin sırtı yere gelmez!`, followUpTopic: 'ankara' },
       { key: 'ev_lost2', text: `Emanete sahip çıkmak büyük erdemdir ${pAddrEv}, emeğinin karşılığını fazlasıyla hak ediyorsun!`, followUpTopic: 'work' },
     ];
-    return finish(pickFresh(pool, seed, used), 'chat', 'lost_item', 'happy', 13);
+    return finish(pick(pool), 'chat', 'lost_item', 'happy', 13);
   }
 
   // 14. Work, school, exams, daily stress
@@ -3171,7 +3172,7 @@ export function evaluateFreeConversation(
       { key: 'wk_2', text: 'Başkent’in kaderi bu: sabah evrak ya da ders, akşam eve dönüş! Ama inince sıcak bir çay her şeyi çözer değil mi?', followUpTopic: 'food' },
       { key: 'wk_3', text: 'Haklısın valla, arada kafayı dağıtmak şart! Hafta sonu Kuğulu ya da Eymir tarafına kaçmayı düşünüyorum.', followUpTopic: 'ankara' },
     ];
-    return finish(pickFresh(pool, seed, used), 'chat', 'work', 'happy', 10);
+    return finish(pick(pool), 'chat', 'work', 'happy', 10);
   }
 
   // 15. TAG vs Taxi rivalry talk
@@ -3180,7 +3181,7 @@ export function evaluateFreeConversation(
       { key: 'riv_1', text: 'Valla sarı taksi de lazım TAG da, yeter ki Ankara’da kimse ayazda beklemesin! Efendi ve temiz süren her şoför baş tacı.', mood: 'smug', followUpTopic: 'money' },
       { key: 'riv_2', text: 'Geçen Kızılay’da bir sarı taksiyle yeşil TAG yan yana ışıklarda bakıştı, film sahnesi gibiydi haha! Senin araban tertemiz maşallah.', mood: 'happy', followUpTopic: 'ankara' },
     ];
-    return finish(pickFresh(pool, seed, used), 'chat', 'rivalry', 'happy', 10);
+    return finish(pick(pool), 'chat', 'rivalry', 'happy', 10);
   }
 
   // 16. Specific Ankara landmarks & distinct district character (Kızılay, Ulus/Hamamönü, Çankaya, Dikmen, OSTİM, Esenboğa)
@@ -3223,7 +3224,7 @@ export function evaluateFreeConversation(
           { key: 'ak_2', text: `Anıtkabir’in vakarı, Ankara Kalesi’nin taş sokakları, Atakule’nin manzarası... Bu şehrin kıymetini bilen bilir ${pAddrDist}!`, followUpTopic: 'ankara' },
           { key: 'ak_3', text: `Bak ${curDist} tarafında yıllar önce harika bir pastane vardı, hâlâ duruyor mu acaba? Senin bildiğin eski bir mekan var mı ${pAddrDist}?`, followUpTopic: 'food' },
         ];
-    return finish(pickFresh(pool, seed, used), 'chat', 'ankara', 'happy', 11);
+    return finish(pick(pool), 'chat', 'ankara', 'happy', 11);
   }
 
   // 16B. Direct Identity / Occupation / Name / Origin questions (always answer directly!)
@@ -3247,7 +3248,7 @@ export function evaluateFreeConversation(
         followUpTopic: 'work',
       },
     ];
-    return finish(pickFresh(pool, seed, used), 'chat', 'work', 'happy', 10);
+    return finish(pick(pool), 'chat', 'work', 'happy', 10);
   }
 
   // 16C. Direct Route / Destination / ETA questions (answer with exact current district & destination!)
@@ -3264,7 +3265,7 @@ export function evaluateFreeConversation(
         followUpTopic: 'ankara',
       },
     ];
-    return finish(pickFresh(pool, seed, used), 'chat', 'traffic', 'happy', 9);
+    return finish(pick(pool), 'chat', 'traffic', 'happy', 9);
   }
 
   // 17. Humor / jokes / laughter
@@ -3273,7 +3274,7 @@ export function evaluateFreeConversation(
       { key: 'jk_1', text: `Hahaha alemsin ${pAddrDirect}! Ankara’da yolcuyu güldüren şoför nadir bulunur, bugün şanslı günümmüş!`, followUpTopic: 'music' },
       { key: 'jk_2', text: `Bak gülmekten gözümden yaş geldi ${pAddrDirect}! Ankara’nın resmi esprisi: "Burası gri değil, sadece ciddi duruyor!" Sende başka hikaye var mı?`, followUpTopic: 'ankara' },
     ];
-    return finish(pickFresh(pool, seed, used), 'chat', 'humor', 'happy', 13);
+    return finish(pick(pool), 'chat', 'humor', 'happy', 13);
   }
 
   // 18. Greetings & politeness (strictly age-appropriate Turkish addressing!)
@@ -3373,7 +3374,7 @@ export function evaluateFreeConversation(
       ],
     };
     const pool = followUps[t] ?? followUps.ankara;
-    return finish(pickFresh(pool, seed, used), 'chat', t, 'happy', isShortDeny ? 5 : 10);
+    return finish(pick(pool), 'chat', t, 'happy', isShortDeny ? 5 : 10);
   }
 
   // 19B. Direct natural Turkish handlers for Family, Vehicle/Maintenance, Airport/Earnings, Customers & Police!
@@ -3542,7 +3543,7 @@ export function evaluateFreeConversation(
   };
 
   const pool = fallbackByType[passenger.personality] ?? fallbackByType.default;
-  return finish(pickFresh(pool, seed, used), 'chat', 'chat', 'happy', 8);
+  return finish(pick(pool), 'chat', 'chat', 'happy', 8);
 }
 
 export function createFareNegotiation(

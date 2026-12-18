@@ -247,6 +247,13 @@ const WATER_MAT = new THREE.MeshLambertMaterial({
 
 // Shared unit geometries for blazing-fast chunk building / zero geometry churn
 const UNIT_BOX = new THREE.BoxGeometry(1, 1, 1);
+// Retain the original normals, UVs and winding. BoxGeometry orders faces ±X, ±Y, ±Z.
+const BUILDING_BOX = UNIT_BOX.clone();
+const faces = Array.from(UNIT_BOX.getIndex()!.array);
+BUILDING_BOX.setIndex([...faces.slice(0, 12), ...faces.slice(24), ...faces.slice(12, 24)]);
+BUILDING_BOX.clearGroups();
+BUILDING_BOX.addGroup(0, 24, 0);
+BUILDING_BOX.addGroup(24, 12, 1);
 
 /**
  * True low-poly architectural 4-sloped hipped roof ("Ankara kırma çatı") with a horizontal ridge beam,
@@ -1923,7 +1930,7 @@ export class CityRenderer {
       this.snowDriftCos[i] = Math.cos(phase);
     }
     const snowGeo = new THREE.BufferGeometry();
-    snowGeo.setAttribute('position', new THREE.BufferAttribute(this.snowPositions, 3));
+    snowGeo.setAttribute('position', new THREE.BufferAttribute(this.snowPositions, 3).setUsage(THREE.DynamicDrawUsage));
     this.snowMat = new THREE.PointsMaterial({
       map: createSnowflakeParticleTexture(),
       color: '#ffffff',
@@ -1945,7 +1952,7 @@ export class CityRenderer {
       this.rainPositions[i * 3 + 2] = (Math.random() - 0.5) * 125;
     }
     const rainGeo = new THREE.BufferGeometry();
-    rainGeo.setAttribute('position', new THREE.BufferAttribute(this.rainPositions, 3));
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(this.rainPositions, 3).setUsage(THREE.DynamicDrawUsage));
     this.rainMat = new THREE.PointsMaterial({
       map: createRaindropParticleTexture(),
       color: '#bae6fd',
@@ -4194,8 +4201,8 @@ export class CityRenderer {
     for (let s = 0; s < styleCount; s++) {
       const set = this.textures.buildingSets[s];
       this.createInstancedBatch(
-        UNIT_BOX,
-        [set.wall, set.wall, set.roof, set.roof, set.wall, set.wall],
+        BUILDING_BOX,
+        [set.wall, set.roof],
         bodyByStyle[s],
         group,
         disposableInstanced
@@ -4859,7 +4866,10 @@ export class CityRenderer {
           if (pos[i3 + 2] > 70) pos[i3 + 2] -= 140;
           else if (pos[i3 + 2] < -70) pos[i3 + 2] += 140;
         }
-        (this.snowPoints.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+        const attr = this.snowPoints.geometry.attributes.position as THREE.BufferAttribute;
+        attr.clearUpdateRanges();
+        if (activeCount < attr.count) attr.addUpdateRange(0, activeCount * 3);
+        attr.needsUpdate = true;
       }
     } else {
       this.snowPoints.visible = false;
@@ -4883,7 +4893,10 @@ export class CityRenderer {
             if (pos[i3] > 62.5) pos[i3] -= 125;
           }
         }
-        (this.rainPoints.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+        const attr = this.rainPoints.geometry.attributes.position as THREE.BufferAttribute;
+        attr.clearUpdateRanges();
+        if (activeRain < attr.count) attr.addUpdateRange(0, activeRain * 3);
+        attr.needsUpdate = true;
       }
     } else {
       this.rainPoints.visible = false;

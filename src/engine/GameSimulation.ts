@@ -177,6 +177,7 @@ interface TrafficCarEntity extends TrafficCarRenderState {
   targetYieldOffset: number;
   yieldBoost: number;
   stuckTimer: number;
+  blockedSeconds?: number;
   familiarDriverId?: string;
   lastGreetedSec?: number;
 }
@@ -632,7 +633,9 @@ export class GameSimulation {
     return getVehicleById(id);
   }
 
+  private nextCheckpoint = 0;
   private persistShiftSnapshot(): void {
+    this.nextCheckpoint = this.elapsedSec + 30;
     this.profile.savedShift = {
       career: this.career,
       sessionMode: this.sessionMode,
@@ -1459,6 +1462,7 @@ export class GameSimulation {
     }
 
     if (!this.running) {
+      document.addEventListener('visibilitychange', this.handleVisibilityChange);
       this.running = true;
       this.lastFrameMs = performance.now();
       this.rafId = requestAnimationFrame(this.loop);
@@ -3143,6 +3147,10 @@ export class GameSimulation {
 
   private stepSimulation(dt: number): void {
     this.elapsedSec += dt;
+    // Process termination can bypass pagehide. Never checkpoint a partially paid service.
+    if (this.sessionMode === 'career' && this.elapsedSec >= this.nextCheckpoint && !this.driveInService) {
+      this.persistShiftSnapshot();
+    }
     if (this.bumpCooldown > 0) this.bumpCooldown -= dt;
     if (this.radarCooldown > 0) this.radarCooldown -= dt;
     if (this.autoOpenCooldown > 0) this.autoOpenCooldown -= dt;
@@ -3881,13 +3889,13 @@ export class GameSimulation {
     if (this.pedestrians.length > 0) this.pedestrians = [];
   }
 
-  private placeTrafficCarOnEdge(car: TrafficCarEntity, edgeId: number, forward: boolean): void {
+  private placeTrafficCarOnEdge(car: TrafficCarEntity, edgeId: number, forward: boolean): boolean {
     let chosenEdge = edgeId;
     let chosenForward = forward;
     let chosenT = 0.15 + Math.random() * 0.7;
 
     // Try candidate spots so newly spawned/recycled NPC cars NEVER overlap each other or the player!
-    for (let attempt = 0; attempt < 8; attempt++) {
+    for (let attempt = 0; attempt < 16; attempt++) {
       const e = OSM_EDGES[chosenEdge];
       if (e) {
         const u = chosenForward ? e.u : e.v;
@@ -3900,11 +3908,12 @@ export class GameSimulation {
           const tx = na.x + (nb.x - na.x) * chosenT - Math.cos(ang) * laneOff;
           const tz = na.z + (nb.z - na.z) * chosenT + Math.sin(ang) * laneOff;
           const farFromPlayer = Math.hypot(tx - this.playerX, tz - this.playerZ) > 38;
-          if (farFromPlayer && this.isTrafficPositionClear(tx, tz, car.id, 20.0)) {
+          if (farFromPlayer && this.isTrafficPositionClear(tx, tz, car.id, attempt < 8 ? 20 : 8)) {
             break;
           }
         }
       }
+      if (attempt === 15) return false;
       chosenEdge = this.pickNearbyOsmEdge(52, 255);
       chosenForward = Math.random() > 0.5;
       chosenT = 0.14 + Math.random() * 0.72;
@@ -3932,6 +3941,8 @@ export class GameSimulation {
     car.targetYieldOffset = 0;
     car.yieldBoost = 1;
     car.stuckTimer = 0;
+    car.blockedSeconds = 0;
+    return true;
   }
 
   private syncTrafficPool(desiredCount: number): void {
@@ -3991,7 +4002,7 @@ export class GameSimulation {
         stuckTimer: 0,
       };
       const eid = this.pickNearbyOsmEdge(48, 265);
-      this.placeTrafficCarOnEdge(car, eid, Math.random() > 0.5);
+      if (!this.placeTrafficCarOnEdge(car, eid, Math.random() > 0.5)) break;
       this.trafficCars.push(car);
     }
     if (this.trafficCars.length > desiredCount) {
@@ -4041,6 +4052,7 @@ export class GameSimulation {
       const fwdZ = Math.cos(car.angle);
       let redLightStop = false;
       let minAheadGap = 999;
+      let leaderSpeed = 0;
 
       // 1. Functional traffic lights: stop cleanly BEFORE enlarged intersection crosswalk, never freeze INSIDE it!
       const targetNode = OSM_NODES[car.toNode];
@@ -4062,7 +4074,7 @@ export class GameSimulation {
       }
 
       // 2. Generous following spacing + anti-congestion intersection merge priority
-      if (!redLightStop) {
+      {
         for (let i = 0; i < this.trafficCars.length; i++) {
           const other = this.trafficCars[i];
           if (other.id === car.id) continue;
@@ -4075,8 +4087,11 @@ export class GameSimulation {
           const sideDot = Math.abs(odx * fwdZ - odz * fwdX);
 
           // Same-lane car ahead: wider, calmer following buffer so vehicles never bunch!
-          if (forwardDot > 0.4 && sideDot < 3.6 && Math.cos(other.angle - car.angle) > -0.25) {
-            if (forwardDot < minAheadGap) minAheadGap = forwardDot;
+          if (forwardDot > 0.4 && sideDot < 3.2 && Math.cos(other.angle - car.angle) > 0.55) {
+            if (forwardDot < minAheadGap) {
+              minAheadGap = forwardDot;
+              leaderSpeed = other.speed;
+            }
           } else if (
             // Converging car at an intersection: let the car already inside the junction clear first!
             forwardDot > 1.2 &&
@@ -4086,7 +4101,7 @@ export class GameSimulation {
             car.stuckTimer < 2.4 &&
             other.speed > 1.5
           ) {
-            if (forwardDot < minAheadGap) minAheadGap = forwardDot;
+            if (forwardDot < minAheadGap) { minAheadGap = forwardDot; leaderSpeed = 0; }
           }
         }
       }
@@ -4100,7 +4115,7 @@ export class GameSimulation {
         const pSide = Math.abs(pdx * fwdZ - pdz * fwdX);
         if (pFwd > 1.2 && pSide < 3.25) {
           blockedByPlayer = true;
-          if (pFwd < minAheadGap) minAheadGap = pFwd;
+          if (pFwd < minAheadGap) { minAheadGap = pFwd; leaderSpeed = 0; }
         }
       }
 
@@ -4130,9 +4145,11 @@ export class GameSimulation {
       }
       if (redLightStop) {
         targetSpd = Math.min(targetSpd, Math.max(0, (distToNode - stopMin - .6) * 2));
-      } else if (minAheadGap < 24.5) {
-        const gapRatio = Math.max(0, Math.min(1, (minAheadGap - 11.2) / (24.5 - 11.2)));
-        targetSpd *= gapRatio;
+      }
+      if (minAheadGap < 24.5) {
+        // Follow moving traffic without treating every leader as a stationary obstacle.
+        const gap = minAheadGap - 6.5;
+        targetSpd = Math.min(targetSpd, Math.max(0, gap * 2), Math.max(0, leaderSpeed + gap - car.speed * .65));
       }
 
       // Fast deadlock & intersection-clear guard: never allow cars to stagnate or block intersections!
@@ -4155,10 +4172,13 @@ export class GameSimulation {
 
       const accelResponse = targetSpd < car.speed ? 6.2 : 2.7;
       car.speed += (targetSpd - car.speed) * (1 - Math.exp(-accelResponse * dt));
+      if (dt > 0 && minAheadGap < 9) car.speed = Math.min(car.speed, Math.max(0, minAheadGap - 5.4) / dt);
 
       const e = OSM_EDGES[car.edgeId];
       const na = OSM_NODES[car.fromNode];
       const nb = OSM_NODES[car.toNode];
+      const oldT = car.t, oldFrom = car.fromNode, oldTo = car.toNode, oldAngle = car.angle;
+      const oldSpeedLimit = car.maxSpeed, oldEdge = car.edgeId, oldX = car.x, oldZ = car.z;
       const segLen = Math.max(1, e.length);
       car.t += (car.speed * dt) / segLen;
 
@@ -4224,9 +4244,9 @@ export class GameSimulation {
       const nextX = curA.x + (curB.x - curA.x) * car.t + rx;
       const nextZ = curA.z + (curB.z - curA.z) * car.t + rz;
 
-      // Keep ALL NPC traffic & police cars strictly inside drivable asphalt boundaries!
-      const roadCheck = constrainPointToDrivableRoad(nextX, nextZ, 1.0);
-      if (nextYieldOffset > 0.05 && (roadCheck.clamped || !this.isTrafficPositionClear(nextX, nextZ, car.id, 4.4))) {
+      // t lies on this segment and maxRoadOff is inside its road capsule even while turning.
+      // Only lateral yielding needs an additional occupancy check.
+      if (nextYieldOffset > 0.05 && !this.isTrafficPositionClear(nextX, nextZ, car.id, 4.4)) {
         car.targetYieldOffset = 0;
         car.yieldOffset *= 0.85;
         const safeOff = Math.min(maxRoadOff, baseLaneOff + car.yieldOffset);
@@ -4236,9 +4256,30 @@ export class GameSimulation {
         car.z = curA.z + (curB.z - curA.z) * car.t + safeRz;
       } else {
         car.yieldOffset = nextYieldOffset;
-        car.x = roadCheck.clamped ? roadCheck.x : nextX;
-        car.z = roadCheck.clamped ? roadCheck.z : nextZ;
+        car.x = nextX;
+        car.z = nextZ;
       }
+      // A crossing vehicle can enter our path after the forward cone check.
+      // Reject only moves that close the gap so already crowded vehicles can separate.
+      let blocked = false;
+      for (let j = 0; j < this.trafficCars.length; j++) {
+        const other = this.trafficCars[j];
+        if (other === car || Math.abs(other.x - car.x) >= 3.4) continue;
+        const gap2 = (other.x - car.x) ** 2 + (other.z - car.z) ** 2;
+        if (gap2 >= 3.4 ** 2 || gap2 >= (oldX - other.x) ** 2 + (oldZ - other.z) ** 2) continue;
+        blocked = true;
+        break;
+      }
+      if (blocked) {
+        car.x = oldX; car.z = oldZ; car.angle = oldAngle;
+        car.t = oldT; car.edgeId = oldEdge; car.fromNode = oldFrom; car.toNode = oldTo;
+        car.maxSpeed = oldSpeedLimit;
+        car.speed = 0;
+        car.blockedSeconds = (car.blockedSeconds ?? 0) + dt;
+        if (car.blockedSeconds > 4 && pDist > 38) {
+          this.placeTrafficCarOnEdge(car, this.pickNearbyOsmEdge(110, 240), Math.random() > .5);
+        }
+      } else car.blockedSeconds = 0;
     }
   }
 
