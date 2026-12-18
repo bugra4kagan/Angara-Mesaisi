@@ -425,6 +425,27 @@ function bootstrap(): void {
     },
   });
 
+  // One-time career-specific guide for brand-new Taxi / TAG players (kept outside the save profile)
+  const maybeShowFirstShiftGuide = (career: CareerMode) => {
+    const key = `angara_mesaisi_first_shift_guide_${career}_v1`;
+    try {
+      if (window.localStorage.getItem(key)) return;
+      if ((profile.careers?.[career]?.trips ?? 0) > 0) {
+        window.localStorage.setItem(key, '1');
+        return;
+      }
+    } catch {
+      return;
+    }
+    modals.openFirstShiftGuide(career, () => {
+      try {
+        window.localStorage.setItem(key, '1');
+      } catch {
+        // Private mode: the guide may show again next time.
+      }
+    });
+  };
+
   const mainMenu = new MainMenu(
     {
       onStartCareer: (career, difficulty) => {
@@ -440,6 +461,7 @@ function bootstrap(): void {
         } else {
           lastSessionConfig = { career, sessionMode: 'career', difficulty };
           sim.startSession(career, 'career', difficulty);
+          maybeShowFirstShiftGuide(career);
         }
         sound.setMusicMode(career === 'tag' ? 'radio_tag' : 'radio_taxi');
         sound.setEnvironment(sim.getWeather(), true);
@@ -758,6 +780,10 @@ function bootstrap(): void {
     } else {
       sound.resume();
       syncViewportSize();
+      // Web/PWA: never drop the player back into a moving car; native resume is handled by the bridge
+      if (!isNativeApp() && inGame && !dialogueModal.isOpen() && !cityMapModal.isOpen() && document.querySelectorAll('dialog[open]').length === 0) {
+        openPause();
+      }
     }
   });
   window.addEventListener('orientationchange', () => {

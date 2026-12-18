@@ -359,13 +359,56 @@ export function createDefaultProfile(): PlayerProfile {
   return base;
 }
 
+const CORRUPT_SAVE_QUARANTINE_KEY = 'angara_mesaisi_corrupt_save_v1';
+
+/**
+ * Loads the local save. If the main save cannot be read, progress is never silently
+ * replaced: the unreadable payload is quarantined first, then recovery tries the
+ * per-career slot copies, then the local safety backup, and only then a fresh profile.
+ */
 export function loadProfile(): PlayerProfile {
+  let raw: string | null = null;
   try {
-    const raw =
+    raw =
       window.localStorage.getItem(STORAGE_KEY) ??
       window.localStorage.getItem(LEGACY_ANKARA_KEY) ??
       window.localStorage.getItem(LEGACY_STORAGE_KEY);
-    if (!raw) return createDefaultProfile();
+  } catch {
+    return createDefaultProfile();
+  }
+  if (!raw) return createDefaultProfile();
+  try {
+    return hydrateStoredProfile(raw);
+  } catch {
+    // Fall through to recovery below.
+  }
+  try {
+    window.localStorage.setItem(CORRUPT_SAVE_QUARANTINE_KEY, raw);
+  } catch {
+    // Quota or private mode: recovery still continues.
+  }
+  let hasCareerCopies = false;
+  try {
+    hasCareerCopies = Boolean(
+      window.localStorage.getItem(CAREER_KEYS.taxi) || window.localStorage.getItem(CAREER_KEYS.tag)
+    );
+  } catch {
+    hasCareerCopies = false;
+  }
+  if (hasCareerCopies) {
+    try {
+      return hydrateStoredProfile('{}');
+    } catch {
+      // Career copies unreadable too.
+    }
+  }
+  const restored = restoreLocalSafetyBackup();
+  if (restored) return restored;
+  return createDefaultProfile();
+}
+
+function hydrateStoredProfile(raw: string): PlayerProfile {
+  {
     const parsed = JSON.parse(raw) as Partial<PlayerProfile>;
     const defaults = createDefaultProfile();
 
@@ -483,8 +526,6 @@ export function loadProfile(): PlayerProfile {
     // Hydration and migration are reads of the same progress.
     saveProfile(merged, true);
     return merged;
-  } catch {
-    return createDefaultProfile();
   }
 }
 

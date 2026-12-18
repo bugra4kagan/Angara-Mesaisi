@@ -3687,6 +3687,56 @@ export class ModalManager {
     this.show(dialog);
   }
 
+  /** One-time, career-specific first-shift guide shown before a new player's first ride. */
+  openFirstShiftGuide(career: CareerMode, onDone: () => void): void {
+    const { dialog, body, footer, titleEl } = this.helpDlg;
+    body.replaceChildren();
+    footer.replaceChildren();
+    titleEl.textContent = career === 'tag' ? "İLK TAG MESAİN" : 'İLK TAKSİ MESAİN';
+    const steps =
+      career === 'tag'
+        ? [
+            ['1. Çağrı seç', 'Sağdaki <strong>telefon</strong> simgesine dokun. Gelen çağrıları mesafe ve ücrete göre karşılaştırıp birini seç.'],
+            ['2. Alım noktasına sür', 'Ekranda parmağını basılı tutup sürükleyerek sür. Sarı GPS çizgisini izleyip <strong>yeşil alım noktasına</strong> git.'],
+            ['3. Yolcuyu bırak', 'Yolcuyu hedefe götür. Yolda sol alttaki <strong>KONUŞ</strong> düğmesiyle sohbet edip puanını yükselt.'],
+          ]
+        : [
+            ['1. Müşteri bul', 'Kaldırımda bekleyen müşterilere yaklaş ya da gelen <strong>DURAK TELSİZİ</strong> çağrısında <strong>KABUL ET</strong>e dokun.'],
+            ['2. Sür', 'Ekranda parmağını basılı tutup sürükleyerek sür. Sarı GPS çizgisi seni müşteriye ve hedefe götürür.'],
+            ['3. Bahşişi kap', 'Yolda sol alttaki <strong>KONUŞ</strong> düğmesiyle sohbet et. İyi sohbet ve güvenli sürüş daha çok bahşiş getirir.'],
+          ];
+    body.innerHTML = steps
+      .map(
+        ([title, text]) => `
+      <div class="settings-box">
+        <div class="settings-box-title">${title}</div>
+        <p style="margin:0;font-size:12.5px;font-weight:600;">${text}</p>
+      </div>`
+      )
+      .join('') +
+      `<p style="margin:6px 0 0;font-size:11px;font-weight:700;opacity:0.8;text-align:center;">Ayrıntılı rehber: ana menüdeki <strong>?</strong> düğmesi veya mola menüsündeki <strong>NASIL OYNANIR?</strong></p>`;
+
+    const okBtn = document.createElement('button');
+    okBtn.type = 'button';
+    okBtn.className = 'comic-btn comic-btn--yellow continue-big-btn';
+    okBtn.textContent = 'ANLADIM, MESAİYE BAŞLA!';
+    okBtn.addEventListener('click', () => {
+      sound.playClick();
+      dialog.close();
+    });
+    footer.appendChild(okBtn);
+    dialog.addEventListener(
+      'close',
+      () => {
+        titleEl.textContent = 'NASIL OYNANIR?';
+        onDone();
+      },
+      { once: true }
+    );
+
+    this.show(dialog);
+  }
+
   // ==================== 8. RIVAL OUTCOME & DAY END ====================
   openRivalOutcome(
     outcome: { won: boolean; peaceful?: boolean; title: string; message: string; bonusOrFine: number; rival: RivalProfile },
