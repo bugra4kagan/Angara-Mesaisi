@@ -1,3 +1,4 @@
+import { missions } from '../systems/careerGoals';
 import { ANKARA_DISTRICTS, getDistrictById } from '../data/ankaraMapData';
 import { buildCosmeticPreview, CUSTOM_PARTS, CustomSlot, getCustomPart, PREMIUM_RIM_DESIGNS, PREMIUM_WRAP_STRIPES } from '../data/customization';
 import { PASSENGER_STORYLINES } from '../data/storylines';
@@ -603,6 +604,35 @@ export class ModalManager {
     });
 
     body.append(nameBox, portBox, statsBox, accountLinkBtn);
+    for (const career of ['taxi', 'tag'] as const) {
+      const slot = profile.careers?.[career];
+      if (!slot) continue;
+      const record = career === activeCareer ? profile.careerRecord ?? slot.careerRecord : slot.careerRecord;
+      const panel = document.createElement('details');
+      panel.open = career === activeCareer;
+      panel.style.cssText = 'margin-top:10px;font-size:13px;line-height:1.55';
+      const title = document.createElement('summary');
+      title.textContent = (career === 'taxi' ? 'TAKSİ' : 'TAG') + ' · Görevler ve istatistikler';
+      panel.append(title);
+      const line = (text: string) => {
+        const row = document.createElement('div');
+        row.textContent = text;
+        panel.append(row);
+      };
+      for (const g of missions(career, record)) {
+        line(`${g.kind === 'daily' ? 'Günlük' : 'Haftalık'} · ${g.label} · ${g.state.count}/${g.target} · ₺${g.reward} ${g.state.count >= g.target ? '✓' : ''}`);
+      }
+      line('Kariyer modunda otomatik ödenir. Yenileme Ankara saatiyle gece yarısı ve pazartesi.');
+      line(`Toplam ${slot.trips} sefer · ₺${Math.round(slot.totalEarned)} gelir · ₺${Math.round(sumLedger(slot.totalExpenses))} gider`);
+      line(`${slot.discoveredDistricts.length} semt · ${slot.lostItemsReturned ?? 0} eşya iadesi · ${slot.rivalsEscaped} takipten kaçış`);
+      if (record?.rides) {
+        line(`Güncellemeden beri · ${record.rides} sefer · ${record.km.toFixed(1)} km rota · ★ ${(record.stars / record.rides).toFixed(2)}`);
+        line(`${record.safe} kazasız · ${record.punctual} zamanında · ${record.returns} tekrar yolculuk`);
+        line(`Bahşiş ₺${record.tips} · En yüksek ücret ₺${Math.round(record.best)} · Görev ₺${record.rewards}`);
+      }
+      line(career === 'taxi' ? 'Durakta durup telsizle sıraya gir.' : 'Çağrılarda randevu saatini ve kurumsal transferleri takip et.');
+      statsBox.append(panel);
+    }
 
     const saveBtn = document.createElement('button');
     saveBtn.type = 'button';

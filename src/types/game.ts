@@ -218,6 +218,8 @@ export interface PassengerMemoryEntry {
   lastTopics: string[];
   lastMood: PortraitMood;
   lastTip: number;
+  lastStars?: number;
+  favoriteStops?: DistrictId[];
   lastDistrict?: DistrictId;
   lastWeather?: WeatherMood;
 }
@@ -459,6 +461,7 @@ export interface CareerSlotData {
   rivalsEscaped: number;
   rivalsResolvedPeacefully: number;
   conversationMemory: Record<string, PassengerMemoryEntry>;
+  careerRecord?: import('../systems/careerGoals').CareerRecord;
   storyProgress: Record<string, number>;
   customization: VehicleCustomizationState;
   boss?: BossCareerState;
@@ -538,6 +541,7 @@ export interface PlayerProfile {
   rivalsEscaped: number;
   rivalsResolvedPeacefully: number;
   conversationMemory: Record<string, PassengerMemoryEntry>;
+  careerRecord?: import('../systems/careerGoals').CareerRecord;
   storyProgress?: Record<string, number>;
   customization?: VehicleCustomizationState;
   boss?: BossCareerState;
@@ -800,6 +804,8 @@ export interface ActiveRide {
   bonusFare?: number;
   isVipTransfer?: boolean;
   isRecurringCustomer?: boolean;
+  booking?: "scheduled" | "corporate";
+  pickupMinute?: number;
   cancelChecked?: boolean;
   cancelAtSec?: number;
   storyId?: string;
@@ -849,6 +855,8 @@ export interface TagRideOffer {
   demandZoneLabel?: string;
   isVipTransfer?: boolean;
   isRecurringCustomer?: boolean;
+  booking?: "scheduled" | "corporate";
+  pickupMinute?: number;
   previousRidesCount?: number;
   requiresUpgradeLabel?: string;
 }

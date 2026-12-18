@@ -1,3 +1,4 @@
+import { mergeRecords } from './careerGoals';
 import {
   BossCareerState,
   CareerMode,
@@ -142,6 +143,7 @@ function hydrateCareerSlot(career: CareerMode, raw: Partial<CareerSlotData> | un
       raw.conversationMemory && typeof raw.conversationMemory === 'object'
         ? JSON.parse(JSON.stringify(raw.conversationMemory))
         : {},
+    careerRecord: raw.careerRecord ? JSON.parse(JSON.stringify(raw.careerRecord)) : undefined,
     storyProgress:
       raw.storyProgress && typeof raw.storyProgress === 'object' ? { ...raw.storyProgress } : {},
     customization: {
@@ -212,6 +214,7 @@ function applySlotToProfileView(profile: PlayerProfile, career: CareerMode): voi
   profile.rivalsEscaped = slot.rivalsEscaped;
   profile.rivalsResolvedPeacefully = slot.rivalsResolvedPeacefully;
   profile.conversationMemory = JSON.parse(JSON.stringify(slot.conversationMemory));
+  profile.careerRecord = slot.careerRecord ? JSON.parse(JSON.stringify(slot.careerRecord)) : undefined;
   profile.storyProgress = { ...slot.storyProgress };
   profile.customization = {
     ...createDefaultCustomization(),
@@ -264,6 +267,7 @@ export function syncProfileToActiveCareer(profile: PlayerProfile): void {
     rivalsEscaped: profile.rivalsEscaped,
     rivalsResolvedPeacefully: profile.rivalsResolvedPeacefully,
     conversationMemory: JSON.parse(JSON.stringify(profile.conversationMemory ?? {})),
+    careerRecord: profile.careerRecord ? JSON.parse(JSON.stringify(profile.careerRecord)) : undefined,
     storyProgress: { ...(profile.storyProgress ?? {}) },
     customization: profile.customization
       ? { ...profile.customization, ownedIds: [...profile.customization.ownedIds] }
@@ -394,6 +398,7 @@ export function loadProfile(): PlayerProfile {
         rivalsEscaped: parsed.rivalsEscaped,
         rivalsResolvedPeacefully: parsed.rivalsResolvedPeacefully,
         conversationMemory: parsed.conversationMemory,
+        careerRecord: parsed.careerRecord,
         storyProgress: parsed.storyProgress,
         customization: parsed.customization,
         savedShift: parsed.savedShift?.career === 'taxi' ? parsed.savedShift : null,
@@ -428,6 +433,7 @@ export function loadProfile(): PlayerProfile {
         rivalsEscaped: parsed.rivalsEscaped,
         rivalsResolvedPeacefully: parsed.rivalsResolvedPeacefully,
         conversationMemory: parsed.conversationMemory,
+        careerRecord: parsed.careerRecord,
         storyProgress: parsed.storyProgress,
         customization: parsed.customization,
         savedShift: parsed.savedShift?.career === 'tag' ? parsed.savedShift : null,
@@ -596,6 +602,7 @@ export function hydrateExternalProfile(rawProfile: Partial<PlayerProfile>): Play
       discoveredDistricts: rawProfile.discoveredDistricts,
       discoveredLandmarks: rawProfile.discoveredLandmarks,
       conversationMemory: rawProfile.conversationMemory,
+      careerRecord: rawProfile.careerRecord,
       storyProgress: rawProfile.storyProgress,
       customization: rawProfile.customization,
       boss: rawProfile.boss,
@@ -730,6 +737,7 @@ function mergeConversationMemories(
         lastTopics: Array.from(new Set([...(ma.lastTopics ?? []), ...(mb.lastTopics ?? [])])).slice(-5),
         lastMood: winner.lastMood,
         lastTip: Math.max(ma.lastTip, mb.lastTip),
+        lastStars: winner.lastStars, favoriteStops: winner.favoriteStops,
         lastDistrict: winner.lastDistrict ?? ma.lastDistrict ?? mb.lastDistrict,
         lastWeather: winner.lastWeather ?? ma.lastWeather ?? mb.lastWeather,
       };
@@ -838,6 +846,7 @@ export function mergeCareerSlot(
     rivalsEscaped: Math.max(primary.rivalsEscaped, secondary.rivalsEscaped),
     rivalsResolvedPeacefully: Math.max(primary.rivalsResolvedPeacefully, secondary.rivalsResolvedPeacefully),
     conversationMemory: mergeConversationMemories(primary.conversationMemory, secondary.conversationMemory),
+    careerRecord: mergeRecords(primary.careerRecord, secondary.careerRecord),
     storyProgress: mergedStory,
     customization: {
       ...primary.customization,

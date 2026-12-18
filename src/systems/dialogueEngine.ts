@@ -139,6 +139,9 @@ export function buildReturningGreeting(
   }
   if (memory.lastDistrict) {
     const prevDistName = getDestName(memory.lastDistrict);
+    if (memory.lastStars === 5 && memory.favoriteStops?.length && count % 2 === 0) {
+      return `Geçen sefer ${prevDistName} yolunda beş yıldızı hak etmiştin ${pAddr}! ${baseGreeting}`;
+    }
     if (memory.lastWeather === 'snow_heavy' || memory.lastWeather === 'snow_light') {
       return `Ooo ${pAddr}, geçen karda ${prevDistName} yoluna beraber gitmiştik hatırladın mı? Yine sana denk geldim (${count}. kez)! ${baseGreeting}`;
     }

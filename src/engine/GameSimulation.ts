@@ -1,3 +1,4 @@
+import { pickPickup, recordTrip } from '../systems/careerGoals';
 import { SERVICE_LOTS, hitsServiceStructure, vehicleInServiceBay, serviceVehicleSize, type ServiceLot } from '../data/serviceLots';
 import {
   ANKARA_DISTRICTS,
@@ -519,6 +520,9 @@ export class GameSimulation {
   private lastPassengerSpawn = 0;
   private lastTagOfferTime = 0;
 
+  private nextBookingNotice = 0;
+  private queueTurn = 0;
+  private queueNext = 0;
   private lastStandGreetSec = -99;
   private nextRivalCheckSec = 26;
   private nextEventSec = 42;
@@ -1414,6 +1418,7 @@ export class GameSimulation {
     this.pickedUpUids.clear();
     this.pickupLockedUid = null;
     this.incomingRadioCall = null;
+    this.queueTurn = 0;
     this.nextRadioCallSec = this.elapsedSec + 24;
     // Lively, naturally distributed Ankara NPC traffic density (13/18/22 vehicles) with SUVs, hatchbacks, minibuses, vans & police!
     const targetTraffic = difficulty === 'easy' ? 13 : difficulty === 'hard' ? 22 : 18;
@@ -1684,6 +1689,16 @@ export class GameSimulation {
     if (this.career !== 'taxi') return;
     if (this.activeRide) {
       this.callbacks.onToast('Önce araçtaki yolcuyu bırakmalısın!', 'dark');
+      return;
+    }
+    if (this.incomingRadioCall) return;
+    const stand = ANKARA_LANDMARKS.find(l => l.model === 'taxi_stand');
+    if (this.queueTurn || (stand && Math.hypot(this.playerX - stand.x, this.playerZ - stand.z) <= 24 && Math.abs(this.playerSpeed) < 1)) {
+      if (!this.queueTurn) {
+        this.queueTurn = 2 + Math.floor(Math.random() * 2);
+        this.queueNext = this.elapsedSec + 4;
+      }
+      this.callbacks.onToast(`Durak sırası · ${this.queueTurn}. araç · Duraktan ayrılırsan sıran düşer.`, 'gold');
       return;
     }
     this.generateIncomingTaxiRadioCall(true);
@@ -2164,7 +2179,7 @@ export class GameSimulation {
         this.callbacks.onProfileChanged(this.profile);
         this.closeDialogue();
         if (isNiyazi && this.career === 'taxi' && !this.activeRide) {
-          this.generateIncomingTaxiRadioCall(true);
+          this.requestTaxiStandDispatch();
         }
       },
     };
@@ -2291,7 +2306,7 @@ export class GameSimulation {
   }
 
   private shouldTriggerFareNegotiation(ride: ActiveRide, seed: number): boolean {
-    if (ride.storyId || ride.missionKind === 'lost_item' || ride.negotiation) return false;
+    if (ride.booking || ride.storyId || ride.missionKind === 'lost_item' || ride.negotiation) return false;
     if (this.ridesSinceNegotiation < 2) return false;
     if (ride.estimatedFare < 85) return false;
     return Math.abs(seed) % 10 < 4; // ~40% of eligible rides after cooldown (non-repetitive!)
@@ -2763,9 +2778,10 @@ export class GameSimulation {
       bonusFare: offer.bonusFare,
       isVipTransfer: offer.isVipTransfer,
       isRecurringCustomer: offer.isRecurringCustomer,
+      booking: offer.booking, pickupMinute: offer.pickupMinute,
       cancelChecked: false,
       cancelAtSec:
-        !offer.storyId &&
+        !offer.booking && !offer.storyId &&
         offer.missionKind !== 'lost_item' &&
         !offer.isVipTransfer &&
         this.ridesSinceTagCancel >= 4 &&
@@ -4030,7 +4046,7 @@ export class GameSimulation {
       const targetNode = OSM_NODES[car.toNode];
       const distToNode = targetNode ? Math.hypot(targetNode.x - car.x, targetNode.z - car.z) : 999;
       const stopMin = getNodeHubRadius(car.toNode) + 1.4;
-      const stopMax = stopMin + 7.4;
+      const stopMax = stopMin + Math.max(7.4, car.speed * .48);
       if (targetNode && distToNode < stopMax && distToNode > stopMin) {
         for (let i = 0; i < this.trafficLights.length; i++) {
           const tl = this.trafficLights[i];
@@ -4109,8 +4125,11 @@ export class GameSimulation {
 
       // 4. Natural progressive target speed with weather caution (snow/fog) & generous spacing
       let targetSpd = car.maxSpeed * car.yieldBoost * weatherSpdMult;
+      if (targetNode && OSM_ADJ[car.toNode]?.length >= 3 && distToNode < stopMax) {
+        targetSpd = Math.min(targetSpd, 9 + Math.max(0, distToNode - stopMin));
+      }
       if (redLightStop) {
-        targetSpd = 0;
+        targetSpd = Math.min(targetSpd, Math.max(0, (distToNode - stopMin - .6) * 2));
       } else if (minAheadGap < 24.5) {
         const gapRatio = Math.max(0, Math.min(1, (minAheadGap - 11.2) / (24.5 - 11.2)));
         targetSpd *= gapRatio;
@@ -4127,7 +4146,7 @@ export class GameSimulation {
           car.stuckTimer = 0;
           continue;
         }
-        if (car.stuckTimer > 2.2) {
+        if (car.stuckTimer > 2.2 && minAheadGap > 7) {
           targetSpd = Math.max(targetSpd, 7.0);
         }
       } else {
@@ -4181,7 +4200,7 @@ export class GameSimulation {
         car.fromNode = car.toNode;
         car.toNode = bestChoice.to;
         car.edgeId = bestChoice.edgeId;
-        car.t = 0.02;
+        car.t = Math.min(.95, (car.t - 1) * segLen / Math.max(1, OSM_EDGES[car.edgeId].length));
         car.stuckTimer = 0;
         const nextEdge = OSM_EDGES[car.edgeId];
         car.maxSpeed = (nextEdge.clsCode >= 4 ? 21 : nextEdge.clsCode >= 2 ? 15.5 : 11.5) + Math.random() * 3.5;
@@ -4199,8 +4218,9 @@ export class GameSimulation {
       const baseLaneOff = Math.min(3.55, Math.max(1.85, curEdge.width * 0.25));
       const maxRoadOff = Math.max(2.1, curEdge.width * 0.5 - 1.45);
       const totalLaneOff = Math.min(maxRoadOff, baseLaneOff + nextYieldOffset);
-      const rx = -Math.cos(desiredAngle) * totalLaneOff;
-      const rz = Math.sin(desiredAngle) * totalLaneOff;
+      // Rotate the lane offset with the vehicle through turns instead of jumping across lanes.
+      const rx = -Math.cos(car.angle) * totalLaneOff;
+      const rz = Math.sin(car.angle) * totalLaneOff;
       const nextX = curA.x + (curB.x - curA.x) * car.t + rx;
       const nextZ = curA.z + (curB.z - curA.z) * car.t + rz;
 
@@ -4322,8 +4342,17 @@ export class GameSimulation {
       return pickByPersonalities(types);
     };
 
+    const regulars = this.career === 'taxi' && missionKind === 'standard' && Math.random() < (fromStand ? .65 : .25)
+      ? PASSENGER_ARCHETYPES.filter(a => {
+          const m = this.profile.conversationMemory[a.id];
+          return m?.lastMood === 'happy' && !busyIds.has(a.id) &&
+            (fromStand || m.lastDistrict === anchor.district || a.preferredPickups.includes(anchor.district));
+        }) : [];
     let arch: PassengerArchetype;
-    if (storyPick) {
+    if (!storyPick && regulars.length) {
+      arch = regulars[Math.floor(Math.random() * regulars.length)];
+      this.rememberSpawnedArchetype(arch.id);
+    } else if (storyPick) {
       arch = storyPick.story.archetype;
     } else if (missionKind === 'matchday' && (agFan || gbFan) && Math.random() < 0.65) {
       const team = this.activeEvent?.teamTag;
@@ -4508,7 +4537,7 @@ export class GameSimulation {
     });
     const pool = closePool.length > 0 ? closePool : this.anchors;
     for (let attempt = 0; attempt < 22; attempt++) {
-      const anchor = pool[Math.floor(Math.random() * pool.length)];
+      const anchor = pickPickup(pool, this.timeMinutes);
       if (!anchor || !this.isAnchorClearNow(anchor)) continue;
       const taken = this.waitingPassengers.some((w) => Math.hypot(w.x - anchor.x, w.z - anchor.z) < 22);
       if (!taken) {
@@ -4576,7 +4605,7 @@ export class GameSimulation {
       const zoneExact = chosenZone ? candidates.filter((a) => a.district === chosenZone.district) : [];
       const pickPool = zoneExact.length > 0 ? zoneExact : candidates;
       const anchor =
-        pickPool[Math.floor(Math.random() * pickPool.length)] ??
+        pickPickup(pickPool, this.timeMinutes) ??
         this.anchors.find((a) => this.isAnchorClearNow(a)) ??
         this.anchors[0];
       if (!anchor) break;
@@ -4638,6 +4667,28 @@ export class GameSimulation {
         previousRidesCount = this.profile.conversationMemory[recArch.id]?.ridesCount ?? 1;
       }
 
+      let booking: TagRideOffer['booking'];
+      let pickupMinute: number | undefined;
+      if (!requiresUpgradeLabel && !wp.storyId && !isVipTransfer && !isRecurringCustomer &&
+          wp.missionKind === 'standard' && !this.tagOffers.some(o => o.booking) && Math.random() < .65) {
+        if (Math.random() < .5 && this.timeMinutes < 1350) {
+          booking = 'scheduled';
+          pickupMinute = Math.ceil(this.timeMinutes + 18);
+        } else {
+          const busy = this.getBusyArchetypeIds();
+          const staff = PASSENGER_ARCHETYPES.filter(a => !busy.has(a.id) && (a.personality === "business" || a.personality === "civil_servant"));
+          const office = this.anchors.find(a => a.district !== anchor.district &&
+            (a.district === 'cankaya' || a.district === 'kizilay') && this.isAnchorClearNow(a));
+          if (office && staff.length) {
+            booking = 'corporate';
+            wp.archetype = staff[Math.floor(Math.random() * staff.length)];
+            wp.dropoffDistrict = office.district;
+            wp.dropoffX = office.roadX;
+            wp.dropoffZ = office.roadZ;
+            wp.distanceKm = Math.max(.3, worldDistToKm(Math.hypot(office.x - anchor.x, office.z - anchor.z)));
+          }
+        }
+      }
       const pickupWorldDist = Math.hypot(wp.x - this.playerX, wp.z - this.playerZ);
       const pickupDistanceKm = Math.max(0.3, worldDistToKm(pickupWorldDist));
       const tripDistanceKm = wp.distanceKm;
@@ -4667,7 +4718,7 @@ export class GameSimulation {
           ? 25 + Math.floor(Math.random() * 4) * 10
           : 0;
 
-      const isNegotiated = !isVipTransfer && Math.random() < 0.32;
+      const isNegotiated = !booking && !isVipTransfer && Math.random() < 0.32;
       const isAirportOffer = wp.dropoffDistrict === 'esenboga';
       const missionMult = isAirportOffer ? 1.42 : isVipTransfer ? 1.3 : wp.archetype.isVip ? 1.2 : 1;
       const catMult = TAG_CATEGORY_META[offerCategory].fareMultiplier;
@@ -4710,7 +4761,9 @@ export class GameSimulation {
         storyId: wp.storyId,
         storyChapter: wp.storyChapter,
         missionKind: isVipTransfer ? 'hotel' : wp.missionKind,
-        missionLabel: offerMissionLabel,
+        booking, pickupMinute,
+        missionLabel: pickupMinute ? `Randevu · ${Math.floor(pickupMinute / 60)}:${String(pickupMinute % 60).padStart(2, '0')}`
+          : booking ? 'Kurumsal transfer · sabit ücret' : offerMissionLabel,
         eventContextId: wp.eventContextId,
         vehicleCategory: offerCategory,
         bonusFare: bonusFare > 0 ? bonusFare : undefined,
@@ -4793,13 +4846,26 @@ export class GameSimulation {
       }
     }
 
+    if (this.queueTurn) {
+      const stand = ANKARA_LANDMARKS.find(l => l.model === 'taxi_stand');
+      if (this.career !== 'taxi' || this.activeRide || !stand || Math.hypot(this.playerX - stand.x, this.playerZ - stand.z) > 24) {
+        this.queueTurn = 0;
+      } else if (!this.dialogueActive && this.elapsedSec >= this.queueNext) {
+        this.queueNext = this.elapsedSec + 4;
+        if (--this.queueTurn === 1) {
+          this.queueTurn = 0;
+          this.generateIncomingTaxiRadioCall(true);
+        } else this.callbacks.onToast(`Durak sırası · ${this.queueTurn}. araç`, 'gold');
+      }
+    }
+
     // Periodically generate incoming Taxi Stand radio calls when free in Taxi mode!
     if (
       this.career === 'taxi' &&
       !this.activeRide &&
       !this.incomingRadioCall &&
       !this.dialogueActive &&
-      this.elapsedSec >= this.nextRadioCallSec
+      !this.queueTurn && this.elapsedSec >= this.nextRadioCallSec
     ) {
       this.generateIncomingTaxiRadioCall(false);
     }
@@ -4899,6 +4965,13 @@ export class GameSimulation {
       }
 
       if (isWithinPickupRangeAndStopped(this.playerX, this.playerZ, this.playerSpeed, ride.pickupX, ride.pickupZ)) {
+        if (ride.pickupMinute && this.timeMinutes < ride.pickupMinute && ride.pickupMinute - this.timeMinutes < 30) {
+          if (this.elapsedSec >= this.nextBookingNotice) {
+            this.nextBookingNotice = this.elapsedSec + 2;
+            this.callbacks.onToast(`Randevuya ${Math.ceil((ride.pickupMinute - this.timeMinutes) / 1.35)} sn · Alımda bekle`, 'green');
+          }
+          return;
+        }
         if (ride.career === 'tag' && !ride.verified) {
           if (!this.dialogueActive && !ride.greetingDialogShown) {
             this.openTagVerificationDialogue(ride);
@@ -5943,6 +6016,22 @@ export class GameSimulation {
       isLostItemReturn,
     });
     ride.rideStarRating = starEval.stars;
+    const memory = this.profile.conversationMemory[ride.archetype.id];
+    memory.lastStars = starEval.stars;
+    memory.favoriteStops = [ride.dropoffDistrict, ...(prevMem?.favoriteStops ?? []).filter(d => d !== ride.dropoffDistrict)].slice(0, 3);
+    if (this.sessionMode === 'career' && !isLostItemReturn) {
+      const {record, bonus} = recordTrip(this.career, this.profile.careerRecord, {
+        km: ride.distanceKm, tip, fare: baseFare, safe: !ride.crashCount,
+        returning: !!prevMem?.ridesCount, punctual: !wasDelayed, stars: starEval.stars, district: ride.dropoffDistrict,
+      });
+      this.profile.careerRecord = record;
+      if (bonus) {
+        this.profile.money += bonus;
+        this.profile.totalEarned += bonus;
+        this.sessionEarned += bonus;
+        this.emitFloat(`GÖREV +₺${bonus}`, this.playerX, this.playerZ + 4, '#ffe04d');
+      }
+    }
     this.sessionRatingSum += starEval.stars;
     this.sessionRatingCount += 1;
     this.ridesSinceTagCancel++;
