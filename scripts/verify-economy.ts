@@ -82,7 +82,7 @@ function simulate(legacy: boolean) {
       const washing = dirt > 20 ? computeCarWashQuote(vehicle, 100 - dirt, 'standard').cost : 0;
       const license = career === 'taxi' && !ownsLicense ? TAXI_PLATE_FEES[difficulty] * (legacy ? 5 : 4) : 0;
       const stand = career === 'taxi' && !hasBusiness ? TAXI_STAND_FEE * (legacy ? 4 : 3) : 0;
-      const rent = shift % 7 === 0 ? ANKARA_PROPERTIES[0].rentPerShift! : 0;
+      const rent = shift % 7 === 0 ? ANKARA_PROPERTIES[0].rentPerDay! : 0;
       const settlement = computeBusinessShiftSettlement(career, boss, [vehicle.id, spare.id], vehicle.id);
       const fleetSettlements = hasBusiness ? (legacy ? 7 : Math.min(7, trips)) : 0;
       const fleetNet = legacy

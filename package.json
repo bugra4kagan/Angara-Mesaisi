@@ -27,6 +27,7 @@
     "@fontsource/baloo-2": "^5.3.1",
     "@fontsource/barlow-condensed": "^5.3.1",
     "@fontsource/dynapuff": "^5.3.1",
+    "@fontsource/nunito": "^5.3.1",
     "firebase": "^11.10.0",
     "three": "^0.174.0"
   },

@@ -169,9 +169,13 @@ export function buildLandmarkModel(
   });
 
   // Snug hill-grounding skirt matched precisely to this landmark's road-cleared footprint (never spills onto streets!)
-  const footprintR = LANDMARK_LAYOUT[lm.model]?.footprintRadius ?? 14;
+  const layout = LANDMARK_LAYOUT[lm.model];
+  const footprintR = layout?.footprintRadius ?? 14;
+  if (layout?.scale) g.scale.set(layout.scale[0], layout.scale[1], layout.scale[0]);
   const foundation = new THREE.Mesh(
-    new THREE.CylinderGeometry(footprintR, footprintR + 1.4, 3.8, 20),
+    layout?.base
+      ? new THREE.BoxGeometry(layout.base[0] * 2, 3.8, layout.base[1] * 2)
+      : new THREE.CylinderGeometry(footprintR, footprintR + 0.4, 3.8, 20),
     new THREE.MeshStandardMaterial({ color: '#c4b89f', roughness: 0.95 })
   );
   foundation.position.y = -1.88;
@@ -327,8 +331,8 @@ export function buildLandmarkModel(
     }
 
     case 'kocatepe': {
-      // Grand stone courtyard (34x34) + cascading Ottoman domes + 4 soaring 3-balcony minarets!
-      const yard = new THREE.Mesh(new THREE.PlaneGeometry(34, 34).rotateX(-Math.PI / 2), stoneLight);
+      // Compact stone courtyard that fits the real block + cascading Ottoman domes + 4 soaring 3-balcony minarets!
+      const yard = new THREE.Mesh(new THREE.PlaneGeometry(27.4, 27.4).rotateX(-Math.PI / 2), stoneLight);
       yard.position.y = 0.08;
       g.add(yard);
 
@@ -362,7 +366,7 @@ export function buildLandmarkModel(
       crescent.rotation.z = 0.6;
       g.add(finial, crescent);
 
-      // 4 iconic Kocatepe 3-balcony minarets (within collider box hw:13.5, hd:13.5)
+      // 4 iconic Kocatepe 3-balcony minarets (inside the courtyard and its collider)
       for (const [mx, mz] of [[-11.8, -11.8], [11.8, -11.8], [-11.8, 11.8], [11.8, 11.8]]) {
         const min = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 1.1, 28, 10), marbleMat);
         min.position.set(mx, 14.0, mz);
@@ -381,12 +385,12 @@ export function buildLandmarkModel(
         g.add(cap, tip);
       }
       // Classic Ottoman marble Şadırvan (courtyard ablution pavilion) & front entry portico
-      const sadirvanBase = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.8, 1.4, 8), marbleMat);
-      sadirvanBase.position.set(0, 0.8, 13.8);
-      const sadirvanRoof = new THREE.Mesh(new THREE.ConeGeometry(3.2, 1.9, 8), leadMat);
-      sadirvanRoof.position.set(0, 2.9, 13.8);
-      const sadirvanOut = new THREE.Mesh(new THREE.ConeGeometry(3.38, 2.02, 8), OUTLINE_MAT);
-      sadirvanOut.position.set(0, 2.9, 13.8);
+      const sadirvanBase = new THREE.Mesh(new THREE.CylinderGeometry(1.15, 1.3, 1.3, 8), marbleMat);
+      sadirvanBase.position.set(0, 0.75, 12.0);
+      const sadirvanRoof = new THREE.Mesh(new THREE.ConeGeometry(1.5, 1.2, 8), leadMat);
+      sadirvanRoof.position.set(0, 2.2, 12.0);
+      const sadirvanOut = new THREE.Mesh(new THREE.ConeGeometry(1.62, 1.3, 8), OUTLINE_MAT);
+      sadirvanOut.position.set(0, 2.2, 12.0);
       g.add(sadirvanBase, sadirvanRoof, sadirvanOut);
       break;
     }
@@ -715,7 +719,7 @@ export function buildLandmarkModel(
     case 'asti': {
       // Sweeping blue-steel glass intercity terminal + parked coaches!
       const tarmac = new THREE.Mesh(
-        new THREE.PlaneGeometry(44, 38).rotateX(-Math.PI / 2),
+        new THREE.PlaneGeometry(43, 37.2).rotateX(-Math.PI / 2),
         new THREE.MeshStandardMaterial({ color: '#3e4656', roughness: 0.94 })
       );
       tarmac.position.y = 0.08;
@@ -886,7 +890,7 @@ export function buildLandmarkModel(
     case 'esenboga': {
       // Esenboğa International Airport: curved wave terminal + glass ATC tower + runway + passenger jet!
       const apron = new THREE.Mesh(
-        new THREE.PlaneGeometry(62, 48).rotateX(-Math.PI / 2),
+        new THREE.PlaneGeometry(61.6, 47.6).rotateX(-Math.PI / 2),
         new THREE.MeshStandardMaterial({ color: '#3e4656', roughness: 0.94 })
       );
       apron.position.y = 0.08;
@@ -1118,7 +1122,7 @@ export function buildLandmarkModel(
     case 'taxi_stand': {
       // Original Turkish taxi-sitcom-inspired 06 Başkent Taksi Durağı (Niyazi Abi's cozy stand!)
       const apron = new THREE.Mesh(
-        new THREE.PlaneGeometry(18, 15).rotateX(-Math.PI / 2),
+        new THREE.PlaneGeometry(17.8, 14.8).rotateX(-Math.PI / 2),
         stoneLight
       );
       apron.position.y = 0.08;

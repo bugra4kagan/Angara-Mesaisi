@@ -1,5 +1,12 @@
-import { GARAGE_WALLS, SERVICE_LOTS, serviceLocal, serviceWorld, type ServiceLot } from '../data/serviceLots';
-import { CROSSWALK_HALF_DEPTH, CROSSWALK_STRIPE_WIDTH, findCrosswalk } from './roadMarkings';
+import { GARAGE_WALLS, PUMP_AREA, SERVICE_LOTS, serviceLocal, serviceWorld, type ServiceLot } from '../data/serviceLots';
+import {
+  CROSSWALK_HALF_DEPTH, CROSSWALK_STRIPE_WIDTH, buildIntersectionRing, computeEdgeEndPair, getJunctionLayout, getRoadMarkings,
+} from './roadMarkings';
+import { getHomeAccess } from '../systems/dailyLife';
+import type { AssistTruck } from '../systems/roadsideAssist';
+import { bakePaintedParts, freezeStatic, mergeStaticMeshes } from './meshMerge';
+import { RoadWeather } from './roadWeather';
+import { getPhaseColor, getSignalHeads, type SignalColor } from './trafficSignals';
 import * as THREE from 'three';
 import {
   ANKARA_LANDMARKS,
@@ -18,13 +25,12 @@ import {
   getServiceAccess,
   getBuildingsNear,
   getChunkCoords,
-  getChunkData,
+  chunkDataSteps,
   getDistrictVisualZone,
   getEdgesInBounds,
   getLandmarkCollidersNear,
   getNearestRoadSegment,
   getNodeHubRadius,
-  getTrafficLightState,
   isNearAnyRoadEdge,
   isPointBlockedBySolid,
   isPointInsideOtherRoad,
@@ -40,6 +46,7 @@ import {
   WaitingPassenger,
   WeatherMood,
 } from '../types/game';
+import type { PropertyDef } from '../types/game';
 import { getCustomPart, PREMIUM_RIM_DESIGNS, PREMIUM_WRAP_STRIPES } from '../data/customization';
 import { CAR_WASHES, FUEL_STATIONS } from '../data/livingCity';
 import { REPAIR_SHOPS } from '../data/bossProgression';
@@ -93,21 +100,32 @@ export interface WorldRenderInput {
   activeRoute: NavRoutePoint[];
   routeColor: string;
   rivalCar: { x: number; z: number; angle: number; isTagRival?: boolean } | null;
+  assistTruck: AssistTruck | null;
+  /** Homes the driver owns or rents; the nearest one gets a kerb-side house sign. */
+  homes: PropertyDef[];
   safeZone: { x: number; z: number; radius: number } | null;
   paused?: boolean;
 }
 
 export type GraphicsQualityTier = 'high' | 'medium' | 'low';
 
-interface TrafficLightMeshGroup {
-  node: TrafficLightNode;
-  nsBulb: THREE.MeshBasicMaterial;
-  ewBulb: THREE.MeshBasicMaterial;
-  lastNsGreen?: boolean;
+interface ServiceVisual {
+  lot: ServiceLot;
+  roof: THREE.Object3D[];
+  shutter?: THREE.Mesh;
+  brush?: THREE.Group;
+  opacity: number;
+  faded: boolean;
 }
 
-const TL_GREEN_COLOR = new THREE.Color('#28e865');
-const TL_RED_COLOR = new THREE.Color('#ff3b30');
+const ROOF_MIN_OPACITY = 0.2;
+
+interface TrafficLightMeshGroup {
+  lamps: THREE.InstancedMesh;
+  /** Three consecutive lamp instances (red, yellow, green) per entry. */
+  heads: Array<{ node: TrafficLightNode; phase: 0 | 1; color: SignalColor | null }>;
+}
+
 const POLICE_BLUE_ON = new THREE.Color('#38b6ff');
 const POLICE_BLUE_OFF = new THREE.Color('#123e8a');
 const POLICE_RED_ON = new THREE.Color('#ff3344');
@@ -139,7 +157,10 @@ interface LoadedChunk {
 const OUTLINE_MAT = new THREE.MeshBasicMaterial({ color: '#141720', side: THREE.BackSide });
 const INK_MAT = new THREE.MeshBasicMaterial({ color: '#141720' });
 // Lightweight MeshLambertMaterial cuts Android mobile GPU fragment shader load ~65% with bright cartoon shading!
+// Asphalt marks the stencil buffer; everything laid around a road is kept off the marked pixels.
+const UNDER_ROAD: THREE.MaterialParameters = { stencilWrite: true, stencilRef: 1, stencilFunc: THREE.NotEqualStencilFunc };
 const ROAD_CURB_BEVEL_MAT = new THREE.MeshLambertMaterial({
+  ...UNDER_ROAD,
   color: '#d1c7b2',
   depthWrite: false,
   polygonOffset: true,
@@ -161,10 +182,10 @@ const PASSENGER_RING_PINK_MAT = new THREE.MeshBasicMaterial({
   transparent: true,
   opacity: 0.92,
 });
-const TREE_CROWN_BASE_HEX = ['#42a349', '#56b54e', '#348c40'];
+const TREE_CROWN_BASE_HEX = ['#3fb04a', '#7cc63f', '#2a9a55'];
 const TREE_CROWN_MATS = TREE_CROWN_BASE_HEX.map((c) => new THREE.MeshLambertMaterial({ color: c }));
-const CYPRESS_BASE_COLOR = new THREE.Color('#2b6e3f');
-const RIDGE_CAP_BASE_COLOR = new THREE.Color('#8f3018');
+const CYPRESS_BASE_COLOR = new THREE.Color('#23834b');
+const RIDGE_CAP_BASE_COLOR = new THREE.Color('#b03a1a');
 const PARAPET_CAP_BASE_COLOR = new THREE.Color('#dfd2b8');
 const CURB_BEVEL_BASE_COLOR = new THREE.Color('#d1c7b2');
 const SNOW_TINT_COLOR = new THREE.Color('#edf6ff');
@@ -217,7 +238,7 @@ const BUS_STOP_GLASS_MAT = new THREE.MeshLambertMaterial({
   opacity: 0.55,
 });
 const BENCH_WOOD_MAT = new THREE.MeshLambertMaterial({ color: '#a86938' });
-const CYPRESS_MAT = new THREE.MeshLambertMaterial({ color: '#2b6e3f' });
+const CYPRESS_MAT = new THREE.MeshLambertMaterial({ color: '#23834b' });
 const HISTORIC_LAMP_MAT = new THREE.MeshLambertMaterial({ color: '#4a3525' });
 const HISTORIC_BULB_MAT = new THREE.MeshLambertMaterial({
   color: '#ffe599',
@@ -240,6 +261,7 @@ const CYPRESS_GEO = new THREE.ConeGeometry(1.15, 4.4, 7);
 const CYPRESS_OUTLINE_GEO = new THREE.ConeGeometry(1.26, 4.54, 7);
 const UMBRELLA_GEO = new THREE.ConeGeometry(1.45, 0.72, 8);
 const WATER_MAT = new THREE.MeshLambertMaterial({
+  ...UNDER_ROAD,
   color: '#2d96cc',
   emissive: '#13476b',
   emissiveIntensity: 0.2,
@@ -316,7 +338,7 @@ const UNIT_HIP_ROOF = createUnitHipRoofGeometry(0.24, 1.0);
 const UNIT_HIP_ROOF_OUTLINE = createUnitHipRoofGeometry(0.24, 1.045);
 const CHIMNEY_MAT = new THREE.MeshLambertMaterial({ color: '#a84932' });
 const CHIMNEY_CAP_MAT = new THREE.MeshLambertMaterial({ color: '#2b282b' });
-const RIDGE_CAP_MAT = new THREE.MeshLambertMaterial({ color: '#8f3018' });
+const RIDGE_CAP_MAT = new THREE.MeshLambertMaterial({ color: '#b03a1a' });
 const PARAPET_CAP_MAT = new THREE.MeshLambertMaterial({ color: '#dfd2b8' });
 const TREE_TRUNK_GEO = new THREE.CylinderGeometry(0.24, 0.34, 2.2, 8);
 const TREE_CROWN_GEO = new THREE.SphereGeometry(1.72, 12, 10);
@@ -325,8 +347,16 @@ const LAMP_POLE_GEO = new THREE.CylinderGeometry(0.11, 0.16, 5.4, 7);
 const LAMP_ARM_GEO = new THREE.BoxGeometry(0.14, 0.14, 1.35);
 const LAMP_BULB_GEO = new THREE.SphereGeometry(0.32, 8, 8);
 const TL_POLE_GEO = new THREE.CylinderGeometry(0.14, 0.18, 5.8, 8);
-const TL_BOX_GEO = new THREE.BoxGeometry(0.72, 1.4, 0.72);
-const TL_BULB_GEO = new THREE.SphereGeometry(0.45, 7, 7);
+const SIGNAL_POLE_GEO = new THREE.CylinderGeometry(0.13, 0.19, 5.6, 8).translate(0, 2.8, 0);
+const SIGNAL_LAMP_GEO = new THREE.CircleGeometry(0.47, 18);
+const SIGNAL_POLE_MAT = new THREE.MeshLambertMaterial({ color: '#59636f' });
+const SIGNAL_HOUSING_MAT = new THREE.MeshLambertMaterial({ color: '#20262e' });
+const SIGNAL_BORDER_MAT = new THREE.MeshBasicMaterial({ color: '#f7c832' });
+const SIGNAL_VISOR_MAT = new THREE.MeshLambertMaterial({ color: '#12161c' });
+const SIGNAL_LAMP_MAT = new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false });
+const SIGNAL_LIT = { red: new THREE.Color('#ff2a1f'), yellow: new THREE.Color('#ffc21a'), green: new THREE.Color('#1fe05c') };
+const SIGNAL_DARK = { red: new THREE.Color('#4a1512'), yellow: new THREE.Color('#4a3a10'), green: new THREE.Color('#0f3d1e') };
+const SIGNAL_ORDER: readonly SignalColor[] = ['red', 'yellow', 'green'];
 
 // Lightweight per-chunk vertex-accurate BufferGeometry batcher for seamless sloped comic roads & markings
 class SurfaceBatch {
@@ -774,6 +804,9 @@ function createStylizedTaxiMesh(
 
   const paintMat = new THREE.MeshStandardMaterial({
     color: taxiYellow,
+    // Keeps taxi yellow from turning olive under blue night light.
+    emissive: '#ff9a00',
+    emissiveIntensity: 0.16,
     roughness: isGlossWrap ? 0.14 : 0.34,
     metalness: isGlossWrap ? 0.36 : 0.12,
   });
@@ -799,6 +832,8 @@ function createStylizedTaxiMesh(
     new THREE.BoxGeometry(width * 0.82, 0.05, length * 0.86),
     new THREE.MeshStandardMaterial({
       map: textures.getCarTopTexture(taxiYellow, accentColor, true),
+      emissive: '#ff9a00',
+      emissiveIntensity: 0.12,
       roughness: 0.3,
       metalness: 0.1,
     })
@@ -1484,6 +1519,7 @@ export class CityRenderer {
   // Dynamic Open-World Chunk Streaming + 20 Landmark Handles
   private worldRoot = new THREE.Group();
   private loadedChunks = new Map<string, LoadedChunk>();
+  private chunkInProgress: { chunk: LoadedChunk; steps: Generator<true | undefined | void, void> } | null = null;
   private pendingChunkQueue: Array<{ key: string; cx: number; cz: number; lod: 'high' | 'low'; dist2: number }> = [];
   private lastChunkKey = '';
   private loadedLandmarks = new Map<string, LandmarkRenderHandle>();
@@ -1510,6 +1546,9 @@ export class CityRenderer {
   private flashFlareMat: THREE.MeshBasicMaterial;
   private flashOuterMat: THREE.MeshBasicMaterial;
 
+  private readonly assistTruckGroup = new THREE.Group();
+  private readonly assistBeaconMat = new THREE.MeshBasicMaterial({ color: '#ff9f1a', toneMapped: false });
+  private readonly homeSign = new THREE.Group();
   private rivalGroup: THREE.Group;
   private rivalTaxiMesh: THREE.Group;
   private rivalTagMesh: THREE.Group;
@@ -1521,6 +1560,12 @@ export class CityRenderer {
 
   private safeZoneBeacon: THREE.Group;
 
+  private shadersWarm = false;
+  /** True while the game runs at a steady 30 FPS because this device cannot hold 60. */
+  halfRate = false;
+  private halfRateSinceMs = 0;
+  private halfRateStreak = 0;
+  private readonly trafficTemplates = new Map<string, THREE.Group>();
   private trafficMeshes = new Map<number, THREE.Group>();
   private pedMeshes = new Map<number, THREE.Mesh>();
   private passengerVisuals = new Map<string, PassengerVisual>();
@@ -1559,6 +1604,7 @@ export class CityRenderer {
   private lastViewportH = 780;
   private lastLightingMinutes = -999;
   private lastLightingWeather: WeatherMood | null = null;
+  private readonly roadWeather = new RoadWeather();
   private snowAccumulation = 0;
   private lastAppliedSnow = -1;
   private weatherParticlesGroup!: THREE.Group;
@@ -1581,12 +1627,8 @@ export class CityRenderer {
   private playerPaintTargets: Array<{ mat: THREE.MeshLambertMaterial; baseHex: number }> = [];
   private lastAppliedCleanliness = -1;
   private serviceStationsGroup!: THREE.Group;
-  private readonly serviceVisuals: Array<{
-    lot: ServiceLot;
-    roof: THREE.Object3D[];
-    shutter?: THREE.Mesh;
-    brush?: THREE.Group;
-  }> = [];
+  private readonly serviceVisuals: ServiceVisual[] = [];
+  private readonly fadedRoofMats = new Map<string, THREE.Material>();
   private serviceSpray!: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
   private fuelHose!: THREE.Line<THREE.BufferGeometry, THREE.LineBasicMaterial>;
   private serviceFoam!: THREE.Points<THREE.BufferGeometry, THREE.PointsMaterial>;
@@ -1630,9 +1672,9 @@ export class CityRenderer {
     // Graceful multi-tier WebGL initialization fallback for Android WebViews & weaker mobile GPUs!
     const createSafeWebGLRenderer = (): THREE.WebGLRenderer => {
       const attempts: THREE.WebGLRendererParameters[] = [
-        { antialias: true, powerPreference: 'high-performance', alpha: false, stencil: false },
-        { antialias: false, powerPreference: 'default', alpha: false, stencil: false },
-        { antialias: false, failIfMajorPerformanceCaveat: false, alpha: false, stencil: false },
+        { antialias: true, powerPreference: 'high-performance', alpha: false, stencil: true },
+        { antialias: false, powerPreference: 'default', alpha: false, stencil: true },
+        { antialias: false, failIfMajorPerformanceCaveat: false, alpha: false, stencil: true },
       ];
       let lastErr: unknown = null;
       for (let i = 0; i < attempts.length; i++) {
@@ -1650,8 +1692,8 @@ export class CityRenderer {
     this.renderer = createSafeWebGLRenderer();
     this.renderer.setPixelRatio(this.currentDpr);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMapping = THREE.NeutralToneMapping; // keeps authored paint colours instead of greying them
+    this.renderer.toneMappingExposure = 1.3;
     this.renderer.domElement.style.imageRendering = 'auto';
     this.renderer.domElement.style.touchAction = 'none';
 
@@ -1701,6 +1743,7 @@ export class CityRenderer {
       polygonOffsetUnits: -1,
     });
     this.roadCurbMat = new THREE.MeshLambertMaterial({
+      ...UNDER_ROAD,
       map: this.textures.sidewalk,
       color: '#ffffff',
       polygonOffset: true,
@@ -1722,19 +1765,26 @@ export class CityRenderer {
       depthWrite: false,
     });
     this.roadJunctionMat = new THREE.MeshLambertMaterial({
+      stencilWrite: true,
+      stencilRef: 1,
+      stencilZPass: THREE.ReplaceStencilOp,
       map: this.textures.roadIntersection,
       color: '#ffffff',
       polygonOffset: true,
       polygonOffsetFactor: -2,
       polygonOffsetUnits: -2,
     });
+    this.roadWeather.apply(this.roadJunctionMat);
     this.parkMat = new THREE.MeshLambertMaterial({
+      ...UNDER_ROAD,
       map: this.textures.parkTile,
       polygonOffset: true,
       polygonOffsetFactor: 2,
       polygonOffsetUnits: 2,
     });
 
+    this.scene.matrixAutoUpdate = false;
+    this.worldRoot.matrixAutoUpdate = false;
     this.scene.add(this.worldRoot);
     this.scene.add(this.routeGroup);
 
@@ -1861,6 +1911,8 @@ export class CityRenderer {
     this.scene.add(this.vehicleHeadingArrow);
 
     // Rival / Spotted TAG vehicle group (Yellow Taxi rival in TAG mode, Emerald TAG vehicle to chase & catch in Taxi mode)
+    this.buildAssistTruck();
+    this.buildHomeSign();
     this.rivalGroup = new THREE.Group();
     this.rivalTaxiMesh = createOutlinedVehicleMesh('#f2a516', '#e6392e', 'sedan', true, this.textures);
     this.rivalTagMesh = createOutlinedVehicleMesh('#f8fafc', '#16a34a', 'sedan', false, this.textures, false, undefined, true);
@@ -2011,20 +2063,122 @@ export class CityRenderer {
     ctx.fillStyle = '#ffffff';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
+    const fit = (text: string, weight: number, size: number, y: number): void => {
+      ctx.font = `${weight} ${Math.round(size)}px "Barlow Condensed", "Arial Black", sans-serif`;
+      const scale = Math.min(1, (w * 0.88) / ctx.measureText(text).width);
+      if (scale < 1) ctx.font = `${weight} ${Math.floor(size * scale)}px "Barlow Condensed", "Arial Black", sans-serif`;
+      ctx.fillText(text, w / 2, y);
+    };
     if (subtitle) {
-      ctx.font = `900 ${Math.round(h * 0.42)}px "Barlow Condensed", "Arial Black", sans-serif`;
-      ctx.fillText(title, w / 2, h * 0.36);
+      fit(title, 900, h * 0.42, h * 0.36);
       ctx.fillStyle = '#fef08a';
-      ctx.font = `800 ${Math.round(h * 0.22)}px "Barlow Condensed", Arial, sans-serif`;
-      ctx.fillText(subtitle, w / 2, h * 0.7);
+      fit(subtitle, 800, h * 0.22, h * 0.7);
     } else {
-      ctx.font = `900 ${Math.round(h * 0.54)}px "Barlow Condensed", "Arial Black", sans-serif`;
-      ctx.fillText(title, w / 2, h * 0.44);
+      fit(title, 900, h * 0.54, h * 0.44);
     }
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
     tex.anisotropy = 2;
     return tex;
+  }
+
+  /** Small flatbed tow truck: orange cab, boom with hook, striped tail and a flashing light bar. */
+  private buildAssistTruck(): void {
+    const paint = new THREE.MeshLambertMaterial({ color: '#ff7a1a' });
+    const bed = new THREE.MeshLambertMaterial({ color: '#3d4a5c' });
+    const metal = new THREE.MeshLambertMaterial({ color: '#d5dde6' });
+    const glass = new THREE.MeshLambertMaterial({ color: '#7cc7ee' });
+    const stripe = new THREE.MeshLambertMaterial({ color: '#ffe14d' });
+    const lamp = new THREE.MeshBasicMaterial({ color: '#fff4c4' });
+    const tire = new THREE.MeshLambertMaterial({ color: '#1b1f27' });
+    const box = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material, outline = false, tilt = 0): void => {
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      mesh.position.set(x, y, z);
+      mesh.rotation.x = tilt;
+      this.assistTruckGroup.add(mesh);
+      if (outline) {
+        const edge = new THREE.Mesh(new THREE.BoxGeometry(w + 0.16, h + 0.16, d + 0.16), OUTLINE_MAT);
+        edge.position.copy(mesh.position);
+        edge.rotation.x = tilt;
+        this.assistTruckGroup.add(edge);
+      }
+    };
+    box(2.1, 0.42, 6.0, 0, 0.72, 0, bed, true);
+    box(2.12, 1.5, 1.75, 0, 1.6, 1.55, paint, true);
+    box(2.06, 0.75, 0.85, 0, 1.2, 2.75, paint, true);
+    box(1.8, 0.72, 0.08, 0, 1.85, 2.45, glass);
+    for (const side of [-1, 1]) {
+      box(0.06, 0.66, 1.1, side * 1.08, 1.82, 1.55, glass);
+      box(0.36, 0.24, 0.08, side * 0.72, 1.18, 3.2, lamp);
+      box(0.1, 0.34, 3.4, side * 1.02, 1.08, -1.2, stripe);
+      for (const z of [-1.9, 2.1]) {
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.5, 0.36, 14).rotateZ(Math.PI / 2), tire);
+        wheel.position.set(side * 1.0, 0.5, z);
+        this.assistTruckGroup.add(wheel);
+      }
+    }
+    box(0.3, 0.3, 3.6, 0, 1.95, -1.35, metal, true, 0.34);
+    box(0.08, 1.1, 0.08, 0, 1.95, -3.0, metal);
+    box(0.44, 0.2, 0.2, 0, 1.4, -3.0, tire);
+    box(1.9, 0.2, 0.24, 0, 0.75, -3.1, stripe);
+    mergeStaticMeshes(this.assistTruckGroup);
+    for (const side of [-1, 1]) {
+      const beacon = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.26, 0.34), this.assistBeaconMat);
+      beacon.position.set(side * 0.5, 2.5, 1.55);
+      this.assistTruckGroup.add(beacon);
+    }
+    this.assistTruckGroup.visible = false;
+    this.scene.add(this.assistTruckGroup);
+  }
+
+  private updateAssistTruck(input: WorldRenderInput): void {
+    const truck = input.assistTruck;
+    this.assistTruckGroup.visible = Boolean(truck);
+    if (!truck) return;
+    this.assistTruckGroup.position.set(truck.x, getAnkaraElevation(truck.x, truck.z) + 0.12, truck.z);
+    this.assistTruckGroup.rotation.y = truck.angle;
+    this.assistBeaconMat.color.set(Math.sin(input.elapsedSec * 9) > 0 ? '#ffb21a' : '#7a3c00');
+  }
+
+  private buildHomeSign(): void {
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const ctx = c.getContext('2d')!;
+    ctx.fillStyle = '#16a34a';
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(8, 8, 112, 112);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(64, 24); ctx.lineTo(106, 62); ctx.lineTo(94, 62); ctx.lineTo(94, 102);
+    ctx.lineTo(34, 102); ctx.lineTo(34, 62); ctx.lineTo(22, 62);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#16a34a';
+    ctx.fillRect(55, 74, 18, 28);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 3.6, 8).translate(0, 1.8, 0), SIGNAL_POLE_MAT);
+    const board = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex }));
+    board.position.y = 4.4;
+    board.scale.setScalar(2.4);
+    this.homeSign.add(pole, board);
+    this.homeSign.visible = false;
+    this.scene.add(this.homeSign);
+  }
+
+  private updateHomeSign(input: WorldRenderInput): void {
+    let best = 150 * 150;
+    this.homeSign.visible = false;
+    for (const home of input.homes) {
+      const { signX, signZ } = getHomeAccess(home);
+      const d = (signX - input.playerX) ** 2 + (signZ - input.playerZ) ** 2;
+      if (d >= best) continue;
+      best = d;
+      this.homeSign.visible = true;
+      this.homeSign.position.set(signX, getAnkaraElevation(signX, signZ), signZ);
+    }
   }
 
   private createPetrolTotemTexture(): THREE.CanvasTexture {
@@ -2086,7 +2240,7 @@ export class CityRenderer {
     this.serviceNightGlowMats = [];
     this.serviceGroundLightMats = [];
 
-    // Shared comic-book materials for ALL 13 service stations (minimal GPU memory & draw overhead)
+    // Shared comic-book materials for all service stations (minimal GPU memory & draw overhead)
     const forecourtMat = new THREE.MeshLambertMaterial({ color: '#cbd5e1' });
     const apronMat = new THREE.MeshLambertMaterial({ color: '#3b4559' });
     const islandCurbMat = new THREE.MeshLambertMaterial({ color: '#94a3b8' });
@@ -2243,7 +2397,7 @@ export class CityRenderer {
       }
     };
 
-    // 1. ALL 6 REDESIGNED 3D ANGARA PETROL STATIONS
+    // 1. ANGARA PETROL STATIONS
     for (const fs of FUEL_STATIONS) {
       const grp = new THREE.Group();
       const elev = getAnkaraElevation(fs.x, fs.z);
@@ -2252,7 +2406,15 @@ export class CityRenderer {
 
       const lot = lotById.get(fs.id)!;
       addPaving(grp, lot, padGeo);
-      addParkingGuides(grp, lot, safetyYellowMat);
+      // Painted frame of the whole area where the car can stop and refuel.
+      for (const [x, z, w, d] of [
+        [0, PUMP_AREA.depth / 2, PUMP_AREA.width, 0.16], [0, -PUMP_AREA.depth / 2, PUMP_AREA.width, 0.16],
+        [PUMP_AREA.width / 2, 0, 0.16, PUMP_AREA.depth], [-PUMP_AREA.width / 2, 0, 0.16, PUMP_AREA.depth],
+      ]) {
+        const line = new THREE.Mesh(new THREE.BoxGeometry(w, 0.012, d), safetyYellowMat);
+        line.position.set(PUMP_AREA.x + x, 0.145, PUMP_AREA.z + z);
+        grp.add(line);
+      }
       const lightPool = new THREE.Mesh(lightPoolGeo, nightLightPoolMat);
       lightPool.position.set(0, 0.145, 0.5);
       grp.add(lightPool);
@@ -2280,7 +2442,7 @@ export class CityRenderer {
       fBack.rotation.y = Math.PI;
       grp.add(fFront, fBack);
       const roofParts = [canopyOut, canopy, canopyTrim, topSign, ceiling, fFront, fBack];
-      this.serviceVisuals.push({ lot, roof: roofParts });
+      this.serviceVisuals.push({ lot, roof: roofParts, opacity: 1, faded: false });
 
       // Nighttime under-canopy LED light strips
       for (const lz of [-1.2, 1.2]) {
@@ -2423,7 +2585,7 @@ export class CityRenderer {
         brush.add(bristle);
       }
       grp.add(roofOut, roof, wTopSign, signF, signB, strip, brush);
-      this.serviceVisuals.push({ lot, roof: [roofOut, roof, wTopSign, signF, signB, strip], brush });
+      this.serviceVisuals.push({ lot, roof: [roofOut, roof, wTopSign, signF, signB, strip], brush, opacity: 1, faded: false });
 
       for (const sx of [-3.6, 3.6]) {
         for (const sz of [-2.9, 2.9]) {
@@ -2488,7 +2650,7 @@ export class CityRenderer {
         door.add(rib);
       }
       grp.add(garageRoof, fascia, top, sign, door);
-      this.serviceVisuals.push({ lot, roof: [garageRoof, fascia, top, sign], shutter: door });
+      this.serviceVisuals.push({ lot, roof: [garageRoof, fascia, top, sign], shutter: door, opacity: 1, faded: false });
 
       this.serviceStationsGroup.add(grp);
     }
@@ -2496,6 +2658,14 @@ export class CityRenderer {
     this.scene.add(this.serviceStationsGroup);
     this.serviceStationsGroup.updateWorldMatrix(true, true);
     this.stationBounds.length = 0;
+    this.serviceStationsGroup.children.forEach((group, index) => {
+      const visual = this.serviceVisuals[index];
+      const moving = new Set<THREE.Object3D>(visual.roof);
+      if (visual.shutter) { moving.add(visual.shutter); mergeStaticMeshes(visual.shutter); }
+      if (visual.brush) moving.add(visual.brush);
+      mergeStaticMeshes(group, moving);
+      freezeStatic(group, [visual.shutter, visual.brush].filter((part): part is THREE.Mesh | THREE.Group => Boolean(part)));
+    });
     for (const group of this.serviceStationsGroup.children) {
       this.stationBounds.push({ group, box: new THREE.Box3().setFromObject(group).expandByScalar(2) });
     }
@@ -2643,6 +2813,21 @@ export class CityRenderer {
       this.p95FrameMs = sorted[Math.min(sampleCount - 1, Math.floor(sampleCount * 0.95))];
     }
 
+    // Between 30 and 60 FPS, frames alternate between short and long. A locked 30 looks smoother than that.
+    if (this.halfRate) {
+      // Try the full rate again now and then, in case the phone has cooled down.
+      if (performance.now() - this.halfRateSinceMs > 45000) this.halfRate = false;
+      return;
+    }
+    const atLowest = this.qualityTier === 'low' || this.manualQualityPinned;
+    this.halfRateStreak = atLowest && this.frameTimeEmaMs > 22 ? this.halfRateStreak + 1 : 0;
+    if (this.halfRateStreak >= 3) {
+      this.halfRateStreak = 0;
+      this.halfRate = true;
+      this.halfRateSinceMs = performance.now();
+      return;
+    }
+
     // If user manually selected Low/Medium/High in settings, respect their explicit choice!
     if (this.manualQualityPinned) return;
 
@@ -2680,21 +2865,56 @@ export class CityRenderer {
     this.setGraphicsQuality(nextTier, false);
   }
 
+  /** Swaps a station's roof to see-through copies of its materials while it is partly faded. */
+  private applyRoofOpacity(visual: ServiceVisual): void {
+    const faded = visual.opacity < 0.995;
+    if (!faded && !visual.faded) return;
+    for (const part of visual.shutter ? [...visual.roof, visual.shutter, ...visual.shutter.children] : visual.roof) {
+      const mesh = part as THREE.Mesh;
+      const solid = (mesh.userData.solidMaterial ??= mesh.material) as THREE.Material;
+      if (!faded) { mesh.material = solid; continue; }
+      const key = `${visual.lot.station.id}|${solid.uuid}`;
+      let copy = this.fadedRoofMats.get(key);
+      if (!copy) {
+        copy = solid.clone();
+        copy.transparent = true;
+        copy.depthWrite = false;
+        this.fadedRoofMats.set(key, copy);
+      }
+      copy.opacity = visual.opacity;
+      if (copy instanceof THREE.MeshLambertMaterial) copy.emissiveIntensity = (solid as THREE.MeshLambertMaterial).emissiveIntensity;
+      mesh.material = copy;
+    }
+    visual.faded = faded;
+  }
+
   private updateServiceVisuals(input: WorldRenderInput): void {
     this.serviceSpray.visible = false;
     this.serviceFoam.visible = false;
     this.fuelHose.visible = false;
-    for (const { lot, roof, shutter, brush } of this.serviceVisuals) {
+    for (const visual of this.serviceVisuals) {
+      const { lot, shutter, brush } = visual;
       const point = serviceLocal(lot, input.playerX, input.playerZ);
-      const inside = Math.abs(point.x) < (lot.kind === 'wash' ? 4.25 : 6.25) &&
-        point.z > (lot.kind === 'repair' ? -7.3 : -4.5) && point.z < (lot.kind === 'repair' ? 0.95 : 3.55);
-      for (const part of roof) part.visible = !inside;
+      // Fade the roof only while it sits between the camera and the car.
+      let target = 1;
+      if (Math.abs(point.x) < 16 && Math.abs(point.z) < 22) {
+        const eye = serviceLocal(lot, this.camera.position.x, this.camera.position.z);
+        const carY = getAnkaraElevation(input.playerX, input.playerZ) + 0.8;
+        const roofY = getAnkaraElevation(lot.station.x, lot.station.z) + (lot.kind === 'fuel' ? 4.9 : 4.4);
+        const t = THREE.MathUtils.clamp((roofY - carY) / Math.max(1, this.camera.position.y - carY), 0, 1);
+        const rx = point.x + (eye.x - point.x) * t;
+        const rz = point.z + (eye.z - point.z) * t;
+        const [halfW, centerZ, halfD] = lot.kind === 'fuel' ? [6.9, 0.5, 2.8] : lot.kind === 'wash' ? [4.5, -0.8, 3.9] : [6.3, -3.05, 4.1];
+        const outside = Math.max(Math.abs(rx) - halfW, Math.abs(rz - centerZ) - halfD);
+        target = THREE.MathUtils.lerp(ROOF_MIN_OPACITY, 1, THREE.MathUtils.clamp((outside - 1.2) / 2.2, 0, 1));
+      }
+      visual.opacity = Math.abs(target - visual.opacity) < 0.004 ? target : THREE.MathUtils.damp(visual.opacity, target, 6, input.dt);
+      this.applyRoofOpacity(visual);
       if (shutter) {
         const approaching = Math.abs(point.x) < 6.4 && point.z > -7.2 && point.z < 10.5;
-        const target = approaching ? 5.7 : 1.83;
+        const doorY = approaching ? 5.7 : 1.83;
         shutter.position.y = approaching && point.z < 4
-          ? target : THREE.MathUtils.damp(shutter.position.y, target, 8, input.dt);
-        shutter.visible = !inside;
+          ? doorY : THREE.MathUtils.damp(shutter.position.y, doorY, 8, input.dt);
       }
       const phase = input.driveInService?.id === lot.station.id ? input.driveInService.progress : null;
       if (brush) {
@@ -2802,13 +3022,16 @@ export class CityRenderer {
     this.smoothBodyRoll = 0;
 
     this.updateStreamedChunks(playerX, playerZ, true);
-    this.updateStreamedLandmarks(playerX, playerZ);
+    this.updateStreamedLandmarks(playerX, playerZ, true);
     this.updateLighting(timeMinutes, weather);
     // Sync initial winter snow cover immediately when starting/resuming directly in snowy weather
     this.snowAccumulation =
       weather === 'snow_heavy' ? 0.92 : weather === 'snow_light' ? 0.56 : weather === 'ayaz' ? 0.22 : 0;
     this.lastAppliedSnow = -1;
     this.applySnowAccumulation(this.snowAccumulation);
+    this.roadWeather.snap(weather, this.snowAccumulation);
+
+    this.warmUpShaders();
 
     const playerY = getAnkaraElevation(playerX, playerZ) + 0.16;
     this.playerGroup.position.set(playerX, playerY, playerZ);
@@ -2857,41 +3080,70 @@ export class CityRenderer {
       }
       this.pendingChunkQueue.sort((a, b) => a.dist2 - b.dist2);
 
-      // On initial boot or session start/resume, synchronously load the immediate 3x3 high-detail core so Frame 1 is complete
+      const building = this.chunkInProgress?.chunk;
+      if (building) {
+        const wanted = needed.get(building.key);
+        if (wanted?.lod === building.lod && !isInitialBootstrap) {
+          this.pendingChunkQueue = this.pendingChunkQueue.filter((item) => item.key !== building.key);
+        } else {
+          this.disposeChunk(building);
+          this.chunkInProgress = null;
+        }
+      }
+
+      // On boot, session start or a tow, finish the surrounding 3x3 core at once so the first frame is complete.
       if (isInitialBootstrap) {
         while (this.pendingChunkQueue.length > 0 && this.pendingChunkQueue[0].dist2 <= 2) {
-          const item = this.pendingChunkQueue.shift()!;
-          const existing = this.loadedChunks.get(item.key);
-          if (existing && existing.lod === item.lod) continue;
-          const data = getChunkData(item.cx, item.cz);
-          const built = this.buildChunkMesh(item.cx, item.cz, item.lod, data);
-          if (existing) {
-            this.disposeChunk(existing);
-          }
-          this.worldRoot.add(built.group);
-          this.loadedChunks.set(item.key, built);
+          this.startNextChunk();
+          while (this.chunkInProgress) this.advanceChunk(Infinity);
         }
         return;
       }
     }
 
-    // Time-budgeted incremental streaming: build at most 1 chunk per frame (<= 4ms budget) to eliminate frame hitches!
-    if (this.pendingChunkQueue.length === 0) return;
-    const t0 = performance.now();
-    let builtThisFrame = 0;
-    while (this.pendingChunkQueue.length > 0 && builtThisFrame < 1) {
-      const item = this.pendingChunkQueue.shift()!;
-      const existing = this.loadedChunks.get(item.key);
-      if (existing && existing.lod === item.lod) continue;
-      const data = getChunkData(item.cx, item.cz);
-      const built = this.buildChunkMesh(item.cx, item.cz, item.lod, data);
-      if (existing) {
-        this.disposeChunk(existing);
+    // While driving, tiles are assembled in small time slices far ahead of the fog line.
+    if (!this.chunkInProgress && this.pendingChunkQueue.length > 0) this.startNextChunk();
+    if (this.chunkInProgress) this.advanceChunk(this.qualityTier === 'low' ? 1.6 : 2.2);
+  }
+
+  /** Compiles every material up front, hidden effects and traffic included, so nothing stalls on first sight. */
+  private warmUpShaders(): void {
+    if (this.shadersWarm) return;
+    this.shadersWarm = true;
+    this.renderer.compile(this.scene, this.camera);
+    for (const car of [
+      this.getTrafficVehicle('#f7f9fc', '#e6ebf2', 'sedan', false, false, false),
+      this.getTrafficVehicle('#f5f8fc', '#1652b5', 'sedan', false, true, false),
+      this.getTrafficVehicle('#ffbf00', '#e6ebf2', 'sedan', true, false, false),
+    ]) this.renderer.compile(car, this.camera, this.scene);
+  }
+
+  private startNextChunk(): void {
+    const item = this.pendingChunkQueue.shift()!;
+    const group = new THREE.Group();
+    group.matrixAutoUpdate = false;
+    const chunk: LoadedChunk = {
+      key: item.key, cx: item.cx, cz: item.cz, lod: item.lod, group,
+      disposableGeos: [], disposableMats: [], disposableInstanced: [], trafficLights: [],
+    };
+    this.chunkInProgress = { chunk, steps: this.buildChunkSteps(chunk) };
+  }
+
+  /** Runs building steps for at most `budgetMs`. The previous version of a tile stays until the new one is complete. */
+  private advanceChunk(budgetMs: number): void {
+    const { chunk, steps } = this.chunkInProgress!;
+    const startedAt = performance.now();
+    for (;;) {
+      const step = steps.next();
+      if (step.done) {
+        const previous = this.loadedChunks.get(chunk.key);
+        if (previous) this.disposeChunk(previous);
+        if (!chunk.group.parent) this.worldRoot.add(chunk.group);
+        this.loadedChunks.set(chunk.key, chunk);
+        this.chunkInProgress = null;
+        return;
       }
-      this.worldRoot.add(built.group);
-      this.loadedChunks.set(item.key, built);
-      builtThisFrame++;
-      if (performance.now() - t0 > 4.0) break;
+      if (budgetMs !== Infinity && (step.value || performance.now() - startedAt > budgetMs)) return;
     }
   }
 
@@ -2924,15 +3176,14 @@ export class CityRenderer {
     disposableInstanced.push(inst);
   }
 
-  private buildChunkMesh(cx: number, cz: number, lod: 'high' | 'low', data: ChunkData | null): LoadedChunk {
-    const group = new THREE.Group();
-    group.matrixAutoUpdate = false;
-    group.updateMatrix();
-    const disposableGeos: THREE.BufferGeometry[] = [];
-    const disposableMats: THREE.Material[] = [];
-    const disposableInstanced: THREE.InstancedMesh[] = [];
-    const trafficLights: TrafficLightMeshGroup[] = [];
-
+  /**
+   * Builds one map tile in short steps. `yield` ends a step; `yield true` also waits for the next frame,
+   * which spreads the GPU uploads of a finished tile over several frames.
+   */
+  private *buildChunkSteps(chunk: LoadedChunk): Generator<true | undefined | void, void> {
+    const { cx, cz, lod, group, disposableGeos, disposableMats, disposableInstanced, trafficLights } = chunk;
+    const data = yield* chunkDataSteps(cx, cz);
+    yield;
     const x0 = cx * CHUNK_SIZE;
     const z0 = cz * CHUNK_SIZE;
     const centerX = x0 + CHUNK_SIZE / 2;
@@ -2957,17 +3208,17 @@ export class CityRenderer {
       // District-distinct warm Ankara ground tones so Kızılay, Ulus, Çankaya, Dikmen, OSTİM & Esenboğa read immediately!
       const vZone = getDistrictVisualZone(wx, wz);
       if (vZone === 'ostim') {
-        col.set('#cfd5dc'); // Industrial OSTİM concrete apron
+        col.set('#cfdbe8'); // Industrial OSTİM concrete apron
       } else if (vZone === 'esenboga') {
-        col.set('#d5ddc4'); // Open Anatolian plain & airport greenway
+        col.set('#cfe3a6'); // Open Anatolian plain & airport greenway
       } else if (vZone === 'ulus') {
-        col.set('#e4d5ba'); // Historic Ulus / Hamamönü warm stone
+        col.set('#f0d8a8'); // Historic Ulus / Hamamönü warm stone
       } else if (vZone === 'cankaya') {
-        col.set(elev > 9.5 ? '#d4e2c8' : '#e6ece0'); // Sunlit Çankaya landscaped parks & ivory stone
+        col.set(elev > 9.5 ? '#c3e5a4' : '#dcefcb'); // Sunlit Çankaya landscaped parks & ivory stone
       } else if (vZone === 'dikmen') {
-        col.set(elev > 10.2 ? '#c4cfa8' : '#ebd9c2'); // Dikmen hillside greenery & warm residential earth
+        col.set(elev > 10.2 ? '#b9d98a' : '#f3dbb4'); // Dikmen hillside greenery & warm residential earth
       } else {
-        col.set('#eee6d5'); // Central Kızılay travertine plaza stone
+        col.set('#f6ead0'); // Central Kızılay travertine plaza stone
       }
       colors[i * 3] = col.r;
       colors[i * 3 + 1] = col.g;
@@ -2983,8 +3234,10 @@ export class CityRenderer {
     group.add(terrainMesh);
 
     if (!data) {
-      return { key: `${cx},${cz}`, cx, cz, lod, group, disposableGeos, disposableMats, disposableInstanced, trafficLights };
+      freezeStatic(group);
+      return;
     }
+    yield;
 
     // Reusable matrix composer for GPU-instanced chunk trees, lamps & buildings (>90% fewer WebGL draw calls!)
     const dummy = new THREE.Object3D();
@@ -3028,6 +3281,7 @@ export class CityRenderer {
     // 2. Real OSM Parks & Lakes (world-scaled seamless organic comic meadow UVs — ZERO grid!)
     for (let i = 0; i < data.parks.length; i++) {
       const pk = data.parks[i];
+      if (i % 2 === 1) yield;
       if (pk.points.length < 3) continue;
       const shape = new THREE.Shape();
       shape.moveTo(pk.points[0][0] - pk.cx, -(pk.points[0][1] - pk.cz));
@@ -3076,7 +3330,8 @@ export class CityRenderer {
 
     // 3. Real OpenStreetMap Road Network — Strict 3-Layer Vertex-Accurate Batched Comic Geometry!
     const edgesToDraw = lod === 'high' ? data.edges : data.edges.filter((e) => e.clsCode >= 2);
-    this.buildBatchedRoadsForChunk(group, edgesToDraw, lod === 'high', disposableGeos);
+    yield;
+    yield* this.buildBatchedRoadsForChunk(group, edgesToDraw, lod === 'high', disposableGeos);
 
     // 4. Real OSM Building Footprints + Dense Road-Aligned Sidewalk Infill Buildings (GPU-Instanced per style!)
     const allBuildings: WorldBuilding[] =
@@ -3084,12 +3339,13 @@ export class CityRenderer {
         ? [...data.osmBuildings, ...data.infillBuildings]
         : [...data.osmBuildings.filter((_, idx) => idx % 2 === 0), ...data.infillBuildings.filter((_, idx) => idx % 2 === 0)];
 
-    this.buildInstancedBuildingsForChunk(group, allBuildings, lod === 'high', disposableInstanced);
+    yield* this.buildInstancedBuildingsForChunk(group, allBuildings, lod === 'high', disposableInstanced);
 
     // 5. High-Detail Only: 100% GPU-Instanced District Street Props, Vegetation, Signage & Traffic Lights!
     if (lod === 'high') {
       for (let i = 0; i < data.streetProps.length; i++) {
         const prop = data.streetProps[i];
+        if (i % 40 === 39) yield;
         const py = getAnkaraElevation(prop.x, prop.z) + 0.05;
         const sinR = Math.sin(prop.rot);
         const cosR = Math.cos(prop.rot);
@@ -3165,6 +3421,7 @@ export class CityRenderer {
         }
       }
 
+      yield;
       // Emit ALL district street props in compact GPU-instanced batches (massive mobile draw-call savings!)
       this.createInstancedBatch(TREE_TRUNK_GEO, TREE_TRUNK_MAT, treeTrunkMats, group, disposableInstanced);
       for (let c = 0; c < TREE_CROWN_MATS.length; c++) {
@@ -3192,89 +3449,65 @@ export class CityRenderer {
       this.createInstancedBatch(UNIT_BOX, CRATE_WOOD_MAT, crateWoodMats, group, disposableInstanced);
       this.createInstancedBatch(UNIT_BOX, CRATE_METAL_MAT, crateMetalMats, group, disposableInstanced);
 
-      const tlPoleMats: THREE.Matrix4[] = [];
-      const tlArmMats: THREE.Matrix4[] = [];
-      const tlHousingMats: THREE.Matrix4[] = [];
-
+      yield;
+      // Three-lamp signals: one pole per approach at the stop line, plus an overhead head on wide roads.
+      const signalPoles: THREE.Matrix4[] = [];
+      const signalArms: THREE.Matrix4[] = [];
+      const signalBorders: THREE.Matrix4[] = [];
+      const signalHousings: THREE.Matrix4[] = [];
+      const signalVisors: THREE.Matrix4[] = [];
+      const signalLamps: THREE.Matrix4[] = [];
+      const signalFrame = new THREE.Object3D();
+      const signalPart = new THREE.Matrix4();
+      const signalHeads: TrafficLightMeshGroup['heads'] = [];
       for (const tl of data.trafficLights) {
-        const adj = OSM_ADJ[tl.nodeId] ?? [];
-        const hubR = getNodeHubRadius(tl.nodeId);
-        // Compute sorted outgoing road angles so poles sit squarely on sidewalk wedges BETWEEN roads!
-        const roadAngles: number[] = [];
-        for (let k = 0; k < adj.length; k++) {
-          const e = OSM_EDGES[adj[k].edgeId];
-          if (!e || e.length < 0.5) continue;
-          const ox = e.u === tl.nodeId ? e.bx - e.ax : e.ax - e.bx;
-          const oz = e.u === tl.nodeId ? e.bz - e.az : e.az - e.bz;
-          roadAngles.push(Math.atan2(oz, ox));
-        }
-        roadAngles.sort((a, b) => a - b);
-
-        // Pick the two widest sidewalk corner bisectors around the intersection
-        const corners: Array<{ ang: number; gap: number }> = [];
-        if (roadAngles.length >= 2) {
-          for (let k = 0; k < roadAngles.length; k++) {
-            const a0 = roadAngles[k];
-            const a1 = k + 1 < roadAngles.length ? roadAngles[k + 1] : roadAngles[0] + Math.PI * 2;
-            const gap = a1 - a0;
-            if (gap > 0.55) {
-              corners.push({ ang: a0 + gap * 0.5, gap });
+        for (const signal of getSignalHeads(tl)) {
+          const py = getAnkaraElevation(signal.x, signal.z);
+          const face = signal.heading + Math.PI;
+          const fx = Math.sin(face);
+          const fz = Math.cos(face);
+          const rx = -Math.cos(signal.heading);
+          const rz = Math.sin(signal.heading);
+          pushMatrix(signalPoles, signal.x, py, signal.z, face, 1, signal.reach ? 1.12 : 0.96, 1);
+          // Heads lean back toward the raised chase camera so the lit lamp is readable while driving.
+          const addHead = (hx: number, hy: number, hz: number): void => {
+            signalFrame.position.set(hx, hy, hz);
+            signalFrame.rotation.set(-0.62, face, 0, 'YXZ');
+            signalFrame.updateMatrix();
+            const part = (arr: THREE.Matrix4[], lx: number, ly: number, lz: number, sx: number, sy: number, sz: number): void => {
+              arr.push(signalPart.makeScale(sx, sy, sz).setPosition(lx, ly, lz).premultiply(signalFrame.matrix).clone());
+            };
+            part(signalBorders, 0, 0, 0, 1.62, 3.7, 0.1);
+            part(signalHousings, 0, 0, 0, 1.36, 3.44, 0.5);
+            for (let lamp = 0; lamp < 3; lamp++) {
+              const ly = (1 - lamp) * 1.1;
+              part(signalLamps, 0, ly, 0.27, 1, 1, 1);
+              part(signalVisors, 0, ly + 0.5, 0.36, 1.02, 0.07, 0.24);
             }
+            signalHeads.push({ node: tl, phase: signal.phase, color: null });
+          };
+          addHead(signal.x + fx * 0.3, py + 3.9, signal.z + fz * 0.3);
+          if (signal.reach) {
+            pushMatrix(signalArms, signal.x + rx * signal.reach * 0.5, py + 6.1, signal.z + rz * signal.reach * 0.5, face, Math.abs(signal.reach) + 0.3, 0.2, 0.2);
+            addHead(signal.x + rx * signal.reach + fx * 0.2, py + 5.9, signal.z + rz * signal.reach + fz * 0.2);
           }
-          corners.sort((a, b) => b.gap - a.gap);
         }
-        const cornerA = corners[0]?.ang ?? Math.PI * 0.25;
-        const cornerB =
-          corners.find((c) => Math.abs(Math.atan2(Math.sin(c.ang - cornerA), Math.cos(c.ang - cornerA))) > 1.45)?.ang ??
-          cornerA + Math.PI;
-
-        const nsBulb = new THREE.MeshBasicMaterial({ color: '#28e865' });
-        const ewBulb = new THREE.MeshBasicMaterial({ color: '#ff3b30' });
-        disposableMats.push(nsBulb, ewBulb);
-
-        const placeSidewalkSignal = (cornerAng: number, bulbMat: THREE.MeshBasicMaterial) => {
-          let r = Math.max(6.8, hubR + 1.75);
-          let px = tl.x + Math.cos(cornerAng) * r;
-          let pz = tl.z + Math.sin(cornerAng) * r;
-          // Strictly verify against ALL road edges, intersection hubs & buildings (ZERO road-lane poles!)
-          let validSpot = false;
-          for (let step = 0; step < 5; step++) {
-            if (!isNearAnyRoadEdge(px, pz, 0.95) && !isPointBlockedBySolid(px, pz, 0.7)) {
-              validSpot = true;
-              break;
-            }
-            r += 1.1;
-            px = tl.x + Math.cos(cornerAng) * r;
-            pz = tl.z + Math.sin(cornerAng) * r;
-          }
-          if (!validSpot) return;
-          const py = getAnkaraElevation(px, pz);
-          // Orient cantilevered arm & signal head cleanly facing inward toward the intersection road center!
-          const rotY = Math.atan2(tl.x - px, tl.z - pz);
-          const sinY = Math.sin(rotY);
-          const cosY = Math.cos(rotY);
-
-          // GPU-instance static pole, arm, and housing to cut traffic light draw calls by 75%
-          pushMatrix(tlPoleMats, px, py + 2.9, pz, rotY, 1, 1, 1);
-          pushMatrix(tlArmMats, px + sinY * 0.65, py + 5.55, pz + cosY * 0.65, rotY, 1, 1, 1);
-          pushMatrix(tlHousingMats, px + sinY * 1.25, py + 5.25, pz + cosY * 1.25, rotY, 1, 1, 1);
-
-          const bulb = new THREE.Mesh(TL_BULB_GEO, bulbMat);
-          bulb.position.set(px + sinY * 1.52, py + 5.25, pz + cosY * 1.52);
-          bulb.rotation.y = rotY;
-          group.add(bulb);
-        };
-
-        placeSidewalkSignal(cornerA, nsBulb);
-        placeSidewalkSignal(cornerB, ewBulb);
-        trafficLights.push({ node: tl, nsBulb, ewBulb });
+      }
+      this.createInstancedBatch(SIGNAL_POLE_GEO, SIGNAL_POLE_MAT, signalPoles, group, disposableInstanced);
+      this.createInstancedBatch(UNIT_BOX, SIGNAL_POLE_MAT, signalArms, group, disposableInstanced);
+      this.createInstancedBatch(UNIT_BOX, SIGNAL_BORDER_MAT, signalBorders, group, disposableInstanced);
+      this.createInstancedBatch(UNIT_BOX, SIGNAL_HOUSING_MAT, signalHousings, group, disposableInstanced);
+      this.createInstancedBatch(UNIT_BOX, SIGNAL_VISOR_MAT, signalVisors, group, disposableInstanced);
+      if (signalLamps.length > 0) {
+        this.createInstancedBatch(SIGNAL_LAMP_GEO, SIGNAL_LAMP_MAT, signalLamps, group, disposableInstanced);
+        const lamps = disposableInstanced[disposableInstanced.length - 1];
+        for (let i = 0; i < signalLamps.length; i++) lamps.setColorAt(i, SIGNAL_DARK[SIGNAL_ORDER[i % 3]]);
+        trafficLights.push({ lamps, heads: signalHeads });
+        this.lastTrafficLightUpdateSec = -1;
       }
 
-      this.createInstancedBatch(TL_POLE_GEO, POLE_MAT, tlPoleMats, group, disposableInstanced);
-      this.createInstancedBatch(LAMP_ARM_GEO, POLE_MAT, tlArmMats, group, disposableInstanced);
-      this.createInstancedBatch(TL_BOX_GEO, INK_MAT, tlHousingMats, group, disposableInstanced);
-
       for (const e of data.streetSignEdges) {
+        yield;
         const nx = Math.cos(e.angle);
         const nz = -Math.sin(e.angle);
         let sx = 0;
@@ -3305,7 +3538,14 @@ export class CityRenderer {
       }
     }
 
-    return { key: `${cx},${cz}`, cx, cz, lod, group, disposableGeos, disposableMats, disposableInstanced, trafficLights };
+    freezeStatic(group);
+    for (const child of group.children) child.visible = false;
+    this.worldRoot.add(group);
+    for (let i = 0; i < group.children.length; i++) {
+      if (i % 6 === 0) yield true;
+      group.children[i].visible = true;
+    }
+    yield true;
   }
 
   private pushSlopedRibbon(
@@ -3319,7 +3559,8 @@ export class CityRenderer {
     uvScaleV: number,
     lateralOffset = 0,
     uStart = 0,
-    uEnd = 1
+    uEnd = 1,
+    heightAt: (x: number, z: number) => number = getAnkaraElevation
   ): void {
     const dx = bx - ax;
     const dz = bz - az;
@@ -3352,10 +3593,10 @@ export class CityRenderer {
       const z1L = p1z - rz * halfW;
 
       // Exact per-corner elevation sampling eliminates side-slope gaps & hillside clipping on Ankara hills!
-      const y0L = getAnkaraElevation(x0L, z0L) + yOffset;
-      const y0R = getAnkaraElevation(x0R, z0R) + yOffset;
-      const y1R = getAnkaraElevation(x1R, z1R) + yOffset;
-      const y1L = getAnkaraElevation(x1L, z1L) + yOffset;
+      const y0L = heightAt(x0L, z0L) + yOffset;
+      const y0R = heightAt(x0R, z0R) + yOffset;
+      const y1R = heightAt(x1R, z1R) + yOffset;
+      const y1L = heightAt(x1L, z1L) + yOffset;
 
       const segLen = len / segs;
       const v0 = distAcc / uvScaleV;
@@ -3388,7 +3629,8 @@ export class CityRenderer {
     yOffset: number,
     uvScaleV: number,
     uStart = 0,
-    uEnd = 1
+    uEnd = 1,
+    heightAt: (x: number, z: number) => number = getAnkaraElevation
   ): void {
     const mid0x = (l0x + r0x) * 0.5;
     const mid0z = (l0z + r0z) * 0.5;
@@ -3411,10 +3653,10 @@ export class CityRenderer {
       const x1L = l0x + (l1x - l0x) * f1;
       const z1L = l0z + (l1z - l0z) * f1;
 
-      const y0L = getAnkaraElevation(x0L, z0L) + yOffset;
-      const y0R = getAnkaraElevation(x0R, z0R) + yOffset;
-      const y1R = getAnkaraElevation(x1R, z1R) + yOffset;
-      const y1L = getAnkaraElevation(x1L, z1L) + yOffset;
+      const y0L = heightAt(x0L, z0L) + yOffset;
+      const y0R = heightAt(x0R, z0R) + yOffset;
+      const y1R = heightAt(x1R, z1R) + yOffset;
+      const y1L = heightAt(x1L, z1L) + yOffset;
 
       const segLen = len / segs;
       const v0 = distAcc / uvScaleV;
@@ -3430,12 +3672,12 @@ export class CityRenderer {
     }
   }
 
-  private buildBatchedRoadsForChunk(
+  private *buildBatchedRoadsForChunk(
     group: THREE.Group,
     edges: OsmEdge[],
     highDetail: boolean,
     disposableGeos: THREE.BufferGeometry[]
-  ): void {
+  ): Generator<undefined, void> {
     if (edges.length === 0) return;
 
     const sidewalkBatch = new SurfaceBatch();
@@ -3451,249 +3693,6 @@ export class CityRenderer {
       if (!seenNodes.has(e.v)) seenNodes.set(e.v, { x: e.bx, z: e.bz });
     }
 
-    // Precompute exact geometric junction trims & smooth filleted intersection polygons for every deg>=3 node.
-    // Every incident road arm trims flush to the intersection's outer corner boundary so road quads and junction
-    // polygons meet edge-to-edge (ZERO internal overlap, ZERO Z-fighting, ZERO jutting sidewalk spikes!).
-    interface JunctionArm {
-      edgeId: number;
-      edge: OsmEdge;
-      ang: number;
-      tx: number;
-      tz: number;
-      rx: number;
-      rz: number;
-      hw: number;
-      trim: number;
-    }
-    interface JunctionLayout {
-      nid: number;
-      x: number;
-      z: number;
-      hubR: number;
-      arms: JunctionArm[];
-      trimByEdge: Map<number, number>;
-    }
-
-    const intersectRayLines = (
-      p1x: number,
-      p1z: number,
-      d1x: number,
-      d1z: number,
-      p2x: number,
-      p2z: number,
-      d2x: number,
-      d2z: number
-    ): { s1: number; s2: number; x: number; z: number } | null => {
-      const cross = d1x * d2z - d1z * d2x;
-      if (Math.abs(cross) < 0.24) return null;
-      const dx = p2x - p1x;
-      const dz = p2z - p1z;
-      const s1 = (dx * d2z - dz * d2x) / cross;
-      const s2 = (dx * d1z - dz * d1x) / cross;
-      return { s1, s2, x: p1x + d1x * s1, z: p1z + d1z * s1 };
-    };
-
-    const junctionLayouts = new Map<number, JunctionLayout>();
-    for (const [nid, pt] of seenNodes) {
-      const deg = OSM_NODE_DEGREE[nid] || 1;
-      if (deg < 3) continue;
-      const adj = OSM_ADJ[nid];
-      if (!adj || adj.length < 3) continue;
-
-      const hubR = getNodeHubRadius(nid);
-      const arms: JunctionArm[] = [];
-      for (let k = 0; k < adj.length; k++) {
-        const edge = OSM_EDGES[adj[k].edgeId];
-        if (!edge || edge.length < 0.5) continue;
-        const outTx = edge.u === nid ? (edge.bx - edge.ax) / edge.length : (edge.ax - edge.bx) / edge.length;
-        const outTz = edge.u === nid ? (edge.bz - edge.az) / edge.length : (edge.az - edge.bz) / edge.length;
-        arms.push({
-          edgeId: edge.id,
-          edge,
-          ang: Math.atan2(outTx, outTz),
-          tx: outTx,
-          tz: outTz,
-          rx: -outTz,
-          rz: outTx,
-          hw: edge.width * 0.5,
-          trim: hubR * 0.72,
-        });
-      }
-      if (arms.length < 3) continue;
-      arms.sort((a, b) => a.ang - b.ang);
-
-      // Compute exact pullback distance along each arm from adjacent left/right road-edge intersections
-      for (let i = 0; i < arms.length; i++) {
-        const cur = arms[i];
-        const next = arms[(i + 1) % arms.length];
-        // cur's leading side (-R) meets next's trailing side (+R) as angle increases
-        const p1x = pt.x - cur.rx * cur.hw;
-        const p1z = pt.z - cur.rz * cur.hw;
-        const p2x = pt.x + next.rx * next.hw;
-        const p2z = pt.z + next.rz * next.hw;
-        const hit = intersectRayLines(p1x, p1z, cur.tx, cur.tz, p2x, p2z, next.tx, next.tz);
-        const maxPull = Math.min(hubR * 1.55, Math.max(cur.hw, next.hw) * 2.1);
-        const filletPad = 0.65;
-        if (hit && hit.s1 > -1.0 && hit.s2 > -1.0) {
-          const cS1 = Math.max(0.4, Math.min(maxPull, hit.s1));
-          const cS2 = Math.max(0.4, Math.min(maxPull, hit.s2));
-          cur.trim = Math.max(cur.trim, cS1 + filletPad);
-          next.trim = Math.max(next.trim, cS2 + filletPad);
-        } else {
-          // Near-collinear straight-through pair (e.g. flat top of a T-junction)
-          const flatPull = Math.max(cur.hw, next.hw) * 0.78;
-          cur.trim = Math.max(cur.trim, flatPull);
-          next.trim = Math.max(next.trim, flatPull);
-        }
-      }
-
-      const trimByEdge = new Map<number, number>();
-      for (let i = 0; i < arms.length; i++) {
-        const a = arms[i];
-        // Never invert a very short connecting link between two close intersections
-        a.trim = Math.min(a.edge.length * 0.43, Math.max(hubR * 0.62, a.trim));
-        trimByEdge.set(a.edgeId, a.trim);
-      }
-
-      junctionLayouts.set(nid, { nid, x: pt.x, z: pt.z, hubR, arms, trimByEdge });
-    }
-
-    // Build smooth filleted intersection ring for any layer (asphalt extra=0, curb=0.24, sidewalk=2.2)
-    // using the exact arm endpoints (0.000m seam gap with every incident road strip!).
-    const buildIntersectionRing = (layout: JunctionLayout, extraHalfW: number): Array<[number, number]> => {
-      const { x, z, hubR, arms } = layout;
-      const ring: Array<[number, number]> = [];
-      for (let i = 0; i < arms.length; i++) {
-        const cur = arms[i];
-        const next = arms[(i + 1) % arms.length];
-        const hwCur = cur.hw + extraHalfW;
-        const hwNext = next.hw + extraHalfW;
-
-        const curPx = x + cur.tx * cur.trim;
-        const curPz = z + cur.tz * cur.trim;
-        const nextPx = x + next.tx * next.trim;
-        const nextPz = z + next.tz * next.trim;
-
-        const curRxPt: [number, number] = [curPx + cur.rx * hwCur, curPz + cur.rz * hwCur];
-        const curLxPt: [number, number] = [curPx - cur.rx * hwCur, curPz - cur.rz * hwCur];
-        const nextRxPt: [number, number] = [nextPx + next.rx * hwNext, nextPz + next.rz * hwNext];
-
-        ring.push(curRxPt, curLxPt);
-
-        // Straight-through opposite arms (dot < -0.92): flat edge with zero hump or spike!
-        const dirDot = cur.tx * next.tx + cur.tz * next.tz;
-        if (dirDot < -0.92) {
-          continue;
-        }
-
-        // True street corner: smooth 3-point quadratic Bézier curb fillet toward exact offset miter corner!
-        const p1x = x - cur.rx * hwCur;
-        const p1z = z - cur.rz * hwCur;
-        const p2x = x + next.rx * hwNext;
-        const p2z = z + next.rz * hwNext;
-        const hit = intersectRayLines(p1x, p1z, cur.tx, cur.tz, p2x, p2z, next.tx, next.tz);
-
-        let ctrlX = (curLxPt[0] + nextRxPt[0]) * 0.5;
-        let ctrlZ = (curLxPt[1] + nextRxPt[1]) * 0.5;
-        if (hit) {
-          const hitDist = Math.hypot(hit.x - x, hit.z - z);
-          const maxCtrlR = Math.max(hubR + extraHalfW, Math.hypot(curLxPt[0] - x, curLxPt[1] - z)) * 1.16;
-          if (hitDist > 0.35 && hitDist <= maxCtrlR * 1.65) {
-            const scale = hitDist > maxCtrlR ? maxCtrlR / hitDist : 1;
-            ctrlX = x + (hit.x - x) * scale;
-            ctrlZ = z + (hit.z - z) * scale;
-          }
-        }
-
-        for (const t of [0.25, 0.5, 0.75]) {
-          const omt = 1 - t;
-          const qx = omt * omt * curLxPt[0] + 2 * omt * t * ctrlX + t * t * nextRxPt[0];
-          const qz = omt * omt * curLxPt[1] + 2 * omt * t * ctrlZ + t * t * nextRxPt[1];
-          ring.push([qx, qz]);
-        }
-      }
-      return ring;
-    };
-
-    // Helper: compute exact trimmed/mitered (L, R) endpoints for an edge at one of its end nodes.
-    // Degree-2 bends share 100% identical mitered vertices; degree>=3 junctions match buildIntersectionRing exactly!
-    const computeEdgeEndPair = (
-      e: OsmEdge,
-      atStart: boolean,
-      extraHalfW: number
-    ): { lx: number; lz: number; rx: number; rz: number } => {
-      const nid = atStart ? e.u : e.v;
-      const nx = atStart ? e.ax : e.bx;
-      const nz = atStart ? e.az : e.bz;
-      const ftx = (e.bx - e.ax) / e.length;
-      const ftz = (e.bz - e.az) / e.length;
-      const frx = -ftz;
-      const frz = ftx;
-      const hw = e.width * 0.5 + extraHalfW;
-      const deg = OSM_NODE_DEGREE[nid] || 1;
-
-      // Case A: Degree-2 bend -> true shared miter joint (smooth continuous curves, zero spikes!)
-      if (deg === 2) {
-        const adj = OSM_ADJ[nid];
-        if (adj && adj.length === 2) {
-          const otherNb = adj[0].edgeId === e.id ? adj[1] : adj[0];
-          const other = OSM_EDGES[otherNb.edgeId];
-          if (other && other.length > 0.5) {
-            const otx = other.u === nid ? (other.bx - other.ax) / other.length : (other.ax - other.bx) / other.length;
-            const otz = other.u === nid ? (other.bz - other.az) / other.length : (other.az - other.bz) / other.length;
-            const prevTx = atStart ? -otx : otx;
-            const prevTz = atStart ? -otz : otz;
-            const cosThru = ftx * prevTx + ftz * prevTz;
-            if (cosThru > -0.35) {
-              const prevRx = -prevTz;
-              const prevRz = prevTx;
-              let mx = frx + prevRx;
-              let mz = frz + prevRz;
-              const mLen = Math.hypot(mx, mz);
-              if (mLen > 0.15) {
-                mx /= mLen;
-                mz /= mLen;
-                const dotR = mx * frx + mz * frz;
-                const miterScale = Math.min(1.26, 1 / Math.max(0.68, Math.abs(dotR)));
-                const avgHw = (e.width + other.width) * 0.25 + extraHalfW;
-                const ext = avgHw * miterScale;
-                return {
-                  lx: nx - mx * ext,
-                  lz: nz - mz * ext,
-                  rx: nx + mx * ext,
-                  rz: nz + mz * ext,
-                };
-              }
-            }
-          }
-        }
-      }
-
-      // Case B: Degree >= 3 intersection -> exact vertex match with JunctionLayout ring!
-      if (deg >= 3) {
-        const layout = junctionLayouts.get(nid);
-        const trim = layout?.trimByEdge.get(e.id) ?? Math.min(e.length * 0.4, getNodeHubRadius(nid) * 0.85);
-        const dirInX = atStart ? ftx : -ftx;
-        const dirInZ = atStart ? ftz : -ftz;
-        const px = nx + dirInX * trim;
-        const pz = nz + dirInZ * trim;
-        return {
-          lx: px - frx * hw,
-          lz: pz - frz * hw,
-          rx: px + frx * hw,
-          rz: pz + frz * hw,
-        };
-      }
-
-      // Case C: Degree 1 dead end -> exact flush road end
-      return {
-        lx: nx - frx * hw,
-        lz: nz - frz * hw,
-        rx: nx + frx * hw,
-        rz: nz + frz * hw,
-      };
-    };
-
     // Uniform layer elevations prevent road-vs-intersection seams and mobile Z-fighting
     const Y_SIDEWALK = 0.042;
     const Y_CURB = 0.088;
@@ -3702,6 +3701,7 @@ export class CityRenderer {
 
     for (let i = 0; i < edges.length; i++) {
       const e = edges[i];
+      if (i % 5 === 4) yield;
       if (e.length < 0.5) continue;
 
       const tx = (e.bx - e.ax) / e.length;
@@ -3750,50 +3750,33 @@ export class CityRenderer {
 
       // Layer 3: Crisp, evenly spaced lane markings & clean zebra crosswalks strictly clear of junctions!
       if (highDetail) {
-        const degU = OSM_NODE_DEGREE[e.u] || 1;
-        const degV = OSM_NODE_DEGREE[e.v] || 1;
         const rx = -tz;
         const rz = tx;
 
-        const getMarkingEndInfo = (
-          nodeId: number,
-          deg: number,
-          outTx: number,
-          outTz: number
-        ): { baseTrim: number; isJunction: boolean; wantsCrosswalk: boolean } => {
-          if (deg >= 3) {
-            const jTrim = junctionLayouts.get(nodeId)?.trimByEdge.get(e.id) ?? getNodeHubRadius(nodeId);
-            const nodeMaxCls = OSM_NODE_MAX_CLS[nodeId] || 0;
-            return {
-              baseTrim: jTrim,
-              isJunction: true,
-              wantsCrosswalk: e.width >= 7.6 && e.clsCode >= 1 && (e.clsCode >= 2 || nodeMaxCls >= 3),
-            };
-          }
-          if (deg === 2) {
-            const adj = OSM_ADJ[nodeId];
-            if (adj && adj.length === 2) {
-              const otherNb = adj[0].edgeId === e.id ? adj[1] : adj[0];
-              const other = OSM_EDGES[otherNb.edgeId];
-              if (other && other.length > 0.5) {
-                const otx = other.u === nodeId ? (other.bx - other.ax) / other.length : (other.ax - other.bx) / other.length;
-                const otz = other.u === nodeId ? (other.bz - other.az) / other.length : (other.az - other.bz) / other.length;
-                // dot(out, otherOut) = -1 when straight; > -0.65 means turn sharper than ~50°
-                const dot = outTx * otx + outTz * otz;
-                if (dot > -0.65) {
-                  return { baseTrim: Math.max(1.2, e.width * 0.26), isJunction: false, wantsCrosswalk: false };
-                }
-                // Gentle curve: keep centerline nearly continuous around smooth bends!
-                return { baseTrim: 0.35, isJunction: false, wantsCrosswalk: false };
-              }
-            }
-          }
-          return { baseTrim: 0.8, isJunction: false, wantsCrosswalk: false };
+        // Paint follows the asphalt strip's own facets, so hills never swallow part of a stripe.
+        const m0x = (as0.lx + as0.rx) * 0.5;
+        const m0z = (as0.lz + as0.rz) * 0.5;
+        const m1x = (as1.lx + as1.rx) * 0.5;
+        const m1z = (as1.lz + as1.rz) * 0.5;
+        const stripLen = Math.max(0.1, Math.hypot(m1x - m0x, m1z - m0z));
+        const stripSegs = Math.max(1, Math.ceil(stripLen / 14));
+        const facetHeights: number[] = [];
+        for (let s = 0; s <= stripSegs; s++) {
+          const f = s / stripSegs;
+          facetHeights.push(
+            getAnkaraElevation(as0.lx + (as1.lx - as0.lx) * f, as0.lz + (as1.lz - as0.lz) * f),
+            getAnkaraElevation(as0.rx + (as1.rx - as0.rx) * f, as0.rz + (as1.rz - as0.rz) * f)
+          );
+        }
+        const asphaltHeight = (x: number, z: number): number => {
+          const along = Math.max(0, Math.min(stripSegs - 1e-6, (((x - m0x) * tx + (z - m0z) * tz) / stripLen) * stripSegs));
+          const s = Math.floor(along);
+          const f = along - s;
+          const side = Math.max(0, Math.min(1, ((x - e.ax) * rx + (z - e.az) * rz) / e.width + 0.5));
+          const left = facetHeights[s * 2] * (1 - f) + facetHeights[s * 2 + 2] * f;
+          const right = facetHeights[s * 2 + 1] * (1 - f) + facetHeights[s * 2 + 3] * f;
+          return left * (1 - side) + right * side;
         };
-
-        const endU = getMarkingEndInfo(e.u, degU, tx, tz);
-        const endV = getMarkingEndInfo(e.v, degV, -tx, -tz);
-        const clearSpan = e.length - endU.baseTrim - endV.baseTrim;
 
         const paintBand = (from: number, to: number, left: number, right: number): void => {
           this.pushExactStrip(
@@ -3802,29 +3785,11 @@ export class CityRenderer {
             e.ax + tx * from + rx * right, e.az + tz * from + rz * right,
             e.ax + tx * to + rx * left, e.az + tz * to + rz * left,
             e.ax + tx * to + rx * right, e.az + tz * to + rz * right,
-            Y_MARKING, 8,
+            Y_MARKING, 8, 0, 1, asphaltHeight,
           );
         };
-        const corners = [[as0.lx, as0.lz], [as0.rx, as0.rz], [as1.rx, as1.rz], [as1.lx, as1.lz]];
-        const isOnAsphalt = (x: number, z: number): boolean => {
-          for (let i = 0; i < 4; i++) {
-            const [ax, az] = corners[i];
-            const [bx, bz] = corners[(i + 1) % 4];
-            if ((bx - ax) * (z - az) - (bz - az) * (x - ax) > 0.01) return false;
-          }
-          return true;
-        };
-        const start = endU.baseTrim;
-        const end = e.length - endV.baseTrim;
-        const preferU = endU.wantsCrosswalk &&
-          (!endV.wantsCrosswalk || OSM_NODE_MAX_CLS[e.u] >= OSM_NODE_MAX_CLS[e.v]);
-        const crossU = clearSpan >= 10 && endU.wantsCrosswalk && (preferU || clearSpan >= 16)
-          ? findCrosswalk(e, start, end, 1, isOnAsphalt) : null;
-        const crossV = clearSpan >= 10 && endV.wantsCrosswalk && (!crossU || clearSpan >= 16)
-          ? findCrosswalk(e, crossU?.inner ?? start, end, -1, isOnAsphalt) : null;
-        const fallbackU = !crossU && !crossV && !preferU && clearSpan >= 10 && endU.wantsCrosswalk
-          ? findCrosswalk(e, start, end, 1, isOnAsphalt) : null;
-        for (const cross of [crossU ?? fallbackU, crossV]) {
+        const { crossU, crossV, lineStart, lineEnd } = getRoadMarkings(e);
+        for (const cross of [crossU, crossV]) {
           if (!cross) continue;
           for (let i = 0; i < cross.stripeCount; i++) {
             const left = -cross.stripeLimit + i * cross.pitch;
@@ -3832,10 +3797,8 @@ export class CityRenderer {
               left, left + CROSSWALK_STRIPE_WIDTH);
           }
           const stop = cross.stopLine;
-          if (stop && e.clsCode >= 2) paintBand(stop.from, stop.to, stop.left, stop.right);
+          if (stop) paintBand(stop.from, stop.to, stop.left, stop.right);
         }
-        const lineStart = (crossU ?? fallbackU)?.inner ?? start + (endU.isJunction ? 2.2 : 0);
-        const lineEnd = crossV?.inner ?? end - (endV.isJunction ? 2.2 : 0);
         const usableLen = lineEnd - lineStart;
 
         const isSegmentClear = (d0: number, d1: number, lat: number, pad: number): boolean => {
@@ -3871,7 +3834,10 @@ export class CityRenderer {
                 0.11,
                 Y_MARKING,
                 8,
-                lat
+                lat,
+                0,
+                1,
+                asphaltHeight
               );
             }
           }
@@ -3902,7 +3868,10 @@ export class CityRenderer {
                   0.085,
                   Y_MARKING,
                   8,
-                  medLat
+                  medLat,
+                  0,
+                  1,
+                  asphaltHeight
                 );
               }
             }
@@ -3922,7 +3891,10 @@ export class CityRenderer {
                   dashHalfW,
                   Y_MARKING,
                   6,
-                  latOff
+                  latOff,
+                  0,
+                  1,
+                  asphaltHeight
                 );
               }
             }
@@ -3931,11 +3903,19 @@ export class CityRenderer {
       }
     }
 
+    const addRoundJoin = (pt: { x: number; z: number }, r: number): void => {
+      if (highDetail) sidewalkBatch.addSlopedDisc(pt.x, pt.z, Y_SIDEWALK - 0.02, r + 2.2, 16, 0.1);
+      curbBevelBatch.addSlopedDisc(pt.x, pt.z, Y_CURB - 0.02, r + 0.24, 16, 1 / 14);
+      asphaltBatch.addSlopedDisc(pt.x, pt.z, Y_ASPHALT - 0.02, r, 16, 1 / 14);
+    };
+
     // Emit smooth filleted intersection polygons (deg >= 3) & flush dead-end caps (deg === 1)
+    let nodesDone = 0;
     for (const [nid, pt] of seenNodes) {
+      if (++nodesDone % 12 === 0) yield;
       const deg = OSM_NODE_DEGREE[nid] || 1;
       if (deg >= 3) {
-        const layout = junctionLayouts.get(nid);
+        const layout = getJunctionLayout(nid);
         if (layout) {
           if (highDetail) {
             const swRing = buildIntersectionRing(layout, 2.2);
@@ -3945,6 +3925,7 @@ export class CityRenderer {
           curbBevelBatch.addSlopedPolygon(pt.x, pt.z, Y_CURB, cbRing, 1 / 14);
           const asRing = buildIntersectionRing(layout, 0);
           asphaltBatch.addSlopedPolygon(pt.x, pt.z, Y_ASPHALT, asRing, 1 / 14);
+          addRoundJoin(pt, layout.hubR);
         }
       } else if (deg === 1) {
         const adj = OSM_ADJ[nid];
@@ -3956,23 +3937,14 @@ export class CityRenderer {
         curbBevelBatch.addSlopedDisc(pt.x, pt.z, Y_CURB, r + 0.24, 14, 1 / 14);
         asphaltBatch.addSlopedDisc(pt.x, pt.z, Y_ASPHALT, r, 14, 1 / 14);
       } else {
-        // Degree-2 extreme hairpin fallback only (normal curves are seamlessly mitered above!)
+        // Bends: a round join under the mitred strips closes the wedge on the outer side of the curve.
         const adj = OSM_ADJ[nid];
-        if (adj && adj.length === 2) {
-          const eA = OSM_EDGES[adj[0].edgeId];
-          const eB = OSM_EDGES[adj[1].edgeId];
-          if (eA && eB && eA.length > 0.5 && eB.length > 0.5) {
-            const ax = eA.u === nid ? (eA.bx - eA.ax) / eA.length : (eA.ax - eA.bx) / eA.length;
-            const az = eA.u === nid ? (eA.bz - eA.az) / eA.length : (eA.az - eA.bz) / eA.length;
-            const bx = eB.u === nid ? (eB.bx - eB.ax) / eB.length : (eB.ax - eB.bx) / eB.length;
-            const bz = eB.u === nid ? (eB.bz - eB.az) / eB.length : (eB.az - eB.bz) / eB.length;
-            if (ax * bx + az * bz > 0.35) {
-              const r = Math.max(eA.width, eB.width) * 0.5;
-              if (highDetail) sidewalkBatch.addSlopedDisc(pt.x, pt.z, Y_SIDEWALK, r + 2.2, 14, 0.1);
-              curbBevelBatch.addSlopedDisc(pt.x, pt.z, Y_CURB, r + 0.24, 14, 1 / 14);
-              asphaltBatch.addSlopedDisc(pt.x, pt.z, Y_ASPHALT, r, 14, 1 / 14);
-            }
-          }
+        const eA = adj?.length === 2 ? OSM_EDGES[adj[0].edgeId] : null;
+        const eB = adj?.length === 2 ? OSM_EDGES[adj[1].edgeId] : null;
+        if (eA && eB && eA.length > 0.5 && eB.length > 0.5) {
+          const sign = (eA.u === nid ? 1 : -1) * (eB.u === nid ? 1 : -1);
+          const dot = sign * ((eA.bx - eA.ax) * (eB.bx - eB.ax) + (eA.bz - eA.az) * (eB.bz - eB.az)) / (eA.length * eB.length);
+          if (dot > -0.985) addRoundJoin(pt, Math.max(eA.width, eB.width) * 0.5);
         }
       }
     }
@@ -3986,18 +3958,22 @@ export class CityRenderer {
       group.add(mesh);
     };
 
+    // Asphalt first: it marks the stencil, and paving, kerbs, lawns and ponds never draw over a marked pixel.
+    yield;
+    addBatchMesh(asphaltBatch, this.roadJunctionMat, -3);
+    yield;
     addBatchMesh(sidewalkBatch, this.roadCurbMat, 1);
-    addBatchMesh(curbBevelBatch, ROAD_CURB_BEVEL_MAT, 1);
-    addBatchMesh(asphaltBatch, this.roadJunctionMat, 2);
+    yield;
+    addBatchMesh(curbBevelBatch, ROAD_CURB_BEVEL_MAT, 2);
     addBatchMesh(whiteLineBatch, this.roadWhiteLineMat, 3);
   }
 
-  private buildInstancedBuildingsForChunk(
+  private *buildInstancedBuildingsForChunk(
     group: THREE.Group,
     buildings: WorldBuilding[],
     highDetail: boolean,
     disposableInstanced: THREE.InstancedMesh[]
-  ): void {
+  ): Generator<undefined, void> {
     if (buildings.length === 0) return;
 
     const styleCount = this.textures.buildingSets.length;
@@ -4030,6 +4006,7 @@ export class CityRenderer {
 
     for (let i = 0; i < buildings.length; i++) {
       const b = buildings[i];
+      if (i % 25 === 24) yield;
       const cosR = Math.cos(b.rot);
       const sinR = Math.sin(b.rot);
       const hw = b.w * 0.5;
@@ -4199,6 +4176,7 @@ export class CityRenderer {
     }
 
     for (let s = 0; s < styleCount; s++) {
+      if (s % 6 === 0) yield;
       const set = this.textures.buildingSets[s];
       this.createInstancedBatch(
         BUILDING_BOX,
@@ -4209,6 +4187,7 @@ export class CityRenderer {
       );
       this.createInstancedBatch(UNIT_HIP_ROOF, set.pitchedRoof, hipRoofByStyle[s], group, disposableInstanced);
     }
+    yield;
     this.createInstancedBatch(UNIT_BOX, OUTLINE_MAT, boxOutlines, group, disposableInstanced);
     this.createInstancedBatch(UNIT_HIP_ROOF_OUTLINE, OUTLINE_MAT, hipRoofOutlines, group, disposableInstanced);
     this.createInstancedBatch(UNIT_BOX, RIDGE_CAP_MAT, ridgeCaps, group, disposableInstanced);
@@ -4218,13 +4197,13 @@ export class CityRenderer {
   }
 
   // ==================== DYNAMIC 20 LANDMARK STREAMING ====================
-  private updateStreamedLandmarks(playerX: number, playerZ: number): void {
+  private updateStreamedLandmarks(playerX: number, playerZ: number, allAtOnce = false): void {
     if (Math.hypot(playerX - this.lastLandmarkCheckX, playerZ - this.lastLandmarkCheckZ) < 60) return;
     this.lastLandmarkCheckX = playerX;
     this.lastLandmarkCheckZ = playerZ;
 
-    const LOAD_DIST = 660;
-    const UNLOAD_DIST = 820;
+    const LOAD_DIST = 560;
+    const UNLOAD_DIST = 760;
 
     for (let i = 0; i < ANKARA_LANDMARKS.length; i++) {
       const lm = ANKARA_LANDMARKS[i];
@@ -4233,8 +4212,16 @@ export class CityRenderer {
       if (!existing && dist < LOAD_DIST) {
         const baseY = getAnkaraElevation(lm.x, lm.z);
         const handle = buildLandmarkModel(lm, baseY, this.textures);
+        const { ferrisWheel, radarDish, flags = [] } = handle.animatedParts ?? {};
+        const moving = [ferrisWheel, radarDish, ...flags].filter((part): part is THREE.Object3D => Boolean(part));
+        mergeStaticMeshes(handle.group, new Set(moving));
+        freezeStatic(handle.group, moving);
         this.scene.add(handle.group);
         this.loadedLandmarks.set(lm.id, handle);
+        if (!allAtOnce) {
+          this.lastLandmarkCheckX = 99999; // one model per frame; look for the next one straight away
+          return;
+        }
       } else if (existing && dist > UNLOAD_DIST) {
         this.scene.remove(existing.group);
         existing.group.traverse((obj) => {
@@ -4395,23 +4382,23 @@ export class CityRenderer {
     } else if (hour < 8.0) {
       const t = (hour - 5.5) / 2.5;
       nightFactor = 0.56 * (1 - t);
-      bgHex = t < 0.5 ? '#4e607c' : '#6580a3';
+      bgHex = t < 0.5 ? '#5f7aa3' : '#79a6d3';
       sunHex = '#ffe4b8';
       ambHex = '#d1dff0';
       sunIntensity = 1.28 + t * 0.32;
       ambIntensity = 1.12 + t * 0.12;
     } else if (hour < 16.5) {
       nightFactor = 0.04;
-      bgHex = '#6c8bb0';
-      sunHex = '#fff8e8';
-      ambHex = '#e6eff8';
+      bgHex = '#7fb6e6';
+      sunHex = '#fff4d6';
+      ambHex = '#e2eefb';
       sunIntensity = 1.56;
       ambIntensity = 1.22;
     } else if (hour < 19.5) {
       // Rich golden-amber Ankara sunset transitioning into warm twilight
       const t = (hour - 16.5) / 3.0;
       nightFactor = t * 0.62;
-      bgHex = t < 0.45 ? '#8f5e52' : t < 0.78 ? '#5d4760' : '#2d3654';
+      bgHex = t < 0.45 ? '#d08a68' : t < 0.78 ? '#8a5f88' : '#3b4778';
       sunHex = t < 0.6 ? '#ff9f58' : '#ffb878';
       ambHex = t < 0.55 ? '#e0b8ab' : '#b8b2cf';
       sunIntensity = 1.44 - t * 0.38;
@@ -4419,9 +4406,9 @@ export class CityRenderer {
     } else {
       // Crisp readable Ankara night with warm lit windows & vivid headlight pools
       nightFactor = 0.72;
-      bgHex = '#232c44';
-      sunHex = '#9cb8ea';
-      ambHex = '#96aed8';
+      bgHex = '#27355c';
+      sunHex = '#cdd6ee';
+      ambHex = '#b3bedd';
       sunIntensity = 1.05;
       ambIntensity = 1.02;
     }
@@ -4433,7 +4420,7 @@ export class CityRenderer {
       sunIntensity *= 0.78;
       ambIntensity *= 1.02;
       ambHex = '#c2cedb';
-      bgHex = hour >= 8 && hour < 17 ? '#7b8a9c' : '#354154';
+      bgHex = hour >= 8 && hour < 17 ? '#97adc4' : '#3b4a68';
     } else if (weather === 'fog') {
       sunIntensity *= 0.72;
       ambIntensity *= 1.06;
@@ -4453,9 +4440,9 @@ export class CityRenderer {
     } else if (weather === 'rain') {
       sunIntensity *= 0.8;
       ambIntensity *= 0.94;
-      ambHex = '#93aec9';
-      bgHex = '#2b3b50';
-      nightFactor = Math.max(nightFactor, 0.44);
+      ambHex = hour >= 7 && hour < 18 ? '#bdd2e8' : '#b4bfd8';
+      bgHex = hour >= 7 && hour < 18 ? '#6f8dab' : '#2c3d5e';
+      nightFactor = Math.max(nightFactor, 0.34);
     }
 
     this.tmpBgColor.set(bgHex);
@@ -4503,6 +4490,7 @@ export class CityRenderer {
     this.ambientLight.color.set(ambHex);
     this.ambientLight.intensity = ambIntensity;
 
+    this.roadWeather.setLight(this.tmpBgColor, nightFactor);
     this.textures.setNightFactor(nightFactor);
     LAMP_BULB_MAT.emissiveIntensity = Math.max(0.18, nightFactor * 1.4);
     const stationGlow = Math.max(0.32, 0.36 + nightFactor * 0.95);
@@ -4532,6 +4520,19 @@ export class CityRenderer {
     }
   }
 
+  /** One merged model per colour and body style; every car on the road is a cheap copy of its template. */
+  private getTrafficVehicle(color: string, accent: string, style: 'sedan' | 'hatchback' | 'suv' | 'minibus' | 'van', isTaxi: boolean, isPolice: boolean, isTag: boolean): THREE.Group {
+    const key = `${color}|${accent}|${style}|${isTaxi}|${isPolice}|${isTag}`;
+    let template = this.trafficTemplates.get(key);
+    if (!template) {
+      template = createOutlinedVehicleMesh(color, accent, style, isTaxi, this.textures, isPolice, undefined, isTag);
+      const named = ['headlightBeam', 'policeBlueBeacon', 'policeRedBeacon'].map((name) => template!.getObjectByName(name));
+      bakePaintedParts(template, new Set(named.filter((part): part is THREE.Object3D => Boolean(part))));
+      this.trafficTemplates.set(key, template);
+    }
+    return template.clone();
+  }
+
   private syncTraffic(cars: TrafficCarRenderState[], elapsedSec: number): void {
     const activeIds = this.tmpTrafficIds;
     activeIds.clear();
@@ -4546,15 +4547,8 @@ export class CityRenderer {
           car.isPolice || isFriendlyTag || car.familiarLabel
             ? 'sedan'
             : car.bodyStyle ?? (car.id % 5 === 0 ? 'suv' : car.id % 5 === 1 ? 'hatchback' : 'sedan');
-        mesh = createOutlinedVehicleMesh(
-          car.color,
-          car.isPolice ? '#1652b5' : isFriendlyTag ? '#22c55e' : '#e6ebf2',
-          npcStyle,
-          car.isTaxi,
-          this.textures,
-          Boolean(car.isPolice),
-          undefined,
-          isFriendlyTag
+        mesh = this.getTrafficVehicle(
+          car.color, car.isPolice ? '#1652b5' : isFriendlyTag ? '#22c55e' : '#e6ebf2', npcStyle, car.isTaxi, Boolean(car.isPolice), isFriendlyTag,
         );
         mesh.userData.headlightBeam = (mesh.getObjectByName('headlightBeam') as THREE.Mesh | undefined) ?? null;
         if (car.isPolice) {
@@ -4572,6 +4566,7 @@ export class CityRenderer {
           nameplate.scale.set(2.8, 1.05, 1);
           nameplate.position.set(0, 3.25, 0);
           nameplate.renderOrder = 13;
+          mesh.userData.nameplate = nameplate;
           mesh.add(nameplate);
         }
         this.scene.add(mesh);
@@ -4595,7 +4590,7 @@ export class CityRenderer {
       if (!activeIds.has(id)) {
         this.scene.remove(mesh);
         this.trafficMeshes.delete(id);
-        disposeVehicleMesh(mesh);
+        (mesh.userData.nameplate as THREE.Sprite | undefined)?.material.dispose();
       }
     }
   }
@@ -4822,6 +4817,7 @@ export class CityRenderer {
       }
     }
     this.applySnowAccumulation(this.snowAccumulation);
+    if (!paused) this.roadWeather.update(weather, this.snowAccumulation, dt, elapsedSec);
 
     this.weatherParticlesGroup.position.set(playerX, playerY, playerZ);
 
@@ -5023,12 +5019,19 @@ export class CityRenderer {
       for (const ch of this.loadedChunks.values()) {
         for (let i = 0; i < ch.trafficLights.length; i++) {
           const tl = ch.trafficLights[i];
-          const st = getTrafficLightState(tl.node, input.elapsedSec);
-          if (tl.lastNsGreen !== st.nsGreen) {
-            tl.lastNsGreen = st.nsGreen;
-            tl.nsBulb.color.copy(st.nsGreen ? TL_GREEN_COLOR : TL_RED_COLOR);
-            tl.ewBulb.color.copy(st.ewGreen ? TL_GREEN_COLOR : TL_RED_COLOR);
+          let changed = false;
+          for (let h = 0; h < tl.heads.length; h++) {
+            const head = tl.heads[h];
+            const color = getPhaseColor(head.node, head.phase, input.elapsedSec);
+            if (head.color === color) continue;
+            head.color = color;
+            changed = true;
+            for (let lamp = 0; lamp < 3; lamp++) {
+              const name = SIGNAL_ORDER[lamp];
+              tl.lamps.setColorAt(h * 3 + lamp, name === color ? SIGNAL_LIT[name] : SIGNAL_DARK[name]);
+            }
           }
+          if (changed && tl.lamps.instanceColor) tl.lamps.instanceColor.needsUpdate = true;
         }
       }
     }
@@ -5075,6 +5078,9 @@ export class CityRenderer {
     } else {
       this.rivalGroup.visible = false;
     }
+
+    this.updateAssistTruck(input);
+    this.updateHomeSign(input);
 
     if (input.destination) {
       const dy = getAnkaraElevation(input.destination.x, input.destination.z);
@@ -5271,7 +5277,8 @@ export class CityRenderer {
     for (const ch of this.loadedChunks.values()) this.disposeChunk(ch);
     this.loadedChunks.clear();
     if (this.playerCarMesh) disposeVehicleMesh(this.playerCarMesh);
-    for (const mesh of this.trafficMeshes.values()) disposeVehicleMesh(mesh);
+    for (const template of this.trafficTemplates.values()) disposeVehicleMesh(template);
+    this.trafficTemplates.clear();
     this.trafficMeshes.clear();
     for (const mesh of this.pedMeshes.values()) {
       mesh.geometry.dispose();

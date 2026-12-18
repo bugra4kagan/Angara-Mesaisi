@@ -906,6 +906,8 @@ function mergeBossStates(
     vehicleCleanliness: { ...(b.vehicleCleanliness ?? {}), ...(a.vehicleCleanliness ?? {}) },
     lifetimeAccidents: Math.max(a.lifetimeAccidents, b.lifetimeAccidents),
     vehicleAccidents: mergedVehAcc,
+    energy: a.energy,
+    unpaidRentDays: a.rentedPropertyId ? a.unpaidRentDays : b.unpaidRentDays,
   });
 }
 

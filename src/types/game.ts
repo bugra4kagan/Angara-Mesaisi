@@ -251,7 +251,7 @@ export interface PropertyDef {
   name: string;
   district: DistrictId;
   category: PropertyCategory;
-  rentPerShift: number | null; // null if purchase-only (e.g., villa)
+  rentPerDay: number | null; // null if purchase-only (e.g., villa)
   buyPrice: number;
   garageBonus: number;
   x: number;
@@ -371,6 +371,8 @@ export interface BossCareerState {
   vehicleCleanliness?: Record<string, number>; // per-vehicle persistent 0..100 exterior/interior cleanliness!
   lifetimeAccidents: number; // persistent career lifetime collision count (never reset by repairs!)
   vehicleAccidents: Record<string, number>; // per-vehicle persistent collision history!
+  energy?: number; // driver energy 0..100 (older saves start rested)
+  unpaidRentDays?: number; // consecutive in-game days of missed rent
 }
 
 export interface TagDriverTierInfo {
@@ -1035,4 +1037,7 @@ export interface GameHudSnapshot {
   driveInService?: { kind: 'fuel' | 'wash' | 'repair'; label: string; progress: number } | null;
   nearCarWash?: { id: string; name: string; district: DistrictId; standardPrice: number; fullPrice: number } | null;
   activeRoadworksCount?: number;
+  energy?: number; // 0..100 driver energy
+  nearHome?: { id: string; name: string } | null;
+  roadsideAssist?: { phase: 'coming' | 'working'; label: string; etaSec: number } | null;
 }

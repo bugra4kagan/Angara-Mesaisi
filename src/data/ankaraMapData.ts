@@ -1267,6 +1267,10 @@ interface LocalColliderSpec {
 interface LandmarkLayoutSpec {
   footprintRadius: number;
   safePos?: [number, number];
+  /** Rectangular plinth (half width, half depth) for square sites; round sites use footprintRadius. */
+  base?: [number, number];
+  /** Horizontal / vertical model scale for sites whose real block is smaller than the model. */
+  scale?: [number, number];
   colliders: LocalColliderSpec[];
 }
 
@@ -1282,16 +1286,18 @@ export const LANDMARK_LAYOUT: Record<LandmarkModelId, LandmarkLayoutSpec> = {
   },
   atakule: {
     footprintRadius: 14.5,
-    safePos: [50.0, 1143.2],
+    safePos: [52.7, 1136.7],
     colliders: [
       { ox: 0, oz: 0, shape: 'circle', radius: 11.2 },
     ],
   },
   kocatepe: {
     footprintRadius: 17.5,
-    safePos: [161.6, 156.0],
+    safePos: [162.6, 152.1],
+    base: [13.7, 13.7],
+    scale: [0.85, 0.94],
     colliders: [
-      { ox: 0, oz: 0, shape: 'box', hw: 11.4, hd: 11.4, radius: 16.4 },
+      { ox: 0, oz: 0, shape: 'box', hw: 11.2, hd: 11.2, radius: 15.9 },
     ],
   },
   ankara_kalesi: {
@@ -1339,7 +1345,8 @@ export const LANDMARK_LAYOUT: Record<LandmarkModelId, LandmarkLayoutSpec> = {
   },
   asti: {
     footprintRadius: 21.5,
-    safePos: [-729.0, 140.0],
+    safePos: [-726.3, 146.5],
+    base: [21.5, 18.6],
     colliders: [
       { ox: 0, oz: -3.5, shape: 'box', hw: 17.5, hd: 7.8, radius: 19.5 },
     ],
@@ -1353,14 +1360,14 @@ export const LANDMARK_LAYOUT: Record<LandmarkModelId, LandmarkLayoutSpec> = {
   },
   kugulu_park: {
     footprintRadius: 13.0,
-    safePos: [173.5, 657.8],
+    safePos: [174.5, 662.7],
     colliders: [
       { ox: 0, oz: 0, shape: 'circle', radius: 9.2 },
     ],
   },
   segmenler_parki: {
     footprintRadius: 13.5,
-    safePos: [171.7, 827.5],
+    safePos: [167.5, 831.7],
     colliders: [
       { ox: 0, oz: 0, shape: 'circle', radius: 10.6 },
     ],
@@ -1376,7 +1383,8 @@ export const LANDMARK_LAYOUT: Record<LandmarkModelId, LandmarkLayoutSpec> = {
   },
   esenboga: {
     footprintRadius: 31.0,
-    safePos: [250.0, -1012.0],
+    safePos: [242.6, -1015.1],
+    base: [30.8, 23.8],
     colliders: [
       { ox: -5.0, oz: 3.5, shape: 'box', hw: 20.5, hd: 7.4, radius: 22.0 },
       { ox: 22.0, oz: 3.5, shape: 'circle', radius: 4.4 },
@@ -1424,7 +1432,8 @@ export const LANDMARK_LAYOUT: Record<LandmarkModelId, LandmarkLayoutSpec> = {
   },
   taxi_stand: {
     footprintRadius: 10.5,
-    safePos: [-18.0, 16.0],
+    safePos: [-18.6, 16.8],
+    base: [8.9, 7.4],
     colliders: [
       { ox: 0, oz: -1.2, shape: 'box', hw: 5.0, hd: 3.4, radius: 6.2 },
     ],
@@ -1507,8 +1516,8 @@ export const ANKARA_LANDMARKS: LandmarkDef[] = [
     description: LANDMARK_META.taxi_stand.description,
     lat: 39.9203,
     lon: 32.8538,
-    x: -18.0,
-    z: 16.0,
+    x: LANDMARK_LAYOUT.taxi_stand.safePos![0],
+    z: LANDMARK_LAYOUT.taxi_stand.safePos![1],
     pickupX: OSM_NODES[consolidatedGraph.rawToNew[4920] ?? 0]?.x ?? -5.1,
     pickupZ: OSM_NODES[consolidatedGraph.rawToNew[4920] ?? 0]?.z ?? 2.5,
     pickupNode: consolidatedGraph.rawToNew[4920] ?? 0,
@@ -1557,17 +1566,22 @@ export function getLandmarkById(id: string): LandmarkDef | undefined {
 
 // ==================== FAST SPATIAL LOOKUPS ====================
 const EDGE_GRID_CELL = 80;
-const edgeSpatialGrid = new Map<string, OsmEdge[]>();
+const edgeSpatialGrid = new Map<number, OsmEdge[]>();
+const edgeCellKey = (gx: number, gz: number): number => (gx + 4096) * 8192 + gz + 4096;
+/** Every edge is filed in all cells within this distance, so one cell answers any closer question. */
+const EDGE_GRID_REACH = 22;
+const EDGE_DIR_X = OSM_EDGES.map((e) => Math.sin(e.angle));
+const EDGE_DIR_Z = OSM_EDGES.map((e) => Math.cos(e.angle));
 
 for (let i = 0; i < OSM_EDGES.length; i++) {
   const e = OSM_EDGES[i];
-  const minX = Math.floor((Math.min(e.ax, e.bx) - 22) / EDGE_GRID_CELL);
-  const maxX = Math.floor((Math.max(e.ax, e.bx) + 22) / EDGE_GRID_CELL);
-  const minZ = Math.floor((Math.min(e.az, e.bz) - 22) / EDGE_GRID_CELL);
-  const maxZ = Math.floor((Math.max(e.az, e.bz) + 22) / EDGE_GRID_CELL);
+  const minX = Math.floor((Math.min(e.ax, e.bx) - EDGE_GRID_REACH) / EDGE_GRID_CELL);
+  const maxX = Math.floor((Math.max(e.ax, e.bx) + EDGE_GRID_REACH) / EDGE_GRID_CELL);
+  const minZ = Math.floor((Math.min(e.az, e.bz) - EDGE_GRID_REACH) / EDGE_GRID_CELL);
+  const maxZ = Math.floor((Math.max(e.az, e.bz) + EDGE_GRID_REACH) / EDGE_GRID_CELL);
   for (let gx = minX; gx <= maxX; gx++) {
     for (let gz = minZ; gz <= maxZ; gz++) {
-      const k = `${gx},${gz}`;
+      const k = edgeCellKey(gx, gz);
       let arr = edgeSpatialGrid.get(k);
       if (!arr) {
         arr = [];
@@ -1621,7 +1635,7 @@ export function getNearestRoadSegment(x: number, z: number): { edge: OsmEdge; di
     for (let dx = -r; dx <= r; dx++) {
       for (let dz = -r; dz <= r; dz++) {
         if (r > 0 && Math.abs(dx) < r && Math.abs(dz) < r) continue;
-        const list = edgeSpatialGrid.get(`${gx + dx},${gz + dz}`);
+        const list = edgeSpatialGrid.get(edgeCellKey(gx + dx, gz + dz));
         if (!list) continue;
         for (let i = 0; i < list.length; i++) {
           const e = list[i];
@@ -2051,12 +2065,36 @@ function isPointInAnyPark(x: number, z: number, pad = 2.0): boolean {
   return false;
 }
 
+/** How far a point reaches past the outer sidewalk edge toward the road (0 when it is clear of both). */
+export function roadIntrusionDepth(x: number, z: number, sidewalk = ROAD_SIDEWALK_WIDTH): number {
+  const gx = Math.floor(x / EDGE_GRID_CELL);
+  const gz = Math.floor(z / EDGE_GRID_CELL);
+  let depth = 0;
+  for (let dx = -1; dx <= 1; dx++) {
+    for (let dz = -1; dz <= 1; dz++) {
+      const list = edgeSpatialGrid.get(edgeCellKey(gx + dx, gz + dz));
+      if (!list) continue;
+      for (const e of list) {
+        const res = pointToSegmentDistSq(x, z, e.ax, e.az, e.bx, e.bz);
+        depth = Math.max(depth, e.width * 0.5 + sidewalk - Math.sqrt(res.d2));
+        if (OSM_NODE_DEGREE[e.u] >= 3) depth = Math.max(depth, getNodeHubRadius(e.u) + sidewalk - Math.hypot(x - e.ax, z - e.az));
+        if (OSM_NODE_DEGREE[e.v] >= 3) depth = Math.max(depth, getNodeHubRadius(e.v) + sidewalk - Math.hypot(x - e.bx, z - e.bz));
+      }
+    }
+  }
+  return depth;
+}
+
+/** Paved strip the renderer draws outside the asphalt on both sides of a road. */
+export const ROAD_SIDEWALK_WIDTH = 2.2;
+
 export function isNearAnyRoadEdge(x: number, z: number, clearancePad: number): boolean {
   const gx = Math.floor(x / EDGE_GRID_CELL);
   const gz = Math.floor(z / EDGE_GRID_CELL);
-  for (let dx = -1; dx <= 1; dx++) {
-    for (let dz = -1; dz <= 1; dz++) {
-      const list = edgeSpatialGrid.get(`${gx + dx},${gz + dz}`);
+  const reach = clearancePad <= 6 ? 0 : 1;
+  for (let dx = -reach; dx <= reach; dx++) {
+    for (let dz = -reach; dz <= reach; dz++) {
+      const list = edgeSpatialGrid.get(edgeCellKey(gx + dx, gz + dz));
       if (!list) continue;
       for (let i = 0; i < list.length; i++) {
         const e = list[i];
@@ -2095,7 +2133,7 @@ export function getEdgesInBounds(minX: number, maxX: number, minZ: number, maxZ:
   const out: OsmEdge[] = [];
   for (let gx = gx0; gx <= gx1; gx++) {
     for (let gz = gz0; gz <= gz1; gz++) {
-      const list = edgeSpatialGrid.get(`${gx},${gz}`);
+      const list = edgeSpatialGrid.get(edgeCellKey(gx, gz));
       if (!list) continue;
       for (let i = 0; i < list.length; i++) {
         const e = list[i];
@@ -2123,43 +2161,29 @@ export function getEdgesInBounds(minX: number, maxX: number, minZ: number, maxZ:
  * while still preventing crossing roads from ever slicing or overlapping markings!
  */
 export function isPointInsideOtherRoad(x: number, z: number, excludeEdge: OsmEdge, pad = 0.4): boolean {
-  const gx = Math.floor(x / EDGE_GRID_CELL);
-  const gz = Math.floor(z / EDGE_GRID_CELL);
-  const ex = Math.sin(excludeEdge.angle);
-  const ez = Math.cos(excludeEdge.angle);
-
-  for (let dx = -1; dx <= 1; dx++) {
-    for (let dz = -1; dz <= 1; dz++) {
-      const list = edgeSpatialGrid.get(`${gx + dx},${gz + dz}`);
-      if (!list) continue;
-      for (let i = 0; i < list.length; i++) {
-        const other = list[i];
-        if (other.id === excludeEdge.id) continue;
-        const ox = Math.sin(other.angle);
-        const oz = Math.cos(other.angle);
-        const isParallel = Math.abs(ex * ox + ez * oz) > 0.88;
-        // For parallel corridors block inner overlap; for crossing streets block full asphalt width + pad
-        const effectiveHalfW = isParallel ? other.width * 0.42 : other.width * 0.5 + pad;
-        if (
-          x < Math.min(other.ax, other.bx) - effectiveHalfW ||
-          x > Math.max(other.ax, other.bx) + effectiveHalfW ||
-          z < Math.min(other.az, other.bz) - effectiveHalfW ||
-          z > Math.max(other.az, other.bz) + effectiveHalfW
-        ) {
-          continue;
-        }
-        const res = pointToSegmentDistSq(x, z, other.ax, other.az, other.bx, other.bz);
-        if (res.d2 < effectiveHalfW * effectiveHalfW) return true;
-        // Also check other major intersection hubs (not our own endpoints)
-        if (other.u !== excludeEdge.u && other.u !== excludeEdge.v && OSM_NODE_DEGREE[other.u] >= 3) {
-          const rU = getNodeHubRadius(other.u) + 0.35;
-          if ((x - other.ax) ** 2 + (z - other.az) ** 2 < rU * rU) return true;
-        }
-        if (other.v !== excludeEdge.u && other.v !== excludeEdge.v && OSM_NODE_DEGREE[other.v] >= 3) {
-          const rV = getNodeHubRadius(other.v) + 0.35;
-          if ((x - other.bx) ** 2 + (z - other.bz) ** 2 < rV * rV) return true;
-        }
-      }
+  const list = edgeSpatialGrid.get(edgeCellKey(Math.floor(x / EDGE_GRID_CELL), Math.floor(z / EDGE_GRID_CELL)));
+  if (!list) return false;
+  const ex = EDGE_DIR_X[excludeEdge.id];
+  const ez = EDGE_DIR_Z[excludeEdge.id];
+  for (let i = 0; i < list.length; i++) {
+    const other = list[i];
+    if (other.id === excludeEdge.id) continue;
+    // For parallel corridors block inner overlap; for crossing streets block full asphalt width + pad
+    const isParallel = Math.abs(ex * EDGE_DIR_X[other.id] + ez * EDGE_DIR_Z[other.id]) > 0.88;
+    const halfW = isParallel ? other.width * 0.42 : other.width * 0.5 + pad;
+    if (
+      x < (other.ax < other.bx ? other.ax : other.bx) - halfW || x > (other.ax > other.bx ? other.ax : other.bx) + halfW ||
+      z < (other.az < other.bz ? other.az : other.bz) - halfW || z > (other.az > other.bz ? other.az : other.bz) + halfW
+    ) continue;
+    if (pointToSegmentDistSq(x, z, other.ax, other.az, other.bx, other.bz).d2 < halfW * halfW) return true;
+    // Also check other major intersection hubs (not our own endpoints)
+    if (other.u !== excludeEdge.u && other.u !== excludeEdge.v && OSM_NODE_DEGREE[other.u] >= 3) {
+      const rU = getNodeHubRadius(other.u) + 0.35;
+      if ((x - other.ax) ** 2 + (z - other.az) ** 2 < rU * rU) return true;
+    }
+    if (other.v !== excludeEdge.u && other.v !== excludeEdge.v && OSM_NODE_DEGREE[other.v] >= 3) {
+      const rV = getNodeHubRadius(other.v) + 0.35;
+      if ((x - other.bx) ** 2 + (z - other.bz) ** 2 < rV * rV) return true;
     }
   }
   return false;
@@ -2264,7 +2288,7 @@ function isClearOfExistingBuildings(
   return true;
 }
 
-// Service station exclusion zones (6 Angara Petrol stations, 4 Car Washes, 3 Repair Shops):
+// Service station exclusion zones (fuel stations, car washes, repair shops):
 // Guarantees ZERO OSM/infill buildings or street props ever intrude onto forecourts, pumps, or entrances!
 const SERVICE_EXCLUSION_LOTS = SERVICE_LOTS.map((lot) => ({
   x: lot.station.x, z: lot.station.z,
@@ -2361,38 +2385,33 @@ for (let i = 0; i < RAW_OSM_BUILDINGS.length; i++) {
 
 // 4. Generate traffic lights at major real Ankara intersections (degree >= 3 & arterial road)
 export const TRAFFIC_LIGHTS: TrafficLightNode[] = [];
-const tlUsedCells = new Set<string>();
-for (let i = 0; i < OSM_NODES.length; i++) {
-  const adj = OSM_ADJ[i];
-  if (adj.length < 3) continue;
-  let maxCls = 0;
-  for (let k = 0; k < adj.length; k++) {
-    const e = OSM_EDGES[adj[k].edgeId];
-    if (e.clsCode > maxCls) maxCls = e.clsCode;
+{
+  // One signal per 115 m cell, at the busiest junction whose approaches are long enough to queue on.
+  const bestByCell = new Map<string, { node: number; score: number }>();
+  for (let i = 0; i < OSM_NODES.length; i++) {
+    const adj = OSM_ADJ[i];
+    if (adj.length < 3) continue;
+    let maxCls = 0;
+    let shortest = Infinity;
+    for (const nb of adj) {
+      const e = OSM_EDGES[nb.edgeId];
+      maxCls = Math.max(maxCls, e.clsCode);
+      shortest = Math.min(shortest, e.length);
+    }
+    if (maxCls < 2 || shortest < 14) continue;
+    const key = `${Math.floor(OSM_NODES[i].x / 115)},${Math.floor(OSM_NODES[i].z / 115)}`;
+    const score = maxCls * 20 + Math.min(shortest, 40) + adj.length * 4;
+    const best = bestByCell.get(key);
+    if (!best || score > best.score) bestByCell.set(key, { node: i, score });
   }
-  if (maxCls < 2) continue;
-  const n = OSM_NODES[i];
-  const cellKey = `${Math.floor(n.x / 115)},${Math.floor(n.z / 115)}`;
-  if (tlUsedCells.has(cellKey)) continue;
-  tlUsedCells.add(cellKey);
-  const tl: TrafficLightNode = {
-    id: `tl_${i}`,
-    nodeId: i,
-    x: n.x,
-    z: n.z,
-    phaseOffset: (i * 2.7) % 13,
-  };
-  TRAFFIC_LIGHTS.push(tl);
-  const { cx, cz } = getChunkCoords(n.x, n.z);
-  ensureChunk(cx, cz).trafficLights.push(tl);
-}
-
-export function getTrafficLightState(node: TrafficLightNode, elapsedSec: number): { nsGreen: boolean; ewGreen: boolean } {
-  const cycle = (elapsedSec + node.phaseOffset) % 14;
-  return {
-    nsGreen: cycle < 6.8,
-    ewGreen: cycle >= 7.2,
-  };
+  for (const { node: i } of [...bestByCell.values()].sort((a, b) => b.score - a.score || a.node - b.node)) {
+    const n = OSM_NODES[i];
+    if (TRAFFIC_LIGHTS.some((light) => Math.hypot(light.x - n.x, light.z - n.z) < 55)) continue;
+    const tl: TrafficLightNode = { id: `tl_${i}`, nodeId: i, x: n.x, z: n.z, phaseOffset: (i * 2.7) % 13 };
+    TRAFFIC_LIGHTS.push(tl);
+    const { cx, cz } = getChunkCoords(n.x, n.z);
+    ensureChunk(cx, cz).trafficLights.push(tl);
+  }
 }
 
 // 5. Select iconic named street signs per chunk (max 2 per chunk so streets feel authentic, not cluttered)
@@ -2438,368 +2457,394 @@ function canPlaceStreetProp(x: number, z: number, clearFromRoadEdge: number): bo
   return true;
 }
 
-export function getChunkData(cx: number, cz: number): ChunkData | null {
-  const key = `${cx},${cz}`;
-  const ch = chunkMap.get(key);
-  if (!ch) return null;
+function* fillChunk(ch: ChunkData, cx: number, cz: number): Generator<void> {
+  // Dense Continuous District-Aware 4-Pass Ankara Urban Block Fill (apartments, complexes, residences, detached houses & shops!)
+  const x0 = cx * CHUNK_SIZE;
+  const z0 = cz * CHUNK_SIZE;
+  const chunkZone = getDistrictVisualZone(x0 + CHUNK_SIZE * 0.5, z0 + CHUNK_SIZE * 0.5);
+  // Preserve spacious open landscape at Esenboğa & working yards in OSTİM; dense lived-in streets in core Ankara!
+  const maxInfill = chunkZone === 'esenboga' ? 96 : chunkZone === 'ostim' ? 215 : 375;
+  let added = 0;
+  let lastStyleIdx = -1;
 
-  if (!generatedInfillChunks.has(key)) {
-    generatedInfillChunks.add(key);
+  const pickDistrictBuilding = (
+    bx: number,
+    bz: number,
+    seed: number,
+    pass: 1 | 2 | 3 | 4
+  ): { w: number; d: number; h: number; styleIdx: number } => {
+    const zone = getDistrictVisualZone(bx, bz);
+    const base = DISTRICT_ZONE_STYLE_BASE[zone];
+    let variant = (seed + pass * 3 + Math.abs(Math.floor(bx * 0.13 + bz * 0.17))) % 4;
+    if (base + variant === lastStyleIdx) {
+      variant = (variant + 1) % 4;
+    }
 
-    // Dense Continuous District-Aware 4-Pass Ankara Urban Block Fill (apartments, complexes, residences, detached houses & shops!)
-    const x0 = cx * CHUNK_SIZE;
-    const z0 = cz * CHUNK_SIZE;
-    const chunkZone = getDistrictVisualZone(x0 + CHUNK_SIZE * 0.5, z0 + CHUNK_SIZE * 0.5);
-    // Preserve spacious open landscape at Esenboğa & working yards in OSTİM; dense lived-in streets in core Ankara!
-    const maxInfill = chunkZone === 'esenboga' ? 96 : chunkZone === 'ostim' ? 215 : 375;
-    let added = 0;
-    let lastStyleIdx = -1;
-
-    const pickDistrictBuilding = (
-      bx: number,
-      bz: number,
-      seed: number,
-      pass: 1 | 2 | 3 | 4
-    ): { w: number; d: number; h: number; styleIdx: number } => {
-      const zone = getDistrictVisualZone(bx, bz);
-      const base = DISTRICT_ZONE_STYLE_BASE[zone];
-      let variant = (seed + pass * 3 + Math.abs(Math.floor(bx * 0.13 + bz * 0.17))) % 4;
-      if (base + variant === lastStyleIdx) {
-        variant = (variant + 1) % 4;
-      }
-
-      if (zone === 'kizilay') {
-        if (pass === 4) {
-          // Small commercial street shop, café or kiosk filling leftover urban lots
-          const styleIdx = base + (variant % 3);
-          lastStyleIdx = styleIdx;
-          return { w: 4.5 + (seed % 3) * 0.8, d: 4.3 + ((seed >> 2) % 2) * 0.75, h: 5.4 + (seed % 4) * 1.15, styleIdx };
-        }
-        // Mix of tall glass Office Towers (slot 3), commercial iş hanı, and vibrant shopping blocks!
-        const isOfficeTower = (pass === 1 || pass === 3) && seed % 4 === 0;
-        const styleIdx = isOfficeTower ? base + 3 : base + (variant % 3);
-        lastStyleIdx = styleIdx;
-        if (isOfficeTower) {
-          return {
-            w: 8.6 + (seed % 3) * 1.5,
-            d: 7.6 + ((seed >> 2) % 3) * 1.35,
-            h: 21.5 + (seed % 5) * 2.2,
-            styleIdx,
-          };
-        }
-        const w = (pass === 2 ? 5.8 : 7.4) + (seed % 4) * 1.25;
-        const d = (pass === 2 ? 5.4 : 6.5) + ((seed >> 2) % 3) * 1.1;
-        const h = (pass === 2 ? 10.4 : 13.5) + (seed % 5) * 1.6;
-        return { w, d, h: Math.min(21.0, h), styleIdx };
-      }
-      if (zone === 'ulus') {
-        // Historic Ulus / Hamamönü houses, old Ankara apartments & traditional corner shops
-        const styleIdx = base + variant;
-        lastStyleIdx = styleIdx;
-        if (pass === 4) {
-          return { w: 4.4 + (seed % 3) * 0.75, d: 4.3 + ((seed >> 2) % 2) * 0.7, h: 5.0 + (seed % 3) * 0.95, styleIdx };
-        }
-        const isOldDetached = pass === 2 && seed % 3 === 0;
-        const w = (isOldDetached ? 4.9 : pass === 2 ? 5.3 : 6.2) + (seed % 3) * 1.05;
-        const d = (isOldDetached ? 4.6 : pass === 2 ? 4.9 : 5.6) + ((seed >> 2) % 3) * 0.95;
-        const h = (isOldDetached ? 5.8 : pass === 2 ? 7.2 : 8.6) + (seed % 4) * 1.2;
-        return { w, d, h: Math.min(13.2, h), styleIdx };
-      }
-      if (zone === 'cankaya') {
-        if (pass === 4) {
-          // Boutique garden villa / detached house or corner café
-          const styleIdx = base + (variant % 3);
-          lastStyleIdx = styleIdx;
-          return { w: 4.9 + (seed % 3) * 0.85, d: 4.6 + ((seed >> 2) % 2) * 0.8, h: 5.8 + (seed % 3) * 1.15, styleIdx };
-        }
-        // Signature Çankaya skyline: Modern High-Rise Residences (slot 3), site complexes & detached villas!
-        const isHighRiseRes = (pass === 1 || pass === 3) && seed % 3 === 0;
-        if (isHighRiseRes) {
-          const styleIdx = base + 3;
-          lastStyleIdx = styleIdx;
-          return {
-            w: 8.4 + (seed % 4) * 1.45,
-            d: 7.4 + ((seed >> 2) % 3) * 1.3,
-            h: 21.0 + (seed % 5) * 2.4,
-            styleIdx,
-          };
-        }
+    if (zone === 'kizilay') {
+      if (pass === 4) {
+        // Small commercial street shop, café or kiosk filling leftover urban lots
         const styleIdx = base + (variant % 3);
         lastStyleIdx = styleIdx;
-        const isDetachedVilla = (pass === 2 || pass === 3) && seed % 4 === 1;
-        const w = (isDetachedVilla ? 5.8 : 7.4) + (seed % 4) * 1.2;
-        const d = (isDetachedVilla ? 5.4 : 6.6) + ((seed >> 2) % 3) * 1.1;
-        const h = isDetachedVilla ? 6.8 + (seed % 3) * 1.1 : 11.4 + (seed % 5) * 1.7;
-        return { w, d, h: Math.min(19.6, h), styleIdx };
+        return { w: 4.5 + (seed % 3) * 0.8, d: 4.3 + ((seed >> 2) % 2) * 0.75, h: 5.4 + (seed % 4) * 1.15, styleIdx };
       }
-      if (zone === 'dikmen') {
-        // Dense hillside Dikmen residential complexes, ordinary apartments, detached houses & neighborhood shops
-        const styleIdx = base + variant;
-        lastStyleIdx = styleIdx;
-        if (pass === 4) {
-          return { w: 4.6 + (seed % 3) * 0.8, d: 4.4 + ((seed >> 2) % 2) * 0.75, h: 5.2 + (seed % 3) * 1.05, styleIdx };
-        }
-        const isComplex = pass === 3 && seed % 3 === 0;
-        const isDetached = pass === 2 && seed % 4 === 2;
-        const w = (isComplex ? 8.1 : isDetached ? 5.2 : pass === 2 ? 5.7 : 6.8) + (seed % 4) * 1.1;
-        const d = (isComplex ? 7.0 : isDetached ? 4.9 : pass === 2 ? 5.2 : 6.0) + ((seed >> 2) % 3) * 1.0;
-        const h = (isComplex ? 14.8 : isDetached ? 6.0 : pass === 2 ? 7.8 : 9.8) + (seed % 5) * 1.45;
-        return { w, d, h: Math.min(20.0, h), styleIdx };
+      // Mix of tall glass Office Towers (slot 3), commercial iş hanı, and vibrant shopping blocks!
+      const isOfficeTower = (pass === 1 || pass === 3) && seed % 4 === 0;
+      const styleIdx = isOfficeTower ? base + 3 : base + (variant % 3);
+      lastStyleIdx = styleIdx;
+      if (isOfficeTower) {
+        return {
+          w: 8.6 + (seed % 3) * 1.5,
+          d: 7.6 + ((seed >> 2) % 3) * 1.35,
+          h: 21.5 + (seed % 5) * 2.2,
+          styleIdx,
+        };
       }
-      if (zone === 'ostim') {
-        // Wide low-rise industrial workshops, auto-repair hangars, warehouses & logistics plazas
-        const styleIdx = base + variant;
-        lastStyleIdx = styleIdx;
-        const w = (pass === 4 ? 5.6 : pass === 2 ? 7.6 : 9.2) + (seed % 4) * 1.35;
-        const d = (pass === 4 ? 5.2 : pass === 2 ? 6.4 : 7.4) + ((seed >> 2) % 3) * 1.25;
-        const h = (variant === 3 ? 8.8 : 6.2) + (seed % 4) * 1.25;
-        return { w, d, h: Math.min(12.6, h), styleIdx };
-      }
-      // Esenboğa: airport hotels & modern aviation halls with spacious yards
+      const w = (pass === 2 ? 5.8 : 7.4) + (seed % 4) * 1.25;
+      const d = (pass === 2 ? 5.4 : 6.5) + ((seed >> 2) % 3) * 1.1;
+      const h = (pass === 2 ? 10.4 : 13.5) + (seed % 5) * 1.6;
+      return { w, d, h: Math.min(21.0, h), styleIdx };
+    }
+    if (zone === 'ulus') {
+      // Historic Ulus / Hamamönü houses, old Ankara apartments & traditional corner shops
       const styleIdx = base + variant;
       lastStyleIdx = styleIdx;
-      const w = 8.4 + (seed % 4) * 1.4;
-      const d = 7.2 + ((seed >> 2) % 3) * 1.2;
-      const h = (variant === 3 ? 13.5 : 8.8) + (seed % 4) * 1.8;
-      return { w, d, h: Math.min(19.0, h), styleIdx };
-    };
-
-    // Pass 1: Continuous streetfront row along BOTH sides of urban avenues (dense authentic Ankara rhythm!)
-    for (let i = 0; i < ch.edges.length && added < maxInfill; i++) {
-      const e = ch.edges[i];
-      if (e.length < 8.5 || e.clsCode >= 5) continue;
-      const nx = Math.cos(e.angle);
-      const nz = -Math.sin(e.angle);
-      const rot = Math.atan2(e.bz - e.az, e.bx - e.ax);
-      const edgeZone = getDistrictVisualZone(e.mx, e.mz);
-      const spacing = edgeZone === 'esenboga' ? 19.0 : edgeZone === 'ostim' ? 12.6 : 8.2;
-      const count = Math.min(13, Math.max(1, Math.floor(e.length / spacing)));
-      for (let s = 0; s < count && added < maxInfill; s++) {
-        const frac = (s + 0.5) / count;
-        const px = e.ax + (e.bx - e.ax) * frac;
-        const pz = e.az + (e.bz - e.az) * frac;
-        for (const side of [-1, 1]) {
-          if (added >= maxInfill) break;
-          const seed = Math.abs(Math.round(px * 13 + pz * 19 + side * 7 + s * 31));
-          const spec = pickDistrictBuilding(px, pz, seed, 1);
-          const setback = edgeZone === 'esenboga' ? 4.6 : edgeZone === 'ostim' ? 3.2 : 2.65;
-          const offset = e.width * 0.5 + spec.d * 0.5 + setback;
-          const bx = px + nx * side * offset;
-          const bz = pz + nz * side * offset;
-          if (!canPlaceInfillBuilding(bx, bz, spec.w, spec.d, rot, 2.45)) continue;
-
-          const b: WorldBuilding = {
-            x: Number(bx.toFixed(1)),
-            z: Number(bz.toFixed(1)),
-            w: Number(spec.w.toFixed(1)),
-            d: Number(spec.d.toFixed(1)),
-            h: Number(spec.h.toFixed(1)),
-            rot,
-            styleIdx: spec.styleIdx,
-            isOsm: false,
-          };
-          ch.infillBuildings.push(b);
-          registerBuildingSpatial(b);
-          added++;
-        }
+      if (pass === 4) {
+        return { w: 4.4 + (seed % 3) * 0.75, d: 4.3 + ((seed >> 2) % 2) * 0.7, h: 5.0 + (seed % 3) * 0.95, styleIdx };
       }
+      const isOldDetached = pass === 2 && seed % 3 === 0;
+      const w = (isOldDetached ? 4.9 : pass === 2 ? 5.3 : 6.2) + (seed % 3) * 1.05;
+      const d = (isOldDetached ? 4.6 : pass === 2 ? 4.9 : 5.6) + ((seed >> 2) % 3) * 0.95;
+      const h = (isOldDetached ? 5.8 : pass === 2 ? 7.2 : 8.6) + (seed % 4) * 1.2;
+      return { w, d, h: Math.min(13.2, h), styleIdx };
     }
+    if (zone === 'cankaya') {
+      if (pass === 4) {
+        // Boutique garden villa / detached house or corner café
+        const styleIdx = base + (variant % 3);
+        lastStyleIdx = styleIdx;
+        return { w: 4.9 + (seed % 3) * 0.85, d: 4.6 + ((seed >> 2) % 2) * 0.8, h: 5.8 + (seed % 3) * 1.15, styleIdx };
+      }
+      // Signature Çankaya skyline: Modern High-Rise Residences (slot 3), site complexes & detached villas!
+      const isHighRiseRes = (pass === 1 || pass === 3) && seed % 3 === 0;
+      if (isHighRiseRes) {
+        const styleIdx = base + 3;
+        lastStyleIdx = styleIdx;
+        return {
+          w: 8.4 + (seed % 4) * 1.45,
+          d: 7.4 + ((seed >> 2) % 3) * 1.3,
+          h: 21.0 + (seed % 5) * 2.4,
+          styleIdx,
+        };
+      }
+      const styleIdx = base + (variant % 3);
+      lastStyleIdx = styleIdx;
+      const isDetachedVilla = (pass === 2 || pass === 3) && seed % 4 === 1;
+      const w = (isDetachedVilla ? 5.8 : 7.4) + (seed % 4) * 1.2;
+      const d = (isDetachedVilla ? 5.4 : 6.6) + ((seed >> 2) % 3) * 1.1;
+      const h = isDetachedVilla ? 6.8 + (seed % 3) * 1.1 : 11.4 + (seed % 5) * 1.7;
+      return { w, d, h: Math.min(19.6, h), styleIdx };
+    }
+    if (zone === 'dikmen') {
+      // Dense hillside Dikmen residential complexes, ordinary apartments, detached houses & neighborhood shops
+      const styleIdx = base + variant;
+      lastStyleIdx = styleIdx;
+      if (pass === 4) {
+        return { w: 4.6 + (seed % 3) * 0.8, d: 4.4 + ((seed >> 2) % 2) * 0.75, h: 5.2 + (seed % 3) * 1.05, styleIdx };
+      }
+      const isComplex = pass === 3 && seed % 3 === 0;
+      const isDetached = pass === 2 && seed % 4 === 2;
+      const w = (isComplex ? 8.1 : isDetached ? 5.2 : pass === 2 ? 5.7 : 6.8) + (seed % 4) * 1.1;
+      const d = (isComplex ? 7.0 : isDetached ? 4.9 : pass === 2 ? 5.2 : 6.0) + ((seed >> 2) % 3) * 1.0;
+      const h = (isComplex ? 14.8 : isDetached ? 6.0 : pass === 2 ? 7.8 : 9.8) + (seed % 5) * 1.45;
+      return { w, d, h: Math.min(20.0, h), styleIdx };
+    }
+    if (zone === 'ostim') {
+      // Wide low-rise industrial workshops, auto-repair hangars, warehouses & logistics plazas
+      const styleIdx = base + variant;
+      lastStyleIdx = styleIdx;
+      const w = (pass === 4 ? 5.6 : pass === 2 ? 7.6 : 9.2) + (seed % 4) * 1.35;
+      const d = (pass === 4 ? 5.2 : pass === 2 ? 6.4 : 7.4) + ((seed >> 2) % 3) * 1.25;
+      const h = (variant === 3 ? 8.8 : 6.2) + (seed % 4) * 1.25;
+      return { w, d, h: Math.min(12.6, h), styleIdx };
+    }
+    // Esenboğa: airport hotels & modern aviation halls with spacious yards
+    const styleIdx = base + variant;
+    lastStyleIdx = styleIdx;
+    const w = 8.4 + (seed % 4) * 1.4;
+    const d = 7.2 + ((seed >> 2) % 3) * 1.2;
+    const h = (variant === 3 ? 13.5 : 8.8) + (seed % 4) * 1.8;
+    return { w, d, h: Math.min(19.0, h), styleIdx };
+  };
 
-    // Pass 2: Streetfront gap-closer row (corner shops, detached houses, historic houses & neighborhood bakeries!)
-    for (let i = 0; i < ch.edges.length && added < maxInfill; i++) {
-      const e = ch.edges[i];
-      if (e.length < 9.5 || e.clsCode >= 5) continue;
-      const edgeZone = getDistrictVisualZone(e.mx, e.mz);
-      if (edgeZone === 'esenboga') continue; // Preserve open airport approaches
-      const nx = Math.cos(e.angle);
-      const nz = -Math.sin(e.angle);
-      const rot = Math.atan2(e.bz - e.az, e.bx - e.ax);
-      for (const frac of [0.14, 0.38, 0.62, 0.86]) {
+  // Pass 1: Continuous streetfront row along BOTH sides of urban avenues (dense authentic Ankara rhythm!)
+  for (let i = 0; i < ch.edges.length && added < maxInfill; i++) {
+    if (i % 6 === 5) yield;
+    const e = ch.edges[i];
+    if (e.length < 8.5 || e.clsCode >= 5) continue;
+    const nx = Math.cos(e.angle);
+    const nz = -Math.sin(e.angle);
+    const rot = Math.atan2(e.bz - e.az, e.bx - e.ax);
+    const edgeZone = getDistrictVisualZone(e.mx, e.mz);
+    const spacing = edgeZone === 'esenboga' ? 19.0 : edgeZone === 'ostim' ? 12.6 : 8.2;
+    const count = Math.min(13, Math.max(1, Math.floor(e.length / spacing)));
+    for (let s = 0; s < count && added < maxInfill; s++) {
+      const frac = (s + 0.5) / count;
+      const px = e.ax + (e.bx - e.ax) * frac;
+      const pz = e.az + (e.bz - e.az) * frac;
+      for (const side of [-1, 1]) {
         if (added >= maxInfill) break;
-        const px = e.ax + (e.bx - e.ax) * frac;
-        const pz = e.az + (e.bz - e.az) * frac;
-        for (const side of [-1, 1]) {
-          if (added >= maxInfill) break;
-          const seed = Math.abs(Math.round(px * 23 + pz * 11 + side * 17));
-          const spec = pickDistrictBuilding(px, pz, seed, 2);
-          const offset = e.width * 0.5 + spec.d * 0.5 + 2.6;
-          const bx = px + nx * side * offset;
-          const bz = pz + nz * side * offset;
-          if (!canPlaceInfillBuilding(bx, bz, spec.w, spec.d, rot, 2.45)) continue;
+        const seed = Math.abs(Math.round(px * 13 + pz * 19 + side * 7 + s * 31));
+        const spec = pickDistrictBuilding(px, pz, seed, 1);
+        const setback = edgeZone === 'esenboga' ? 4.6 : edgeZone === 'ostim' ? 3.2 : 2.65;
+        const offset = e.width * 0.5 + spec.d * 0.5 + setback;
+        const bx = px + nx * side * offset;
+        const bz = pz + nz * side * offset;
+        if (!canPlaceInfillBuilding(bx, bz, spec.w, spec.d, rot, 2.45)) continue;
 
-          const b: WorldBuilding = {
-            x: Number(bx.toFixed(1)),
-            z: Number(bz.toFixed(1)),
-            w: Number(spec.w.toFixed(1)),
-            d: Number(spec.d.toFixed(1)),
-            h: Number(spec.h.toFixed(1)),
-            rot,
-            styleIdx: spec.styleIdx,
-            isOsm: false,
-          };
-          ch.infillBuildings.push(b);
-          registerBuildingSpatial(b);
-          added++;
-        }
-      }
-    }
-
-    // Pass 3: Dense interior urban blocks & residential complexes ("site" courtyards — skipped in open Esenboğa!)
-    if (ch.edges.length >= 1 && added < maxInfill && chunkZone !== 'esenboga') {
-      const gridStep = chunkZone === 'ostim' ? 13.6 : 10.6;
-      for (let gx = x0 + 6; gx < x0 + CHUNK_SIZE - 6 && added < maxInfill; gx += gridStep) {
-        for (let gz = z0 + 6; gz < z0 + CHUNK_SIZE - 6 && added < maxInfill; gz += gridStep) {
-          const seed = Math.abs(Math.round(gx * 17 + gz * 29));
-          const jx = gx + ((seed % 5) - 2) * 0.85;
-          const jz = gz + (((seed >> 2) % 5) - 2) * 0.85;
-          const nearSeg = getNearestRoadSegment(jx, jz);
-          if (nearSeg.dist > 118) continue;
-          const spec = pickDistrictBuilding(jx, jz, seed, 3);
-          const rot = Math.atan2(nearSeg.edge.bz - nearSeg.edge.az, nearSeg.edge.bx - nearSeg.edge.ax);
-          if (!canPlaceInfillBuilding(jx, jz, spec.w, spec.d, rot, 2.45)) continue;
-
-          const b: WorldBuilding = {
-            x: Number(jx.toFixed(1)),
-            z: Number(jz.toFixed(1)),
-            w: Number(spec.w.toFixed(1)),
-            d: Number(spec.d.toFixed(1)),
-            h: Number(spec.h.toFixed(1)),
-            rot,
-            styleIdx: spec.styleIdx,
-            isOsm: false,
-          };
-          ch.infillBuildings.push(b);
-          registerBuildingSpatial(b);
-          added++;
-        }
-      }
-    }
-
-    // Pass 4: Compact small corner shops, detached houses & pocket courtyard gardens filling remaining lots
-    if (ch.edges.length >= 1 && added < maxInfill && chunkZone !== 'esenboga') {
-      const pocketStep = 11.4;
-      for (let gx = x0 + 10; gx < x0 + CHUNK_SIZE - 8 && added < maxInfill; gx += pocketStep) {
-        for (let gz = z0 + 10; gz < z0 + CHUNK_SIZE - 8 && added < maxInfill; gz += pocketStep) {
-          const seed = Math.abs(Math.round(gx * 31 + gz * 13));
-          const nearSeg = getNearestRoadSegment(gx, gz);
-          if (nearSeg.dist > 88) continue;
-          const rot = Math.atan2(nearSeg.edge.bz - nearSeg.edge.az, nearSeg.edge.bx - nearSeg.edge.ax);
-          if (seed % 4 !== 0) {
-            const spec = pickDistrictBuilding(gx, gz, seed, 4);
-            if (canPlaceInfillBuilding(gx, gz, spec.w, spec.d, rot, 2.45)) {
-              const b: WorldBuilding = {
-                x: Number(gx.toFixed(1)),
-                z: Number(gz.toFixed(1)),
-                w: Number(spec.w.toFixed(1)),
-                d: Number(spec.d.toFixed(1)),
-                h: Number(spec.h.toFixed(1)),
-                rot,
-                styleIdx: spec.styleIdx,
-                isOsm: false,
-              };
-              ch.infillBuildings.push(b);
-              registerBuildingSpatial(b);
-              added++;
-            }
-          } else if (canPlaceStreetProp(gx, gz, 2.6)) {
-            // Cozy courtyard garden tree or cypress between residential blocks!
-            ch.streetProps.push({
-              x: Number(gx.toFixed(1)),
-              z: Number(gz.toFixed(1)),
-              kind: seed % 2 === 0 ? 'tree' : 'cypress',
-              rot: 0,
-              scale: 0.92 + (seed % 3) * 0.14,
-              variant: seed % 3,
-            });
-          }
-        }
-      }
-    }
-
-    // B) District-specific instanced boulevard trees, cypresses, historic/modern lamps, billboards, café parasols & industrial crates!
-    const propCells = new Set<string>();
-    let propCount = 0;
-    const maxProps = 115;
-    for (let i = 0; i < ch.edges.length && propCount < maxProps; i++) {
-      const e = ch.edges[i];
-      if (e.length < 13 || e.clsCode >= 5) continue;
-      const nx = Math.cos(e.angle);
-      const nz = -Math.sin(e.angle);
-      const propSteps = Math.min(5, Math.max(1, Math.floor(e.length / 19)));
-      for (let s = 0; s < propSteps && propCount < maxProps; s++) {
-        const frac = (s + 0.5) / propSteps;
-        if (frac * e.length < 6.5 || (1 - frac) * e.length < 6.5) continue;
-        const px = e.ax + (e.bx - e.ax) * frac;
-        const pz = e.az + (e.bz - e.az) * frac;
-        const side = (i + s) % 2 === 0 ? 1 : -1;
-        const hash = Math.abs(Math.round(px * 17 + pz * 29 + side * 7));
-        const pZone = getDistrictVisualZone(px, pz);
-
-        let kind: StreetProp['kind'] = 'tree';
-        if (pZone === 'kizilay') {
-          if (e.clsCode >= 2 && hash % 7 === 0) kind = 'billboard';
-          else if (e.clsCode >= 2 && hash % 11 === 0) kind = 'bus_stop';
-          else if (hash % 3 === 0) kind = 'lamp';
-          else if (hash % 6 === 1) kind = 'bench';
-          else kind = 'tree';
-        } else if (pZone === 'ulus') {
-          if (hash % 3 === 0) kind = 'historic_lamp';
-          else if (hash % 6 === 1) kind = 'bench';
-          else if (hash % 9 === 2) kind = 'cypress';
-          else kind = 'tree';
-        } else if (pZone === 'cankaya') {
-          if (hash % 6 === 0) kind = 'cafe_umbrella';
-          else if (hash % 4 === 1) kind = 'cypress';
-          else if (hash % 3 === 0) kind = 'lamp';
-          else if (hash % 8 === 2) kind = 'bench';
-          else kind = 'tree';
-        } else if (pZone === 'dikmen') {
-          if (hash % 4 === 0) kind = 'cypress';
-          else if (hash % 3 === 1) kind = 'lamp';
-          else if (hash % 7 === 2) kind = 'bench';
-          else kind = 'tree';
-        } else if (pZone === 'ostim') {
-          if (hash % 3 === 0) kind = 'industrial_crate';
-          else if (hash % 3 === 1) kind = 'lamp';
-          else kind = 'billboard';
-        } else {
-          // Esenboğa open landscaped boulevard
-          if (hash % 3 === 0) kind = 'lamp';
-          else if (hash % 2 === 0) kind = 'cypress';
-          else kind = 'tree';
-        }
-
-        // Strict sidewalk clearance: NEVER spawn inside drivable road lanes!
-        const isLargeProp = kind === 'bus_stop' || kind === 'billboard' || kind === 'cafe_umbrella';
-        const offset = e.width * 0.5 + (isLargeProp ? 2.3 : 2.0);
-        const minRoadClear = isLargeProp ? 1.85 : 1.5;
-        let sx = px + nx * side * offset;
-        let sz = pz + nz * side * offset;
-        let placedSide = side;
-        if (!canPlaceStreetProp(sx, sz, minRoadClear)) {
-          placedSide = -side;
-          sx = px + nx * placedSide * offset;
-          sz = pz + nz * placedSide * offset;
-          if (!canPlaceStreetProp(sx, sz, minRoadClear)) continue;
-        }
-        const cell = `${Math.floor(sx / 12.5)},${Math.floor(sz / 12.5)}`;
-        if (propCells.has(cell)) continue;
-        propCells.add(cell);
-
-        ch.streetProps.push({
-          kind,
-          x: Number(sx.toFixed(1)),
-          z: Number(sz.toFixed(1)),
-          rot: e.angle + (placedSide > 0 ? Math.PI / 2 : -Math.PI / 2),
-          scale: 0.85 + (hash % 4) * 0.12,
-          variant: hash % 3,
-        });
-        propCount++;
+        const b: WorldBuilding = {
+          x: Number(bx.toFixed(1)),
+          z: Number(bz.toFixed(1)),
+          w: Number(spec.w.toFixed(1)),
+          d: Number(spec.d.toFixed(1)),
+          h: Number(spec.h.toFixed(1)),
+          rot,
+          styleIdx: spec.styleIdx,
+          isOsm: false,
+        };
+        ch.infillBuildings.push(b);
+        registerBuildingSpatial(b);
+        added++;
       }
     }
   }
 
+  // Pass 2: Streetfront gap-closer row (corner shops, detached houses, historic houses & neighborhood bakeries!)
+  for (let i = 0; i < ch.edges.length && added < maxInfill; i++) {
+    if (i % 6 === 5) yield;
+    const e = ch.edges[i];
+    if (e.length < 9.5 || e.clsCode >= 5) continue;
+    const edgeZone = getDistrictVisualZone(e.mx, e.mz);
+    if (edgeZone === 'esenboga') continue; // Preserve open airport approaches
+    const nx = Math.cos(e.angle);
+    const nz = -Math.sin(e.angle);
+    const rot = Math.atan2(e.bz - e.az, e.bx - e.ax);
+    for (const frac of [0.14, 0.38, 0.62, 0.86]) {
+      if (added >= maxInfill) break;
+      const px = e.ax + (e.bx - e.ax) * frac;
+      const pz = e.az + (e.bz - e.az) * frac;
+      for (const side of [-1, 1]) {
+        if (added >= maxInfill) break;
+        const seed = Math.abs(Math.round(px * 23 + pz * 11 + side * 17));
+        const spec = pickDistrictBuilding(px, pz, seed, 2);
+        const offset = e.width * 0.5 + spec.d * 0.5 + 2.6;
+        const bx = px + nx * side * offset;
+        const bz = pz + nz * side * offset;
+        if (!canPlaceInfillBuilding(bx, bz, spec.w, spec.d, rot, 2.45)) continue;
+
+        const b: WorldBuilding = {
+          x: Number(bx.toFixed(1)),
+          z: Number(bz.toFixed(1)),
+          w: Number(spec.w.toFixed(1)),
+          d: Number(spec.d.toFixed(1)),
+          h: Number(spec.h.toFixed(1)),
+          rot,
+          styleIdx: spec.styleIdx,
+          isOsm: false,
+        };
+        ch.infillBuildings.push(b);
+        registerBuildingSpatial(b);
+        added++;
+      }
+    }
+  }
+
+  // Pass 3: Dense interior urban blocks & residential complexes ("site" courtyards — skipped in open Esenboğa!)
+  if (ch.edges.length >= 1 && added < maxInfill && chunkZone !== 'esenboga') {
+    const gridStep = chunkZone === 'ostim' ? 13.6 : 10.6;
+    for (let gx = x0 + 6; gx < x0 + CHUNK_SIZE - 6 && added < maxInfill; gx += gridStep) {
+      yield;
+      for (let gz = z0 + 6; gz < z0 + CHUNK_SIZE - 6 && added < maxInfill; gz += gridStep) {
+        const seed = Math.abs(Math.round(gx * 17 + gz * 29));
+        const jx = gx + ((seed % 5) - 2) * 0.85;
+        const jz = gz + (((seed >> 2) % 5) - 2) * 0.85;
+        const nearSeg = getNearestRoadSegment(jx, jz);
+        if (nearSeg.dist > 118) continue;
+        const spec = pickDistrictBuilding(jx, jz, seed, 3);
+        const rot = Math.atan2(nearSeg.edge.bz - nearSeg.edge.az, nearSeg.edge.bx - nearSeg.edge.ax);
+        if (!canPlaceInfillBuilding(jx, jz, spec.w, spec.d, rot, 2.45)) continue;
+
+        const b: WorldBuilding = {
+          x: Number(jx.toFixed(1)),
+          z: Number(jz.toFixed(1)),
+          w: Number(spec.w.toFixed(1)),
+          d: Number(spec.d.toFixed(1)),
+          h: Number(spec.h.toFixed(1)),
+          rot,
+          styleIdx: spec.styleIdx,
+          isOsm: false,
+        };
+        ch.infillBuildings.push(b);
+        registerBuildingSpatial(b);
+        added++;
+      }
+    }
+  }
+
+  // Pass 4: Compact small corner shops, detached houses & pocket courtyard gardens filling remaining lots
+  if (ch.edges.length >= 1 && added < maxInfill && chunkZone !== 'esenboga') {
+    const pocketStep = 11.4;
+    for (let gx = x0 + 10; gx < x0 + CHUNK_SIZE - 8 && added < maxInfill; gx += pocketStep) {
+      yield;
+      for (let gz = z0 + 10; gz < z0 + CHUNK_SIZE - 8 && added < maxInfill; gz += pocketStep) {
+        const seed = Math.abs(Math.round(gx * 31 + gz * 13));
+        const nearSeg = getNearestRoadSegment(gx, gz);
+        if (nearSeg.dist > 88) continue;
+        const rot = Math.atan2(nearSeg.edge.bz - nearSeg.edge.az, nearSeg.edge.bx - nearSeg.edge.ax);
+        if (seed % 4 !== 0) {
+          const spec = pickDistrictBuilding(gx, gz, seed, 4);
+          if (canPlaceInfillBuilding(gx, gz, spec.w, spec.d, rot, 2.45)) {
+            const b: WorldBuilding = {
+              x: Number(gx.toFixed(1)),
+              z: Number(gz.toFixed(1)),
+              w: Number(spec.w.toFixed(1)),
+              d: Number(spec.d.toFixed(1)),
+              h: Number(spec.h.toFixed(1)),
+              rot,
+              styleIdx: spec.styleIdx,
+              isOsm: false,
+            };
+            ch.infillBuildings.push(b);
+            registerBuildingSpatial(b);
+            added++;
+          }
+        } else if (canPlaceStreetProp(gx, gz, 2.6)) {
+          // Cozy courtyard garden tree or cypress between residential blocks!
+          ch.streetProps.push({
+            x: Number(gx.toFixed(1)),
+            z: Number(gz.toFixed(1)),
+            kind: seed % 2 === 0 ? 'tree' : 'cypress',
+            rot: 0,
+            scale: 0.92 + (seed % 3) * 0.14,
+            variant: seed % 3,
+          });
+        }
+      }
+    }
+  }
+
+  // B) District-specific instanced boulevard trees, cypresses, historic/modern lamps, billboards, café parasols & industrial crates!
+  const propCells = new Set<string>();
+  let propCount = 0;
+  const maxProps = 115;
+  for (let i = 0; i < ch.edges.length && propCount < maxProps; i++) {
+    if (i % 6 === 5) yield;
+    const e = ch.edges[i];
+    if (e.length < 13 || e.clsCode >= 5) continue;
+    const nx = Math.cos(e.angle);
+    const nz = -Math.sin(e.angle);
+    const propSteps = Math.min(5, Math.max(1, Math.floor(e.length / 19)));
+    for (let s = 0; s < propSteps && propCount < maxProps; s++) {
+      const frac = (s + 0.5) / propSteps;
+      if (frac * e.length < 6.5 || (1 - frac) * e.length < 6.5) continue;
+      const px = e.ax + (e.bx - e.ax) * frac;
+      const pz = e.az + (e.bz - e.az) * frac;
+      const side = (i + s) % 2 === 0 ? 1 : -1;
+      const hash = Math.abs(Math.round(px * 17 + pz * 29 + side * 7));
+      const pZone = getDistrictVisualZone(px, pz);
+
+      let kind: StreetProp['kind'] = 'tree';
+      if (pZone === 'kizilay') {
+        if (e.clsCode >= 2 && hash % 7 === 0) kind = 'billboard';
+        else if (e.clsCode >= 2 && hash % 11 === 0) kind = 'bus_stop';
+        else if (hash % 3 === 0) kind = 'lamp';
+        else if (hash % 6 === 1) kind = 'bench';
+        else kind = 'tree';
+      } else if (pZone === 'ulus') {
+        if (hash % 3 === 0) kind = 'historic_lamp';
+        else if (hash % 6 === 1) kind = 'bench';
+        else if (hash % 9 === 2) kind = 'cypress';
+        else kind = 'tree';
+      } else if (pZone === 'cankaya') {
+        if (hash % 6 === 0) kind = 'cafe_umbrella';
+        else if (hash % 4 === 1) kind = 'cypress';
+        else if (hash % 3 === 0) kind = 'lamp';
+        else if (hash % 8 === 2) kind = 'bench';
+        else kind = 'tree';
+      } else if (pZone === 'dikmen') {
+        if (hash % 4 === 0) kind = 'cypress';
+        else if (hash % 3 === 1) kind = 'lamp';
+        else if (hash % 7 === 2) kind = 'bench';
+        else kind = 'tree';
+      } else if (pZone === 'ostim') {
+        if (hash % 3 === 0) kind = 'industrial_crate';
+        else if (hash % 3 === 1) kind = 'lamp';
+        else kind = 'billboard';
+      } else {
+        // Esenboğa open landscaped boulevard
+        if (hash % 3 === 0) kind = 'lamp';
+        else if (hash % 2 === 0) kind = 'cypress';
+        else kind = 'tree';
+      }
+
+      // Strict sidewalk clearance: NEVER spawn inside drivable road lanes!
+      const isLargeProp = kind === 'bus_stop' || kind === 'billboard' || kind === 'cafe_umbrella';
+      const offset = e.width * 0.5 + (isLargeProp ? 2.3 : 2.0);
+      const minRoadClear = isLargeProp ? 1.85 : 1.5;
+      let sx = px + nx * side * offset;
+      let sz = pz + nz * side * offset;
+      let placedSide = side;
+      if (!canPlaceStreetProp(sx, sz, minRoadClear)) {
+        placedSide = -side;
+        sx = px + nx * placedSide * offset;
+        sz = pz + nz * placedSide * offset;
+        if (!canPlaceStreetProp(sx, sz, minRoadClear)) continue;
+      }
+      const cell = `${Math.floor(sx / 12.5)},${Math.floor(sz / 12.5)}`;
+      if (propCells.has(cell)) continue;
+      propCells.add(cell);
+
+      ch.streetProps.push({
+        kind,
+        x: Number(sx.toFixed(1)),
+        z: Number(sz.toFixed(1)),
+        rot: e.angle + (placedSide > 0 ? Math.PI / 2 : -Math.PI / 2),
+        scale: 0.85 + (hash % 4) * 0.12,
+        variant: hash % 3,
+      });
+      propCount++;
+    }
+  }
+}
+
+const infillInProgress = new Map<string, Generator<void>>();
+
+/** Fills a tile's city blocks in small steps. Several callers may share one unfinished tile. */
+export function* chunkDataSteps(cx: number, cz: number): Generator<void, ChunkData | null> {
+  const key = `${cx},${cz}`;
+  const ch = chunkMap.get(key);
+  if (!ch) return null;
+  while (!generatedInfillChunks.has(key)) {
+    let steps = infillInProgress.get(key);
+    if (!steps) {
+      steps = fillChunk(ch, cx, cz);
+      infillInProgress.set(key, steps);
+    }
+    if (steps.next().done) {
+      generatedInfillChunks.add(key);
+      infillInProgress.delete(key);
+    } else {
+      yield;
+    }
+  }
   return ch;
+}
+
+export function getChunkData(cx: number, cz: number): ChunkData | null {
+  const steps = chunkDataSteps(cx, cz);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
 }
 
 // ==================== STRICT DRIVABLE ROAD-CURB BOUNDARY SYSTEM ====================
@@ -2881,7 +2926,7 @@ export function constrainPointToDrivableRoad(x: number, z: number, carHalfWidth 
 
   for (let dxCell = -1; dxCell <= 1; dxCell++) {
     for (let dzCell = -1; dzCell <= 1; dzCell++) {
-      const list = edgeSpatialGrid.get(`${gx + dxCell},${gz + dzCell}`);
+      const list = edgeSpatialGrid.get(edgeCellKey(gx + dxCell, gz + dzCell));
       if (!list) continue;
       for (let i = 0; i < list.length; i++) {
         const e = list[i];

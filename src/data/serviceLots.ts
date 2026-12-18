@@ -20,6 +20,8 @@ const fuelSolids: Box[] = [
   { x: 0, z: -7.1, width: 11.4, depth: 4.25 },
   { x: 9.2, z: 6.2, width: 2.45, depth: 0.7 },
 ];
+/** Local area around the pumps and under the canopy where a stopped car can refuel, at any angle. */
+export const PUMP_AREA: Box = { x: 0, z: 0.5, width: 15.4, depth: 8.4 };
 const washSolids: Box[] = [
   ...[-3.6, 3.6].map((x) => ({ x, z: -0.8, width: 0.52, depth: 6.3 })),
   { x: -5.6, z: -2.6, width: 2.9, depth: 3.3 },
@@ -82,6 +84,17 @@ export function vehicleInServiceBay(lot: ServiceLot, x: number, z: number, angle
   return cos >= 0.94 &&
     Math.abs(point.x - lot.bay.x) + cos * halfWidth + sin * halfLength <= lot.bay.width / 2 &&
     Math.abs(point.z - lot.bay.z) + sin * halfWidth + cos * halfLength <= lot.bay.depth / 2;
+}
+
+/** Fuel: anywhere in the pump area, with the whole car off the street. Wash and garage: inside the tunnel or building. */
+export function vehicleAtService(lot: ServiceLot, x: number, z: number, angle: number, vehicle: VehicleDef): boolean {
+  if (lot.kind !== 'fuel') return vehicleInServiceBay(lot, x, z, angle, vehicle);
+  const point = serviceLocal(lot, x, z);
+  const heading = angle - (lot.station.rot ?? 0);
+  const { halfWidth, halfLength } = serviceVehicleSize(vehicle);
+  const reach = Math.abs(Math.sin(heading)) * halfWidth + Math.abs(Math.cos(heading)) * halfLength;
+  return point.z + reach <= lot.front + 0.3 &&
+    Math.abs(point.x - PUMP_AREA.x) <= PUMP_AREA.width / 2 && Math.abs(point.z - PUMP_AREA.z) <= PUMP_AREA.depth / 2;
 }
 
 export function hitsServiceStructure(lot: ServiceLot, x: number, z: number, angle: number, vehicle: VehicleDef): boolean {

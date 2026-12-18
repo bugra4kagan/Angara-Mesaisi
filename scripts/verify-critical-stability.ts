@@ -59,7 +59,7 @@ assert.equal(worldDistToKm(0), 0);
 assert.equal(worldDistToKm(300), 1);
 let collisionSamples = 0;
 const locations = [...FUEL_STATIONS, ...CAR_WASHES, ...REPAIR_SHOPS];
-assert.equal(locations.length, 13);
+assert.equal(locations.length, 18);
 for (const station of locations) {
   const x = station.entryX ?? station.x;
   const z = station.entryZ ?? station.z;

@@ -1,5 +1,6 @@
 import { CareerMode, DialogueSession, PortraitFrameId } from '../types/game';
-import { getDriverPortrait, renderComicPortraitHtml } from '../art/portraits';
+import { getDriverPortrait } from '../art/portraits';
+import { mountPortrait } from '../art/portraitCache';
 import { renderPixelIconHtml } from '../art/pixelIcons';
 import { isSpeechRecognitionSupported, MicSession, startTurkishMicInput } from '../systems/dialogueEngine';
 import { sound } from '../systems/audio';
@@ -13,7 +14,6 @@ export class DialogueModal {
   private tensionFillEl: HTMLElement;
   private driverPortraitEl: HTMLElement;
   private speakerPortraitEl: HTMLElement;
-  private speakerTagEl: HTMLElement;
   private chatHistoryEl: HTMLElement;
   private bubbleSpeakerEl: HTMLElement;
   private bubbleTextEl: HTMLElement;
@@ -89,9 +89,7 @@ export class DialogueModal {
     this.speakerPortraitEl = document.createElement('div');
     this.speakerPortraitEl.style.width = '100%';
     this.speakerPortraitEl.style.height = '100%';
-    this.speakerTagEl = document.createElement('span');
-    this.speakerTagEl.className = 'portrait-name-tag';
-    speakerCard.append(this.speakerPortraitEl, this.speakerTagEl);
+    speakerCard.append(this.speakerPortraitEl);
 
     portraitsRow.append(driverCard, speakerCard);
 
@@ -267,17 +265,8 @@ export class DialogueModal {
     for (const id of ['frame_gold_crest', 'frame_vip_emerald', 'frame_ankara_sunset']) {
       card?.classList.toggle(`portrait-frame-${id}`, frame === id);
     }
-    this.driverPortraitEl.innerHTML = renderComicPortraitHtml(
-      driverSpec,
-      session.driverMood,
-      'Senin portren'
-    );
-    this.speakerPortraitEl.innerHTML = renderComicPortraitHtml(
-      session.speakerPortrait,
-      session.speakerMood,
-      session.speakerName
-    );
-    this.speakerTagEl.textContent = session.speakerName;
+    mountPortrait(this.driverPortraitEl, driverSpec, session.driverMood ?? 'neutral', 'Senin portren');
+    mountPortrait(this.speakerPortraitEl, session.speakerPortrait, session.speakerMood ?? 'neutral', session.speakerName);
     this.bubbleSpeakerEl.textContent = session.speakerName;
     this.bubbleTextEl.textContent = session.text;
     this.bubbleSubEl.textContent = session.subInfo ?? '';

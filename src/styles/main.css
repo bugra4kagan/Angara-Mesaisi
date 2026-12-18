@@ -21,9 +21,9 @@
   --danger: #d93632;
   --success: #16a34a;
 
-  /* Unified 100% Offline Bold Italic Comic Typography (Barlow Condensed Italic — 15/15 Turkish glyphs + ₺!) */
+  /* Offline fonts: comic condensed italic for headings and buttons, Nunito for everything people read. */
   --font-display: 'Barlow Condensed', sans-serif;
-  --font-body: 'Barlow Condensed', sans-serif;
+  --font-body: 'Nunito', system-ui, sans-serif;
   --target-size: 36px;
   --safe-top: max(env(safe-area-inset-top, 0px), var(--native-inset-top, 0px));
   --safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--native-inset-bottom, 0px));
@@ -51,9 +51,8 @@ body {
   background: #141c2e;
   color: var(--ink);
   font-family: var(--font-body);
-  font-style: italic;
+  font-style: normal;
   font-weight: 700;
-  letter-spacing: 0.25px;
   overflow-wrap: break-word;
   overscroll-behavior: none;
   user-select: none;
@@ -119,7 +118,7 @@ li {
 :where(button, select, input:not([type='checkbox']):not([type='range']), textarea) {
   min-block-size: var(--target-size);
   font-family: var(--font-body);
-  font-style: italic;
+  font-style: normal;
   font-weight: 700;
 }
 
@@ -189,7 +188,7 @@ li {
   border-radius: 999px;
   color: #ffffff;
   font-family: var(--font-body);
-  font-size: 10px;
+  font-size: 12.5px;
   font-weight: 900;
   letter-spacing: 0.03em;
   white-space: nowrap;
@@ -198,7 +197,7 @@ li {
 .monetization-list {
   margin: 2px 0;
   padding-left: 16px;
-  font-size: 11px;
+  font-size: 13.5px;
   font-weight: 700;
   color: #1e293b;
   line-height: 1.35;
@@ -222,7 +221,7 @@ li {
 .garage-top-tabs .seg-btn {
   padding-left: 4px;
   padding-right: 4px;
-  font-size: 11px;
+  font-size: 13.5px;
 }
 
 #app {
@@ -345,7 +344,7 @@ li {
 
 .loading-caption {
   font-family: var(--font-body);
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 700;
   color: var(--stone);
   letter-spacing: 0.6px;
@@ -617,13 +616,13 @@ li {
   justify-content: center;
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 11px;
+  font-size: 13.5px;
   line-height: 1;
   flex-shrink: 0;
 }
 
 .plate-tr-strip strong {
-  font-size: 13px;
+  font-size: 15px;
   color: var(--amber-bright);
 }
 
@@ -648,7 +647,7 @@ li {
 .profile-pill-name {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.05;
   text-transform: uppercase;
   white-space: nowrap;
@@ -657,7 +656,7 @@ li {
 }
 
 .profile-pill-sub {
-  font-size: 10.5px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #464e61;
   white-space: nowrap;
@@ -1028,7 +1027,7 @@ li {
 
 .title-cta-sub {
   font-family: var(--font-body);
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 700;
   opacity: 0.94;
   white-space: nowrap;
@@ -1054,7 +1053,7 @@ li {
   justify-content: space-between;
   gap: 8px;
   font-family: var(--font-body);
-  font-size: 11px;
+  font-size: 13.5px;
   font-weight: 700;
   color: #cbd5e8;
 }
@@ -1073,7 +1072,7 @@ li {
 
 /* Profession Picker Modal cards */
 .picker-economy-note {
-  font-size: 11.5px;
+  font-size: 13.5px;
   font-weight: 700;
   background: var(--stone);
   border: 2px solid var(--ink);
@@ -1188,7 +1187,7 @@ li {
   .menu-continue-pill {
     min-block-size: 34px;
     padding: 4px 10px;
-    font-size: 15.5px;
+    font-size: 16px;
   }
   .main-menu.has-saved-shift .career-card,
   .career-card {
@@ -1211,7 +1210,7 @@ li {
   .menu-util-btn {
     min-block-size: 35px;
     padding: 4px 6px;
-    font-size: 15px;
+    font-size: 16px;
   }
 }
 
@@ -1255,7 +1254,7 @@ li {
   color: #b7c2d6;
   font-family: var(--font-display);
   font-weight: 400;
-  font-size: 11.5px;
+  font-size: 13.5px;
   letter-spacing: 0.25px;
   white-space: nowrap;
   cursor: pointer;
@@ -1328,7 +1327,7 @@ li {
 .prof-code-tag {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 11px;
+  font-size: 13.5px;
   background: var(--ink);
   color: var(--amber-bright);
   padding: 2px 6px;
@@ -1349,7 +1348,7 @@ li {
 
 .prof-card-desc {
   font-family: var(--font-body);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 700;
   line-height: 1.26;
   opacity: 0.95;
@@ -1380,7 +1379,7 @@ li {
   box-shadow: 2px 3px 0 var(--ink);
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 14px;
+  font-size: 15.5px;
   color: var(--stone);
 }
 
@@ -1441,7 +1440,7 @@ li {
   padding: 2px 5px;
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 12px;
+  font-size: 14px;
   display: flex;
   align-items: center;
   border-right: 2px solid var(--ink);
@@ -1454,7 +1453,7 @@ li {
 }
 
 .hud-stat-label {
-  font-size: 9.5px;
+  font-size: 11.5px;
   font-weight: 700;
   line-height: 1;
   color: #464e61;
@@ -1498,7 +1497,7 @@ li {
 .hud-clock-meta {
   display: flex;
   flex-direction: column;
-  font-size: 10px;
+  font-size: 12.5px;
   font-weight: 700;
   line-height: 1.1;
   color: #c2cde0;
@@ -1556,7 +1555,7 @@ li {
 .hud-career-chip {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 11px;
+  font-size: 13.5px;
   padding: 1px 6px;
   border-radius: 4px;
   background: var(--ink);
@@ -1571,7 +1570,7 @@ li {
 .hud-ticker-route {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 14.5px;
+  font-size: 15.5px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1580,7 +1579,7 @@ li {
 .hud-ticker-meter {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 15px;
+  font-size: 16px;
   background: rgba(17, 22, 34, 0.16);
   padding: 1px 7px;
   border-radius: 4px;
@@ -1622,12 +1621,12 @@ li {
 .district-sign-title {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 15px;
+  font-size: 16px;
   letter-spacing: 0.5px;
 }
 
 .district-sign-sub {
-  font-size: 10.5px;
+  font-size: 12.5px;
   font-weight: 600;
   color: #dbeafe;
 }
@@ -1673,7 +1672,7 @@ li {
   color: #181d26;
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 9px;
+  font-size: 11.5px;
   letter-spacing: 0.35px;
   padding: 3px 6px;
   display: flex;
@@ -1695,7 +1694,7 @@ li {
 }
 
 .minimap-header-expand {
-  font-size: 11px;
+  font-size: 13.5px;
   line-height: 1;
   opacity: 0.92;
 }
@@ -1725,7 +1724,7 @@ li {
   background: rgba(255, 255, 255, 0.92);
   color: #dc2626;
   font-family: var(--font-body);
-  font-size: 9px;
+  font-size: 11.5px;
   font-weight: 700;
   display: flex;
   align-items: center;
@@ -1744,7 +1743,7 @@ li {
   background: rgba(255, 255, 255, 0.88);
   color: #475569;
   font-family: var(--font-body);
-  font-size: 8px;
+  font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.2px;
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.14);
@@ -1772,7 +1771,7 @@ li {
   background: transparent;
   color: #1f2937;
   font-family: var(--font-body);
-  font-size: 14px;
+  font-size: 15.5px;
   font-weight: 700;
   line-height: 1;
   display: flex;
@@ -1839,7 +1838,7 @@ li {
   border: 2.5px solid var(--ink);
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 13px;
+  font-size: 15px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1870,7 +1869,7 @@ li {
   outline: 1.5px solid var(--ink);
   border-radius: 7px;
   padding: 5px 9px;
-  font-size: 11.5px;
+  font-size: 13.5px;
   font-weight: 700;
   line-height: 1.24;
   box-shadow: 2px 3px 0 rgba(0, 0, 0, 0.45);
@@ -1926,7 +1925,7 @@ li {
   justify-content: space-between;
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 14px;
+  font-size: 15.5px;
   color: var(--amber-bright);
 }
 
@@ -1948,7 +1947,7 @@ li {
 
 .rival-tension-sub {
   margin-top: 3px;
-  font-size: 11px;
+  font-size: 13.5px;
   font-weight: 700;
   color: #9ff5c4;
 }
@@ -1980,7 +1979,7 @@ li {
   color: var(--ink);
   font-family: var(--font-display);
   font-weight: 800;
-  font-size: 14.5px;
+  font-size: 15.5px;
   line-height: 1.1;
   max-width: 100%;
   white-space: nowrap;
@@ -2101,7 +2100,7 @@ li {
   color: var(--nitro-accent);
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 14.5px;
+  font-size: 15.5px;
   letter-spacing: 0.4px;
   touch-action: none;
   transition: transform 0.08s ease, box-shadow 0.16s ease, border-color 0.2s ease, color 0.2s ease, opacity 0.18s ease;
@@ -2207,7 +2206,7 @@ li {
   border-radius: 6px;
   padding: 2px 10px;
   font-family: var(--font-display);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 700;
   line-height: 1.25;
   text-align: center;
@@ -2319,7 +2318,7 @@ li {
   gap: 6px;
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 11.5px;
+  font-size: 13.5px;
   color: var(--navy);
   letter-spacing: 0.3px;
 }
@@ -2330,14 +2329,14 @@ li {
   padding: 1px 6px;
   border-radius: 5px;
   border: 1.5px solid var(--ink);
-  font-size: 13px;
+  font-size: 15px;
   white-space: nowrap;
 }
 
 .radio-dispatch-route {
   font-family: var(--font-body);
   font-weight: 800;
-  font-size: 12.5px;
+  font-size: 14px;
   line-height: 1.2;
   color: var(--ink);
 }
@@ -2345,7 +2344,7 @@ li {
 .radio-dispatch-meta {
   font-family: var(--font-body);
   font-weight: 700;
-  font-size: 11px;
+  font-size: 13.5px;
   color: #465066;
 }
 
@@ -2363,7 +2362,7 @@ li {
   box-shadow: 2px 2px 0 var(--ink);
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 12px;
+  font-size: 14px;
   letter-spacing: 0.3px;
   cursor: pointer;
 }
@@ -2422,7 +2421,7 @@ li {
 
 .driver-portrait-label {
   font-family: var(--font-body);
-  font-size: 11px;
+  font-size: 13.5px;
   font-weight: 800;
   color: var(--ink);
   line-height: 1.1;
@@ -2491,14 +2490,14 @@ li {
   padding: 1px 5px;
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 12px;
+  font-size: 14px;
   flex-shrink: 0;
 }
 
 .comic-location-ribbon {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 14px;
+  font-size: 15.5px;
   letter-spacing: 0.4px;
   text-transform: uppercase;
   white-space: nowrap;
@@ -2531,7 +2530,9 @@ li {
 .comic-portraits-row {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  gap: 14px;
+  width: 72%;
+  align-self: center;
 }
 
 .portrait-card {
@@ -2555,7 +2556,7 @@ li {
   padding: 1px 7px;
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 12.5px;
+  font-size: 14px;
   text-transform: uppercase;
 }
 
@@ -2569,7 +2570,7 @@ li {
   background: rgba(245, 237, 218, 0.88);
   border: 2px solid var(--ink);
   border-radius: 6px;
-  font-size: 12.5px;
+  font-size: 14px;
   line-height: 1.25;
 }
 
@@ -2608,7 +2609,7 @@ li {
 .speech-speaker {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 15px;
+  font-size: 16px;
   color: var(--copper);
   margin-bottom: 2px;
   text-transform: uppercase;
@@ -2617,14 +2618,14 @@ li {
 .speech-text {
   font-family: var(--font-body);
   font-weight: 700;
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.28;
   color: var(--ink);
 }
 
 .speech-sub {
   margin-top: 5px;
-  font-size: 11.5px;
+  font-size: 13.5px;
   font-weight: 700;
   color: #465066;
 }
@@ -2650,7 +2651,7 @@ li {
   color: var(--ink);
   font-family: var(--font-body);
   font-weight: 700;
-  font-size: 13px;
+  font-size: 15px;
   line-height: 1.25;
 }
 
@@ -2666,7 +2667,7 @@ li {
   border: 2px solid var(--ink);
   font-family: var(--font-body);
   font-weight: 700;
-  font-size: 14.5px;
+  font-size: 15.5px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -2701,7 +2702,7 @@ li {
   border: 2.5px solid var(--ink);
   border-radius: 6px;
   padding: 8px 10px;
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--ink);
   -webkit-user-select: text;
@@ -2736,7 +2737,7 @@ li {
   background: var(--amber);
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 15px;
+  font-size: 16px;
   cursor: pointer;
   box-shadow: 2px 2px 0 var(--ink);
   flex-shrink: 0;
@@ -2845,7 +2846,7 @@ dialog.comic-dialog::backdrop {
 .field-label {
   display: block;
   font-family: var(--font-display);
-  font-size: 13.5px;
+  font-size: 15px;
   font-weight: 700;
   margin-bottom: 4px;
   color: var(--navy);
@@ -2858,7 +2859,7 @@ dialog.comic-dialog::backdrop {
   border: 3px solid var(--ink);
   border-radius: 6px;
   padding: 9px 11px;
-  font-size: 14.5px;
+  font-size: 15.5px;
   font-weight: 700;
 }
 
@@ -2876,7 +2877,7 @@ dialog.comic-dialog::backdrop {
 .settings-box-title {
   font-family: var(--font-display);
   font-weight: 400;
-  font-size: 15.5px;
+  font-size: 16px;
   letter-spacing: 0.35px;
   color: var(--navy);
   text-transform: uppercase;
@@ -2888,7 +2889,7 @@ dialog.comic-dialog::backdrop {
   border-radius: 6px;
   padding: 8px 10px;
   font-weight: 700;
-  font-size: 13.5px;
+  font-size: 15px;
   background: var(--stone);
   color: var(--ink);
 }
@@ -2902,7 +2903,7 @@ dialog.comic-dialog::backdrop {
 .slider-row-head {
   display: flex;
   justify-content: space-between;
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 700;
 }
 
@@ -2916,7 +2917,7 @@ dialog.comic-dialog::backdrop {
   display: flex;
   align-items: flex-start;
   gap: 9px;
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 700;
   line-height: 1.3;
   cursor: pointer;
@@ -2938,7 +2939,7 @@ dialog.comic-dialog::backdrop {
 }
 
 .choice-btn {
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.2;
   font-weight: 700;
 }
@@ -2951,7 +2952,7 @@ dialog.comic-dialog::backdrop {
 .slider-row-head,
 .ledger-row,
 .leaderboard-row {
-  font-size: 13.5px;
+  font-size: 15px;
   font-weight: 600;
   letter-spacing: 0.2px;
 }
@@ -2960,7 +2961,7 @@ dialog.comic-dialog::backdrop {
 .map-info-title,
 .radio-dispatch-route,
 .hud-toast {
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 700;
 }
 
@@ -2971,14 +2972,14 @@ dialog.comic-dialog::backdrop {
 .map-quick-chip,
 .map-discovery-pill,
 .tag-offer-route {
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 700;
 }
 
 .map-osm-attribution,
 .minimap-osm-badge,
 .hud-stat-label {
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
 }
 
@@ -2993,7 +2994,7 @@ dialog.comic-dialog::backdrop {
   border: 2px solid var(--ink);
   border-radius: 6px;
   padding: 6px 8px;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -3037,7 +3038,7 @@ dialog.comic-dialog::backdrop {
 .vehicle-plate {
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 12.5px;
+  font-size: 14px;
   background: #ffffff;
   border: 2px solid var(--ink);
   border-left: 5px solid var(--ankara-blue);
@@ -3049,7 +3050,7 @@ dialog.comic-dialog::backdrop {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 6px;
-  font-size: 11px;
+  font-size: 13.5px;
   font-weight: 700;
 }
 
@@ -3087,7 +3088,7 @@ dialog.comic-dialog::backdrop {
   background: var(--stone);
   font-family: var(--font-display);
   font-weight: 700;
-  font-size: 13.5px;
+  font-size: 15px;
   cursor: pointer;
 }
 
@@ -3141,7 +3142,7 @@ dialog.comic-dialog::backdrop {
   border: 2px solid var(--ink);
   border-radius: 6px;
   padding: 6px 9px;
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 700;
 }
 
@@ -3152,7 +3153,7 @@ dialog.comic-dialog::backdrop {
 }
 
 .tag-dist-chip {
-  font-size: 11px;
+  font-size: 13.5px;
   font-weight: 700;
   padding: 2px 7px;
   border-radius: 4px;
@@ -3169,7 +3170,7 @@ dialog.comic-dialog::backdrop {
 .ledger-row {
   display: flex;
   justify-content: space-between;
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 700;
   padding: 4px 0;
   border-bottom: 1.5px dashed rgba(27, 37, 59, 0.22);
@@ -3191,7 +3192,7 @@ dialog.comic-dialog::backdrop {
 
 .district-chip {
   font-family: var(--font-display);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 700;
   padding: 4px 8px;
   border-radius: 5px;
@@ -3215,7 +3216,7 @@ dialog.comic-dialog::backdrop {
   border-radius: 6px;
   background: #ffffff;
   font-weight: 700;
-  font-size: 13px;
+  font-size: 15px;
 }
 
 /* ==================== INTERACTIVE MINIMAP BUTTON & LANDMARK DISCOVERY BANNER ==================== */
@@ -3262,7 +3263,7 @@ dialog.comic-dialog::backdrop {
 
 .landmark-discovery-badge {
   font-family: var(--font-body);
-  font-size: 9.5px;
+  font-size: 11.5px;
   font-weight: 700;
   letter-spacing: 0.7px;
   color: var(--amber-bright);
@@ -3271,7 +3272,7 @@ dialog.comic-dialog::backdrop {
 
 .landmark-discovery-title {
   font-family: var(--font-body);
-  font-size: 14px;
+  font-size: 15.5px;
   font-weight: 700;
   color: #ffffff;
   line-height: 1.18;
@@ -3279,7 +3280,7 @@ dialog.comic-dialog::backdrop {
 }
 
 .landmark-discovery-desc {
-  font-size: 10.5px;
+  font-size: 12.5px;
   font-weight: 600;
   color: #cdd8e8;
   margin-top: 1px;
@@ -3331,7 +3332,7 @@ dialog.comic-dialog::backdrop {
 
 .map-discovery-pill {
   font-family: var(--font-body);
-  font-size: 11px;
+  font-size: 13.5px;
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 999px;
@@ -3406,7 +3407,7 @@ dialog.comic-dialog::backdrop {
   border: 1px solid rgba(15, 23, 42, 0.12);
   background: rgba(255, 255, 255, 0.94);
   color: #1f2937;
-  font-size: 10.5px;
+  font-size: 12.5px;
   font-weight: 700;
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16);
   pointer-events: none;
@@ -3429,7 +3430,7 @@ dialog.comic-dialog::backdrop {
 
 .map-filter-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, 1fr);
   gap: 6px;
   padding: 7px 10px 4px;
   background: #f8fafc;
@@ -3442,7 +3443,7 @@ dialog.comic-dialog::backdrop {
   background: #ffffff;
   color: #334155;
   font-family: var(--font-display);
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 400;
   letter-spacing: 0.4px;
   cursor: pointer;
@@ -3479,7 +3480,7 @@ dialog.comic-dialog::backdrop {
   background: #ffffff;
   color: #1f2937;
   font-family: var(--font-body);
-  font-size: 11.5px;
+  font-size: 13.5px;
   font-weight: 700;
   white-space: nowrap;
   cursor: pointer;
@@ -3501,7 +3502,7 @@ dialog.comic-dialog::backdrop {
 
 .map-info-title {
   font-family: var(--font-body);
-  font-size: 13.5px;
+  font-size: 15px;
   font-weight: 700;
   color: #111827;
   white-space: nowrap;
@@ -3510,7 +3511,7 @@ dialog.comic-dialog::backdrop {
 }
 
 .map-info-meta {
-  font-size: 11px;
+  font-size: 13.5px;
   font-weight: 600;
   color: #475569;
   white-space: nowrap;
@@ -3526,7 +3527,7 @@ dialog.comic-dialog::backdrop {
 
 .map-action-btn {
   padding: 7px 10px;
-  font-size: 14px;
+  font-size: 15.5px;
 }
 
 .map-action-btn:disabled {
@@ -3538,7 +3539,7 @@ dialog.comic-dialog::backdrop {
   padding: 5px 10px;
   background: #f1f5f9;
   color: #475569;
-  font-size: 10px;
+  font-size: 12.5px;
   font-weight: 600;
   text-align: center;
   border-top: 1px solid #dbe1e8;
@@ -3602,7 +3603,7 @@ dialog.comic-dialog::backdrop {
 
 .hud-gps-instruction {
   font-family: var(--font-body);
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 700;
   color: #ffffff;
   line-height: 1.15;
@@ -3612,7 +3613,7 @@ dialog.comic-dialog::backdrop {
 }
 
 .hud-gps-meta {
-  font-size: 10.5px;
+  font-size: 12.5px;
   font-weight: 600;
   color: #bdd7f7;
   white-space: nowrap;
@@ -3633,14 +3634,14 @@ dialog.comic-dialog::backdrop {
 
 .hud-gps-dist {
   font-family: var(--font-body);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 700;
   color: #ffe266;
   line-height: 1.1;
 }
 
 .hud-gps-eta {
-  font-size: 10px;
+  font-size: 12.5px;
   font-weight: 700;
   color: #8fd4ff;
   line-height: 1.1;
@@ -3650,13 +3651,13 @@ dialog.comic-dialog::backdrop {
 .garage-top-tabs {
   width: 100%;
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
 }
 
 .garage-top-tabs .seg-btn {
   padding: 7px 4px;
-  font-size: 11px;
+  font-size: 13.5px;
   letter-spacing: 0.2px;
   white-space: nowrap;
 }
@@ -3666,7 +3667,7 @@ dialog.comic-dialog::backdrop {
   border-radius: 8px;
   padding: 8px 10px;
   background: #fef9c3;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 800;
   color: #1c1917;
   box-shadow: 2px 2px 0 var(--ink);
@@ -3682,7 +3683,7 @@ dialog.comic-dialog::backdrop {
   border-radius: 8px;
   padding: 8px 10px;
   background: #f8fafc;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 800;
 }
 
@@ -3746,7 +3747,7 @@ dialog.comic-dialog::backdrop {
   padding: 2px 6px;
   border-radius: 4px;
   border: 1.5px solid var(--ink);
-  font-size: 10px;
+  font-size: 12.5px;
   font-weight: 900;
   color: #ffffff;
   vertical-align: middle;
@@ -3763,7 +3764,7 @@ dialog.comic-dialog::backdrop {
   border: 2px solid var(--ink);
   border-radius: 6px;
   padding: 5px 8px;
-  font-size: 11px;
+  font-size: 13.5px;
   font-weight: 800;
   background: #ffffff;
   color: var(--ink);
@@ -3792,7 +3793,7 @@ dialog.comic-dialog::backdrop {
   border: 1.8px solid #f59e0b;
   background: rgba(15, 23, 42, 0.9);
   color: #f8fafc;
-  font-size: 10px;
+  font-size: 12.5px;
   font-weight: 900;
   line-height: 1.15;
   letter-spacing: 0.15px;
@@ -3870,7 +3871,7 @@ dialog.comic-dialog::backdrop {
 }
 
 .cond-stat-lbl {
-  font-size: 10px;
+  font-size: 12.5px;
   font-weight: 800;
   color: #475569;
   margin-top: 2px;
@@ -3892,14 +3893,14 @@ dialog.comic-dialog::backdrop {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 900;
   color: var(--amber-bright);
 }
 
 .garage-preview-head .seg-btn {
   padding: 3px 8px;
-  font-size: 11px;
+  font-size: 13.5px;
 }
 
 .garage-preview-stage {
@@ -3929,7 +3930,7 @@ dialog.comic-dialog::backdrop {
   background: var(--stone);
   color: var(--navy);
   font-family: var(--font-display);
-  font-size: 11.5px;
+  font-size: 13.5px;
   font-weight: 900;
   cursor: pointer;
   box-shadow: 1.5px 2px 0 var(--ink);
@@ -3983,13 +3984,13 @@ dialog.comic-dialog::backdrop {
 }
 
 .garage-part-name {
-  font-size: 13.5px;
+  font-size: 15px;
   font-weight: 900;
   line-height: 1.1;
 }
 
 .garage-part-desc {
-  font-size: 11.5px;
+  font-size: 13.5px;
   font-weight: 700;
   color: #465066;
   line-height: 1.2;
@@ -3999,7 +4000,7 @@ dialog.comic-dialog::backdrop {
 .garage-part-btn {
   width: 100%;
   padding: 5px 6px;
-  font-size: 12.5px;
+  font-size: 14px;
 }
 
 /* ==================== MOBILE SAFARI & ANDROID TOUCH STABILITY ==================== */
@@ -4065,7 +4066,7 @@ body {
 }
 
 .rival-tension-card .rival-tension-head {
-  font-size: 10.5px;
+  font-size: 12.5px;
   letter-spacing: 0.2px;
   gap: 6px;
 }
@@ -4211,9 +4212,90 @@ body {
     max-width: calc(100% - 8px);
     left: 4px;
     padding: 1px 3px;
-    font-size: 10px;
+    font-size: 12.5px;
     line-height: 1.05;
   }
   .comic-panel-inner { gap: 6px; padding: 7px; }
   .choice-btn { padding: 5px 7px; }
+}
+
+/* ==================== SERVICE, REST AND ROADSIDE SCREENS ==================== */
+.is-hidden.dialog-close-btn { display: none; }
+.sheet-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.sheet-head-text { min-width: 0; }
+.sheet-title, .card-title { font-weight: 800; font-size: 17px; line-height: 1.25; color: var(--ink); }
+.sheet-note, .card-facts { font-size: 14px; font-weight: 600; color: #475569; line-height: 1.35; }
+.sheet-money { flex: none; padding: 5px 11px; border-radius: 10px; background: #14532d; color: #fff; font-weight: 800; font-size: 16px; }
+.sheet-meter-row { display: flex; justify-content: space-between; font-size: 15px; margin-bottom: 4px; }
+.sheet-meter-track { height: 14px; border: 2px solid var(--ink); border-radius: 8px; background: #e2e8f0; overflow: hidden; }
+.sheet-meter-fill { height: 100%; background: #16a34a; }
+.sheet-meter.is-mid .sheet-meter-fill { background: #e08a00; }
+.sheet-meter.is-bad .sheet-meter-fill { background: #dc2626; }
+.sheet-list { display: flex; flex-direction: column; gap: 9px; }
+.sheet-option {
+  display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 9px 14px;
+  border: 2.5px solid var(--ink); border-radius: 13px; background: #fff; color: var(--ink); font-family: var(--font-body);
+  text-align: left; cursor: pointer; box-shadow: 0 3px 0 var(--ink);
+}
+.sheet-option:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 var(--ink); }
+.sheet-option.is-primary { background: #ffd43b; }
+.sheet-option:disabled { background: #e8ecf1; color: #64748b; box-shadow: none; cursor: default; }
+.sheet-option-text { display: flex; flex-direction: column; min-width: 0; }
+.sheet-option-label { font-weight: 800; font-size: 16.5px; line-height: 1.25; }
+.sheet-option-result { font-weight: 600; font-size: 14px; line-height: 1.35; }
+.sheet-option-price { flex: none; font-family: var(--font-display); font-style: italic; font-weight: 900; font-size: 20px; }
+.sheet-message { padding: 11px 14px; border-radius: 11px; background: #e2e8f0; color: #1e293b; font-size: 15px; font-weight: 700; }
+.sheet-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
+.sheet-tile {
+  display: grid; grid-template-columns: auto 1fr; column-gap: 9px; align-items: center; min-height: 62px; padding: 8px 11px; text-align: left;
+  border: 2.5px solid var(--ink); border-radius: 13px; background: #fff; color: var(--ink); font-family: var(--font-body); cursor: pointer;
+}
+.sheet-tile-icon { grid-row: span 2; font-size: 24px; }
+.sheet-tile-label { font-weight: 800; font-size: 16px; line-height: 1.2; }
+.sheet-tile-status { font-weight: 600; font-size: 13.5px; line-height: 1.25; color: #475569; overflow-wrap: anywhere; }
+.sheet-tile.is-mid { background: #fff3d1; }
+.sheet-tile.is-bad { background: #ffe0dc; }
+.sheet-tile.is-bad .sheet-tile-status { color: #b91c1c; font-weight: 800; }
+.sheet-details { border-top: 1.5px solid rgb(17 22 34 / 14%); }
+.sheet-details summary { min-height: 40px; display: flex; align-items: center; gap: 7px; color: #15519c; font-weight: 700; font-size: 14.5px; cursor: pointer; list-style: none; }
+.sheet-details summary::-webkit-details-marker { display: none; }
+.sheet-details summary::before { content: '▸'; }
+.sheet-details[open] summary::before { content: '▾'; }
+.sheet-details-body { display: flex; flex-direction: column; gap: 6px; padding-bottom: 8px; font-size: 14.5px; font-weight: 600; line-height: 1.45; color: #334155; }
+.sheet-details-body p { margin: 0; }
+.sheet-details-row { display: flex; justify-content: space-between; gap: 14px; }
+.sheet-details-row strong { text-align: right; color: var(--ink); }
+.comic-btn.card-btn { padding: 8px 13px; font-size: 16px; min-height: 42px; }
+.prop-head { display: flex; align-items: center; gap: 11px; }
+.prop-thumb { flex: none; width: 88px; height: 62px; }
+.prop-info { min-width: 0; display: flex; flex-direction: column; gap: 2px; align-items: flex-start; }
+.boss-pill.is-home { background: #16a34a; }
+
+/* Drawn stand-in shown for the instant before an uncached portrait is decoded. */
+.portrait-host { width: 100%; height: 100%; background:
+  radial-gradient(circle at 50% 38%, #8b9bb4 0 19%, transparent 19.5%),
+  radial-gradient(ellipse at 50% 104%, #8b9bb4 0 43%, transparent 43.5%), linear-gradient(#d5dfec, #b9c7da); }
+.speech-text { font-size: 17.5px; line-height: 1.42; font-weight: 700; }
+.speech-sub { font-size: 14px; font-weight: 600; }
+.choice-btn { font-size: 16px; min-height: 46px; }
+
+/* Narrow phones: keep every tab and filter label on one line */
+@media (max-width: 385px) {
+  .garage-top-tabs .seg-btn {
+    font-size: 11.5px;
+    letter-spacing: -0.02em;
+    padding-inline: 1px;
+  }
+  .garage-slot-pill {
+    font-size: 11.5px;
+    letter-spacing: -0.02em;
+    padding-inline: 1px;
+  }
+  .hud-kasa-plate {
+    min-width: max-content;
+  }
+  .hud-kasa-plate .hud-stat-label {
+    font-size: 11.5px;
+    letter-spacing: -0.02em;
+  }
 }

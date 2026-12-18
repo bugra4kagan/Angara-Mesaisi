@@ -73,6 +73,11 @@ import {
   VehicleDef,
 } from '../types/game';
 import { DRIVER_PORTRAIT_PRESETS, renderComicPortraitHtml } from '../art/portraits';
+import { getDriverHomes, homeRestSpot, restQuote, type RestSpot, type RestSpotKind } from '../systems/dailyLife';
+import type { AssistKind, AssistQuote } from '../systems/roadsideAssist';
+import {
+  meterTone, sheetButton, sheetDetails, sheetHead, sheetList, sheetMessage, sheetMeter, sheetOption, sheetTiles, type SheetTile,
+} from './serviceSheet';
 import { renderPixelIconHtml } from '../art/pixelIcons';
 import { createDefaultCustomization, saveProfile, sumLedger } from '../systems/storage';
 import { cloudAccount } from '../systems/cloudAccount';
@@ -578,7 +583,7 @@ export class ModalManager {
     statsBox.className = 'settings-box';
     statsBox.innerHTML = `
       <div class="settings-box-title">KARİYER ÖZETİ · SEVİYE ${lvl.level}</div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;font-weight:700;">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:14px;font-weight:700;">
         <div>Kasa: ₺${Math.round(profile.money)}</div>
         <div>Toplam Sefer: ${profile.taxiTrips + profile.tagTrips}</div>
         <div>Taksi Puanı: ★ ${profile.taxiReputation.toFixed(1)}</div>
@@ -590,7 +595,7 @@ export class ModalManager {
     accountLinkBtn.type = 'button';
     accountLinkBtn.className = 'comic-btn comic-btn--green';
     accountLinkBtn.style.padding = '10px 12px';
-    accountLinkBtn.style.fontSize = '15px';
+    accountLinkBtn.style.fontSize = '16px';
     accountLinkBtn.style.width = '100%';
     const acctSnap = cloudAccount.getState();
     accountLinkBtn.textContent =
@@ -610,7 +615,7 @@ export class ModalManager {
       const record = career === activeCareer ? profile.careerRecord ?? slot.careerRecord : slot.careerRecord;
       const panel = document.createElement('details');
       panel.open = career === activeCareer;
-      panel.style.cssText = 'margin-top:10px;font-size:13px;line-height:1.55';
+      panel.style.cssText = 'margin-top:10px;font-size:15px;line-height:1.55';
       const title = document.createElement('summary');
       title.textContent = (career === 'taxi' ? 'TAKSİ' : 'TAG') + ' · Görevler ve istatistikler';
       panel.append(title);
@@ -673,7 +678,7 @@ export class ModalManager {
     offlineNotice.className = 'settings-box';
     offlineNotice.style.background = '#fff9df';
     offlineNotice.innerHTML = `
-      <div style="font-size:12px;font-weight:800;">
+      <div style="font-size:14px;font-weight:800;">
         Angara Mesaisi · %100 Çevrimdışı Tek Oyunculu · Gerçek Ankara Haritası: © OpenStreetMap contributors (ODbL). Tüm ilerleme önce cihazına kaydedilir; dilersen isteğe bağlı Bulut Yedek bağlayabilirsin.
       </div>
     `;
@@ -682,7 +687,7 @@ export class ModalManager {
     openAcctFromSettings.className = 'comic-btn comic-btn--green';
     openAcctFromSettings.style.marginTop = '8px';
     openAcctFromSettings.style.padding = '8px 12px';
-    openAcctFromSettings.style.fontSize = '14px';
+    openAcctFromSettings.style.fontSize = '15.5px';
     openAcctFromSettings.style.width = '100%';
     openAcctFromSettings.textContent = '☁️ HESAP & BULUT YEDEKLEME AYARLARI';
     openAcctFromSettings.addEventListener('click', () => {
@@ -718,7 +723,7 @@ export class ModalManager {
     gfxRow.style.marginTop = '6px';
 
     const gfxHint = document.createElement('div');
-    gfxHint.style.fontSize = '11px';
+    gfxHint.style.fontSize = '13.5px';
     gfxHint.style.marginTop = '6px';
     gfxHint.style.opacity = '0.85';
 
@@ -739,7 +744,7 @@ export class ModalManager {
         const active = draft.graphicsQuality === item.id;
         item.btn.className = active ? 'comic-btn comic-btn--yellow' : 'comic-btn comic-btn--dark';
         item.btn.style.padding = '8px 4px';
-        item.btn.style.fontSize = '12px';
+        item.btn.style.fontSize = '14px';
       }
       const cur = qualityMeta.find((q) => q.id === draft.graphicsQuality) ?? qualityMeta[1];
       gfxHint.textContent = cur.desc;
@@ -970,16 +975,14 @@ export class ModalManager {
   openStore(
     profile: PlayerProfile,
     onUpdateProfile: (p: PlayerProfile) => void,
-    storeCtx?: { repairDiscountPct?: number; repairShopName?: string }
+    storeCtx?: { initialTab?: 'property'; onNavigateHome?: (propertyId: string) => void }
   ): void {
     const { dialog, body, footer } = this.storeDlg;
-    const locRepairDiscount = storeCtx?.repairDiscountPct ?? 0;
-    const locRepairShopName = storeCtx?.repairShopName;
     if (!profile.customization) profile.customization = createDefaultCustomization();
     const initialCareer = profile.preferredCareer ?? 'taxi';
     profile.boss = hydrateBossState(initialCareer, profile.boss ?? profile.careers?.[initialCareer]?.boss);
 
-    let activeTab: 'vehicles' | 'garage' | 'property' | 'business' | 'cosmetics' = 'vehicles';
+    let activeTab: 'vehicles' | 'garage' | 'property' | 'business' | 'cosmetics' = storeCtx?.initialTab ?? 'vehicles';
     let cosmeticBusy = false;
     const packOptions = new Map<string, { career: CareerMode; options: string[]; portrait: string; frame: PortraitFrameId }>();
     const commitCosmetics = (message: string) => {
@@ -990,7 +993,7 @@ export class ModalManager {
     let previewCareer: CareerMode = initialCareer;
     let previewOverride: Partial<VehicleCustomizationState> = {};
     let noticeBanner = '';
-    let propFilter: 'all' | PropertyCategory = 'all';
+    let propFilter: 'all' | 'mine' | 'rent' | 'flat' | 'house' = 'all';
     let plateTier: CustomPlateTier = 'custom';
     let plateDraft = '';
     const selectedHireVehicle: Record<string, string> = {};
@@ -1003,15 +1006,6 @@ export class ModalManager {
       { slot: 'accessory', label: 'AKSESUAR', field: 'equippedAccessory' },
     ];
 
-    const categoryLabels: Record<PropertyCategory, { label: string; color: string }> = {
-      old_apartment: { label: 'ESKİ APT.', color: '#9a3412' },
-      apartment: { label: 'APARTMAN', color: '#475569' },
-      luxury_apartment: { label: 'LÜKS DAİRE', color: '#2563eb' },
-      complex: { label: 'SİTE KONUT', color: '#15803d' },
-      residence: { label: 'REZİDANS', color: '#7c3aed' },
-      detached_house: { label: 'MÜSTAKİL EV', color: '#c2410c' },
-      villa: { label: 'VİLLA', color: '#b45309' },
-    };
 
     const commitProfile = (bannerMsg?: string) => {
       const career = profile.preferredCareer ?? 'taxi';
@@ -1051,6 +1045,19 @@ export class ModalManager {
       const nextGarageCost = getNextGarageUpgradeCost(boss);
       const isTag = activeCareer === 'tag';
       const ownedCardCls = isTag ? 'is-owned-tag' : 'is-owned-taxi';
+      const buildGarageUpgrade = (price: number): HTMLButtonElement => {
+        const affordable = profile.money >= price;
+        const button = sheetButton(`+1 YER · ₺${price.toLocaleString('tr-TR')}`, `card-btn ${affordable ? 'comic-btn--yellow' : ''}`, () => {
+          if (!affordable) return;
+          sound.playCash();
+          profile.money -= price;
+          boss.extraGarageSlots += 1;
+          commitProfile(`Garaj büyüdü: ${computeGarageCapacity(boss)} araç.`);
+          render();
+        });
+        button.disabled = !affordable;
+        return button;
+      };
 
       const wallet = document.createElement('div');
       wallet.className = 'settings-box';
@@ -1086,7 +1093,7 @@ export class ModalManager {
       const tabsDef: Array<{ id: typeof activeTab; label: string }> = [
         { id: 'vehicles', label: 'GALERİ' },
         { id: 'garage', label: 'ÖZELLEŞTİR' },
-        { id: 'property', label: 'EMLAK' },
+        { id: 'property', label: 'EVLER' },
         { id: 'business', label: 'İŞLETME' },
         { id: 'cosmetics', label: 'KOZMETİK' },
       ];
@@ -1183,8 +1190,8 @@ export class ModalManager {
           const studio = document.createElement('div');
           studio.className = `boss-card ${ownedCardCls}`;
           const stHead = document.createElement('div');
-          stHead.innerHTML = `<div style="font-weight:900;font-size:13.5px;">🪪 KİŞİSEL PLAKA ATÖLYESİ · ${activeVeh.name}</div>
-            <div style="font-size:11px;font-weight:700;color:#334155;margin-top:2px;">
+          stHead.innerHTML = `<div style="font-weight:900;font-size:15px;">🪪 KİŞİSEL PLAKA ATÖLYESİ · ${activeVeh.name}</div>
+            <div style="font-size:13.5px;font-weight:700;color:#334155;margin-top:2px;">
               Mevcut Plaka: <strong>${curVehPlate.text}</strong> · Ön ve arka tamponda görünür, her araca özel kaydedilir!
             </div>`;
           studio.appendChild(stHead);
@@ -1208,7 +1215,7 @@ export class ModalManager {
 
           const tMeta = PLATE_TIER_META[plateTier];
           const tHint = document.createElement('div');
-          tHint.style.fontSize = '11px';
+          tHint.style.fontSize = '13.5px';
           tHint.style.fontWeight = '700';
           tHint.style.color = '#475569';
           tHint.textContent = tMeta.description;
@@ -1227,7 +1234,7 @@ export class ModalManager {
           pInput.value = plateDraft || curVehPlate.text;
 
           const errEl = document.createElement('div');
-          errEl.style.fontSize = '11px';
+          errEl.style.fontSize = '13.5px';
           errEl.style.fontWeight = '800';
           errEl.style.color = '#b91c1c';
 
@@ -1235,7 +1242,7 @@ export class ModalManager {
           buyPlateBtn.type = 'button';
           buyPlateBtn.className = 'comic-btn comic-btn--success';
           buyPlateBtn.style.padding = '6px 11px';
-          buyPlateBtn.style.fontSize = '11.5px';
+          buyPlateBtn.style.fontSize = '13.5px';
           buyPlateBtn.textContent = `PLAKAYI TAK · ₺${tMeta.price}`;
 
           const syncPlateValidity = () => {
@@ -1512,534 +1519,245 @@ export class ModalManager {
           })
         );
       } else if (activeTab === 'property') {
-        // ==================== EMLAK & KONUTLAR ====================
-        const homeProp = boss.homePropertyId ? getPropertyById(boss.homePropertyId) : null;
-        const propBar = document.createElement('div');
-        propBar.className = 'boss-summary-bar';
-        const pInfo = document.createElement('span');
-        pInfo.textContent = homeProp
-          ? `🏠 Aktif Ev: ${homeProp.name} (${getDistrictById(homeProp.district).name}) · Garaj ${careerOwnedVehIds.length}/${garageCap}`
-          : `🏠 Aktif Ev: Yok (Kızılay başlangıç) · Garaj ${careerOwnedVehIds.length}/${garageCap}`;
-        propBar.appendChild(pInfo);
+        // ==================== EVLER ====================
+        const homes = getDriverHomes(boss);
+        const garageRow = document.createElement('div');
+        garageRow.className = 'boss-summary-bar';
+        const garageText = document.createElement('span');
+        garageText.textContent = `Garaj ${careerOwnedVehIds.length}/${garageCap} araç`;
+        garageRow.append(garageText);
+        if (nextGarageCost !== null) garageRow.append(buildGarageUpgrade(nextGarageCost));
+        body.append(garageRow);
 
-        if (nextGarageCost !== null) {
-          const gBtn = document.createElement('button');
-          gBtn.type = 'button';
-          const canG = profile.money >= nextGarageCost;
-          gBtn.className = `comic-btn ${canG ? 'comic-btn--success' : ''}`;
-          gBtn.style.padding = '5px 10px';
-          gBtn.style.fontSize = '11px';
-          gBtn.textContent = `+1 Garaj Slotu · ₺${nextGarageCost}`;
-          gBtn.disabled = !canG;
-          gBtn.addEventListener('click', () => {
-            if (!canG) return;
-            sound.playCash();
-            profile.money -= nextGarageCost;
-            boss.extraGarageSlots += 1;
-            commitProfile(`🚗 Garaj kapasitesi +1 arttırıldı (Yeni kapasite: ${computeGarageCapacity(boss)} araç)!`);
-            render();
-          });
-          propBar.appendChild(gBtn);
-        }
-        body.appendChild(propBar);
-
-        const propHint = document.createElement('p');
-        propHint.style.margin = '0';
-        propHint.style.fontSize = '11.5px';
-        propHint.style.fontWeight = '700';
-        propHint.style.color = '#334155';
-        propHint.textContent =
-          `Ankara genelinde ${ANKARA_PROPERTIES.length} farklı konut! Kiraladığın veya satın aldığın evler haritada 🏠 simgesiyle görünür.`;
-        body.appendChild(propHint);
-
-        // Property category filter chips
+        const groups: Array<{ id: typeof propFilter; label: string; match: (p: PropertyDef) => boolean }> = [
+          { id: 'all', label: 'HEPSİ', match: () => true },
+          { id: 'mine', label: `EVLERİM (${homes.length})`, match: (p) => homes.includes(p) },
+          { id: 'rent', label: 'KİRALIK', match: (p) => p.rentPerDay !== null },
+          { id: 'flat', label: 'DAİRE', match: (p) => p.category !== 'villa' && p.category !== 'detached_house' },
+          { id: 'house', label: 'MÜSTAKİL', match: (p) => p.category === 'villa' || p.category === 'detached_house' },
+        ];
         const filterRow = document.createElement('div');
         filterRow.className = 'garage-slot-pills';
-        const filterOptions: Array<{ id: 'all' | PropertyCategory; label: string }> = [
-          { id: 'all', label: `TÜMÜ (${ANKARA_PROPERTIES.length})` },
-          { id: 'old_apartment', label: 'ESKİ APT' },
-          { id: 'apartment', label: 'APARTMAN' },
-          { id: 'luxury_apartment', label: 'LÜKS DAİRE' },
-          { id: 'complex', label: 'SİTE' },
-          { id: 'residence', label: 'REZİDANS' },
-          { id: 'detached_house', label: 'MÜSTAKİL' },
-          { id: 'villa', label: 'VİLLA' },
-        ];
-        for (const fo of filterOptions) {
-          const fb = document.createElement('button');
-          fb.type = 'button';
-          fb.className = `garage-slot-pill ${propFilter === fo.id ? 'is-active' : ''}`;
-          fb.textContent = fo.label;
-          fb.addEventListener('click', () => {
-            sound.playClick();
-            propFilter = fo.id;
-            render();
-          });
-          filterRow.appendChild(fb);
+        for (const group of groups) {
+          const pill = sheetButton(group.label, '', () => { propFilter = group.id; render(); });
+          pill.className = `garage-slot-pill ${propFilter === group.id ? 'is-active' : ''}`;
+          filterRow.append(pill);
         }
-        body.appendChild(filterRow);
+        body.append(filterRow);
 
-        const visibleProps =
-          propFilter === 'all' ? ANKARA_PROPERTIES : ANKARA_PROPERTIES.filter((p) => p.category === propFilter);
+        const rank = (p: PropertyDef) => (boss.homePropertyId === p.id ? 0 : homes.includes(p) ? 1 : 2);
+        const shown = ANKARA_PROPERTIES.filter(groups.find((g) => g.id === propFilter)!.match)
+          .sort((a, b) => rank(a) - rank(b) || a.buyPrice - b.buyPrice);
+        if (!shown.length) body.append(sheetMessage('Henüz evin yok.'));
 
-        for (const prop of visibleProps) {
+        for (const prop of shown) {
           const isOwned = boss.ownedPropertyIds.includes(prop.id);
           const isRented = !isOwned && boss.rentedPropertyId === prop.id;
           const isHome = boss.homePropertyId === prop.id;
-          const cMeta = categoryLabels[prop.category] ?? categoryLabels.apartment;
-
           const card = document.createElement('div');
           card.className = `boss-card ${isOwned || isRented ? ownedCardCls : ''}`;
 
           const head = document.createElement('div');
-          head.className = 'boss-card-head';
-          const leftWrap = document.createElement('div');
-          leftWrap.style.display = 'flex';
-          leftWrap.style.gap = '9px';
-          leftWrap.style.alignItems = 'center';
-
-          const propThumb = document.createElement('div');
-          propThumb.className = 'dealer-preview-mini';
-          propThumb.style.width = '76px';
-          propThumb.style.height = '54px';
-          propThumb.innerHTML = renderPropertyPreviewSvg(prop);
-
-          const left = document.createElement('div');
+          head.className = 'prop-head';
+          const thumb = document.createElement('div');
+          thumb.className = 'dealer-preview-mini prop-thumb';
+          thumb.innerHTML = renderPropertyPreviewSvg(prop);
+          const info = document.createElement('div');
+          info.className = 'prop-info';
           const title = document.createElement('div');
-          title.style.fontWeight = '900';
-          title.style.fontSize = '13.5px';
+          title.className = 'card-title';
           title.textContent = prop.name;
-          const metaRow = document.createElement('div');
-          metaRow.style.marginTop = '3px';
-          metaRow.style.display = 'flex';
-          metaRow.style.flexWrap = 'wrap';
-          metaRow.style.gap = '4px';
-          metaRow.style.alignItems = 'center';
-
-          const catPill = document.createElement('span');
-          catPill.className = 'boss-pill';
-          catPill.style.background = cMeta.color;
-          catPill.textContent = PROPERTY_CATEGORY_LABEL[prop.category]?.toLocaleUpperCase('tr-TR') ?? cMeta.label;
-          const distSpan = document.createElement('span');
-          distSpan.style.fontSize = '11px';
-          distSpan.style.fontWeight = '800';
-          distSpan.textContent = `${getDistrictById(prop.district).name} · ${prop.floors ?? 4} Kat · Garaj +${prop.garageBonus}`;
-          metaRow.append(catPill, distSpan);
-          if (isHome) {
-            const hPill = document.createElement('span');
-            hPill.className = 'boss-pill';
-            hPill.style.background = '#16a34a';
-            hPill.textContent = 'AKTİF EVİN';
-            metaRow.appendChild(hPill);
-          } else if (isOwned) {
-            const oPill = document.createElement('span');
-            oPill.className = 'boss-pill';
-            oPill.style.background = '#0f172a';
-            oPill.textContent = 'TAPULU';
-            metaRow.appendChild(oPill);
-          } else if (isRented) {
-            const rPill = document.createElement('span');
-            rPill.className = 'boss-pill';
-            rPill.style.background = '#d97706';
-            rPill.textContent = 'KİRALIK';
-            metaRow.appendChild(rPill);
+          const facts = document.createElement('div');
+          facts.className = 'card-facts';
+          facts.textContent = `😴 +${homeRestSpot(prop).perHour}/saat · 🚗 +${prop.garageBonus} garaj`;
+          info.append(title, facts);
+          if (isHome || isOwned || isRented) {
+            const pill = document.createElement('span');
+            pill.className = `boss-pill ${isHome ? 'is-home' : ''}`;
+            pill.textContent = isHome ? (isRented ? 'EVİN · KİRA' : 'EVİN') : isOwned ? 'TAPULU' : 'KİRALIK';
+            info.append(pill);
           }
-          left.append(title, metaRow);
-          leftWrap.append(propThumb, left);
-          head.appendChild(leftWrap);
+          head.append(thumb, info);
 
-          const desc = document.createElement('p');
-          desc.style.margin = '0';
-          desc.style.fontSize = '12px';
-          desc.style.fontWeight = '600';
-          desc.textContent = prop.description;
-
-          const btnRow = document.createElement('div');
-          btnRow.className = 'boss-btn-row';
-
+          const buttons = document.createElement('div');
+          buttons.className = 'boss-btn-row';
+          const action = (label: string, enabled: boolean, tone: string, onClick: () => void) => {
+            const button = sheetButton(label, `card-btn ${enabled ? tone : ''}`, () => { onClick(); render(); });
+            button.disabled = !enabled;
+            buttons.append(button);
+          };
+          if (!isOwned && !isRented && prop.rentPerDay !== null) {
+            const rent = prop.rentPerDay;
+            action(`KİRALA · ₺${rent}/gün`, profile.money >= rent, 'comic-btn--yellow', () => {
+              sound.playCash();
+              profile.money -= rent;
+              profile.totalExpenses.homeRent = (profile.totalExpenses.homeRent ?? 0) + rent;
+              boss.rentedPropertyId = prop.id;
+              boss.homePropertyId = prop.id;
+              boss.unpaidRentDays = 0;
+              commitProfile(`${prop.name} kiralandı. İlk gün ödendi.`);
+            });
+          }
           if (!isOwned) {
-            const canBuy = profile.money >= prop.buyPrice;
-            const buyBtn = document.createElement('button');
-            buyBtn.type = 'button';
-            buyBtn.className = `comic-btn ${canBuy ? 'comic-btn--success' : ''}`;
-            buyBtn.style.padding = '6px 11px';
-            buyBtn.style.fontSize = '11.5px';
-            buyBtn.textContent = `SATIN AL · ₺${prop.buyPrice.toLocaleString('tr-TR')}`;
-            buyBtn.disabled = !canBuy;
-            buyBtn.addEventListener('click', () => {
-              if (!canBuy) return;
+            action(`SATIN AL · ₺${prop.buyPrice.toLocaleString('tr-TR')}`, profile.money >= prop.buyPrice, 'comic-btn--success', () => {
               sound.playCash();
               profile.money -= prop.buyPrice;
               boss.ownedPropertyIds.push(prop.id);
-              if (boss.rentedPropertyId === prop.id) boss.rentedPropertyId = null;
+              if (boss.rentedPropertyId === prop.id) { boss.rentedPropertyId = null; boss.unpaidRentDays = 0; }
               boss.homePropertyId = prop.id;
-              commitProfile(`🏠 ${prop.name} satın alındı ve aktif evin yapıldı!`);
-              render();
+              commitProfile(`${prop.name} artık senin.`);
             });
-            btnRow.appendChild(buyBtn);
-
-            if (!isRented && prop.rentPerShift !== null) {
-              const rentFee = prop.rentPerShift;
-              const canRent = profile.money >= rentFee;
-              const rentBtn = document.createElement('button');
-              rentBtn.type = 'button';
-              rentBtn.className = `comic-btn ${canRent ? 'comic-btn--yellow' : ''}`;
-              rentBtn.style.padding = '6px 11px';
-              rentBtn.style.fontSize = '11.5px';
-              rentBtn.textContent = `KİRALA · ₺${rentFee}/vardiya`;
-              rentBtn.disabled = !canRent;
-              rentBtn.addEventListener('click', () => {
-                if (!canRent) return;
-                sound.playCash();
-                profile.money -= rentFee;
-                boss.rentedPropertyId = prop.id;
-                boss.homePropertyId = prop.id;
-                commitProfile(`🔑 ${prop.name} kiralandı (₺${rentFee}/vardiya)!`);
-                render();
-              });
-              btnRow.appendChild(rentBtn);
-            } else if (isRented) {
-              const cancelBtn = document.createElement('button');
-              cancelBtn.type = 'button';
-              cancelBtn.className = 'comic-btn';
-              cancelBtn.style.padding = '6px 10px';
-              cancelBtn.style.fontSize = '11px';
-              cancelBtn.textContent = 'KİRAYI BİTİR';
-              cancelBtn.addEventListener('click', () => {
-                sound.playClick();
-                boss.rentedPropertyId = null;
-                if (boss.homePropertyId === prop.id) {
-                  boss.homePropertyId = boss.ownedPropertyIds[boss.ownedPropertyIds.length - 1] ?? null;
-                }
-                commitProfile(`Kiralık sözleşmesi sonlandırıldı.`);
-                render();
-              });
-              btnRow.appendChild(cancelBtn);
-            }
           }
-
+          if ((isOwned || isRented) && storeCtx?.onNavigateHome) {
+            buttons.append(sheetButton('EVE GİT', 'card-btn comic-btn--yellow', () => { dialog.close(); storeCtx.onNavigateHome!(prop.id); }));
+          }
           if ((isOwned || isRented) && !isHome) {
-            const setHomeBtn = document.createElement('button');
-            setHomeBtn.type = 'button';
-            setHomeBtn.className = 'comic-btn comic-btn--yellow';
-            setHomeBtn.style.padding = '6px 11px';
-            setHomeBtn.style.fontSize = '11.5px';
-            setHomeBtn.textContent = 'EVİM YAP';
-            setHomeBtn.addEventListener('click', () => {
-              sound.playClick();
-              boss.homePropertyId = prop.id;
-              commitProfile(`🏠 Aktif evin ${prop.name} olarak güncellendi.`);
-              render();
-            });
-            btnRow.appendChild(setHomeBtn);
+            action('EVİM YAP', true, '', () => { boss.homePropertyId = prop.id; commitProfile(`Yeni evin: ${prop.name}.`); });
           }
-
-          card.append(head, desc, btnRow);
-          body.appendChild(card);
+          if (isRented) {
+            action('KİRAYI BİTİR', true, '', () => {
+              boss.rentedPropertyId = null;
+              boss.unpaidRentDays = 0;
+              if (boss.homePropertyId === prop.id) boss.homePropertyId = boss.ownedPropertyIds[boss.ownedPropertyIds.length - 1] ?? null;
+              commitProfile('Kira sözleşmesi bitti.');
+            });
+          }
+          const lines: Array<string | [string, string]> = [
+            ['Semt', getDistrictById(prop.district).name],
+            ['Tür', PROPERTY_CATEGORY_LABEL[prop.category]],
+            ['Kat', String(prop.floors ?? 4)],
+            ['Günlük kira', prop.rentPerDay === null ? 'Yalnızca satılık' : `₺${prop.rentPerDay}`],
+            prop.description,
+          ];
+          if (isRented && (boss.unpaidRentDays ?? 0) > 0) lines.unshift(['Geciken kira', `${boss.unpaidRentDays}/3 gün`]);
+          card.append(head, buttons, sheetDetails('Ayrıntılar', lines));
+          body.append(card);
         }
       } else if (activeTab === 'business') {
-        // ==================== İŞLETME & FİLO YÖNETİMİ (TAKSİ DURAĞI vs TAG ŞİRKETİ) ====================
+        // ==================== İŞLETME & FİLO ====================
         const tiers = getBusinessTiers(activeCareer);
         const curTier = tiers[Math.min(3, boss.businessLevel)] ?? tiers[0];
         const nextTier = boss.businessLevel < 3 ? tiers[boss.businessLevel + 1] : null;
         const activeVehId = isTag ? profile.activeTagVehicle : profile.activeTaxiVehicle;
-        const settlementPreview = computeBusinessShiftSettlement(
-          activeCareer,
-          boss,
-          profile.unlockedVehicles,
-          activeVehId
-        );
-
-        // 1. Taxi-exclusive: 06 T Taksi Plakası satın alma
-        if (!isTag) {
-          const licCard = document.createElement('div');
-          licCard.className = `boss-card ${boss.ownsTaxiLicense ? 'is-owned-taxi' : ''}`;
-          const lh = document.createElement('div');
-          lh.className = 'boss-card-head';
-          const lInfo = document.createElement('div');
-          lInfo.innerHTML = `<div style="font-weight:900;font-size:14px;">🪪 06 T Ticari Taksi Plakası</div>
-            <div style="font-size:11.5px;font-weight:700;color:#334155;margin-top:2px;">
-              ${
-                boss.ownsTaxiLicense
-                  ? 'Plakan kendi adına kayıtlı! Vardiya Plaka Kirası kalıcı olarak ₺0.'
-                  : 'Kendi kurgusal 06 T plakanı al; her 3 saatte kesilen Plaka Kirasından tamamen kurtul!'
-              }
-            </div>`;
-          const lBtn = document.createElement('button');
-          lBtn.type = 'button';
-          if (boss.ownsTaxiLicense) {
-            lBtn.className = 'comic-btn comic-btn--dark';
-            lBtn.style.padding = '6px 11px';
-            lBtn.textContent = 'SAHİBİSİN';
-            lBtn.disabled = true;
-          } else {
-            const canLic = profile.money >= TAXI_LICENSE_PRICE;
-            lBtn.className = `comic-btn ${canLic ? 'comic-btn--success' : ''}`;
-            lBtn.style.padding = '6px 11px';
-            lBtn.textContent = `₺${TAXI_LICENSE_PRICE.toLocaleString('tr-TR')}`;
-            lBtn.disabled = !canLic;
-            lBtn.addEventListener('click', () => {
-              if (!canLic) return;
-              sound.playCash();
-              profile.money -= TAXI_LICENSE_PRICE;
-              boss.ownsTaxiLicense = true;
-              commitProfile('🪪 06 T Ticari Taksi Plakası senin oldu! Artık Plaka Kirası ödemiyorsun.');
-              render();
-            });
-          }
-          lh.append(lInfo, lBtn);
-          licCard.appendChild(lh);
-          body.appendChild(licCard);
-        }
-
-        // 2. Private Taxi Station (Taxi) OR Private Mobility Company (TAG)
-        const bizCard = document.createElement('div');
-        bizCard.className = `boss-card ${boss.businessLevel > 0 ? ownedCardCls : ''}`;
-        const bh = document.createElement('div');
-        bh.className = 'boss-card-head';
-        const bLeft = document.createElement('div');
-        bLeft.innerHTML = `<div style="font-weight:900;font-size:14px;">${isTag ? '🏢 TAG Özel Ulaşım Şirketi' : '🚕 Özel Taksi Durağı'} · Sv.${boss.businessLevel}/3</div>
-          <div style="font-size:12px;font-weight:800;color:#0f172a;margin-top:2px;">${curTier.title}</div>
-          <div style="font-size:11.5px;font-weight:600;color:#334155;margin-top:2px;">${curTier.description}</div>`;
-        bh.appendChild(bLeft);
-
-        if (nextTier) {
-          const canUp = profile.money >= nextTier.price;
-          const upBtn = document.createElement('button');
-          upBtn.type = 'button';
-          upBtn.className = `comic-btn ${canUp ? 'comic-btn--success' : ''}`;
-          upBtn.style.padding = '6px 11px';
-          upBtn.style.fontSize = '11.5px';
-          upBtn.textContent = `YÜKSELT · ₺${nextTier.price.toLocaleString('tr-TR')}`;
-          upBtn.disabled = !canUp;
-          upBtn.addEventListener('click', () => {
-            if (!canUp) return;
+        const settlement = computeBusinessShiftSettlement(activeCareer, boss, profile.unlockedVehicles, activeVehId);
+        const bizCard = (title: string, facts: string, mine: boolean) => {
+          const card = document.createElement('div');
+          card.className = `boss-card ${mine ? ownedCardCls : ''}`;
+          const t = document.createElement('div');
+          t.className = 'card-title';
+          t.textContent = title;
+          const f = document.createElement('div');
+          f.className = 'card-facts';
+          f.textContent = facts;
+          card.append(t, f);
+          body.append(card);
+          return card;
+        };
+        const payButton = (label: string, price: number, onPay: () => void) => {
+          const button = sheetButton(`${label} · ₺${price.toLocaleString('tr-TR')}`, `card-btn ${profile.money >= price ? 'comic-btn--success' : ''}`, () => {
+            if (profile.money < price) return;
             sound.playCash();
-            profile.money -= nextTier.price;
-            boss.businessLevel = nextTier.level;
-            boss.businessName = nextTier.title;
-            commitProfile(`🏢 ${nextTier.title} kuruldu (Şoför kapasitesi: ${nextTier.driverCapacity})!`);
+            profile.money -= price;
+            onPay();
             render();
           });
-          bh.appendChild(upBtn);
-        } else {
-          const maxB = document.createElement('span');
-          maxB.className = 'boss-pill';
-          maxB.style.background = isTag ? '#16a34a' : '#d97706';
-          maxB.textContent = 'ZİRVE SEVİYE';
-          bh.appendChild(maxB);
-        }
-        bizCard.appendChild(bh);
+          button.disabled = profile.money < price;
+          return button;
+        };
 
+        const company = bizCard(curTier.title, boss.businessLevel
+          ? `Seviye ${boss.businessLevel}/3 · Şoför ${boss.hiredDrivers.length}/${curTier.driverCapacity}`
+          : 'Şoför çalıştırmak için ilk seviyeyi kur.', boss.businessLevel > 0);
         if (nextTier) {
-          const nextHint = document.createElement('div');
-          nextHint.style.fontSize = '11px';
-          nextHint.style.fontWeight = '700';
-          nextHint.style.color = '#475569';
-          nextHint.textContent = `Sonraki Seviye (${nextTier.title}): ${nextTier.description}`;
-          bizCard.appendChild(nextHint);
+          company.append(payButton(`${nextTier.title.toLocaleUpperCase('tr-TR')}`, nextTier.price, () => {
+            boss.businessLevel = nextTier.level;
+            boss.businessName = nextTier.title;
+            commitProfile(`${nextTier.title} kuruldu.`);
+          }));
+        }
+        company.append(sheetDetails('Gelir ve seviye ayrıntıları', [
+          ['2 saatlik net', `₺${settlement.net}`],
+          ['Brüt', `₺${settlement.gross}`],
+          ['Maaşlar', `-₺${settlement.salaries}`],
+          ['Bakım', `-₺${settlement.maintenance}`],
+          ['Toplam filo geliri', `₺${Math.round(boss.businessTotalNet).toLocaleString('tr-TR')}`],
+          curTier.description,
+          ...(nextTier ? [`Sonraki: ${nextTier.description}`] : []),
+          'Şoförler sen mesaideyken, kullanmadığın araçlarla çalışır. Gelir, bir sefer tamamladıktan sonra iki oyun saatinde bir gelir.',
+        ]));
+
+        if (!isTag) {
+          const plate = bizCard('06 T taksi plakası', boss.ownsTaxiLicense ? 'Senin. Plaka kirası ödemiyorsun.' : 'Plaka kirasını kalıcı olarak kaldırır.', boss.ownsTaxiLicense);
+          if (!boss.ownsTaxiLicense) {
+            plate.append(payButton('SATIN AL', TAXI_LICENSE_PRICE, () => {
+              boss.ownsTaxiLicense = true;
+              commitProfile('06 T taksi plakası artık senin.');
+            }));
+          }
         }
 
-        const revBox = document.createElement('div');
-        revBox.className = 'boss-summary-bar';
-        revBox.innerHTML = `<span>📊 Sefer tamamlandığında 2 saatlik filo neti: <strong style="color:#15803d;">+₺${settlementPreview.net}</strong> (Brüt ₺${settlementPreview.gross} · Maaş -₺${settlementPreview.salaries} · Bakım -₺${settlementPreview.maintenance})</span>
-          <span>Toplam Filo Geliri: ₺${Math.round(boss.businessTotalNet).toLocaleString('tr-TR')}</span>`;
-        bizCard.appendChild(revBox);
-
-        const note = document.createElement('div');
-        note.style.fontSize = '10.5px';
-        note.style.fontWeight = '700';
-        note.style.color = '#64748b';
-        note.textContent =
-          'Not: NPC şoförler yalnızca sen aktif mesaideyken, senin kullanmadığın yedek araçlarla çalışır ve 2 oyun saatinde bir net gelir aktarır.';
-        bizCard.appendChild(note);
-        body.appendChild(bizCard);
-
-        // 3. Hired Drivers + Candidate Roster
-        const drvHeading = document.createElement('h2');
-        drvHeading.className = 'settings-box-title';
-        drvHeading.textContent = `FİLO ŞOFÖRLERİ (${boss.hiredDrivers.length} / ${curTier.driverCapacity})`;
-        body.appendChild(drvHeading);
-
-        if (boss.hiredDrivers.length > 0) {
-          for (const hd of boss.hiredDrivers) {
-            const assignedVeh = getVehicleById(hd.assignedVehicleId);
-            const inUseByPlayer = hd.assignedVehicleId === activeVehId;
-            const dCard = document.createElement('div');
-            dCard.className = `boss-card ${ownedCardCls}`;
-            const row = document.createElement('div');
-            row.className = 'boss-card-head';
-            const info = document.createElement('div');
-            info.innerHTML = `<div style="font-weight:900;font-size:13.5px;">👤 ${hd.name}</div>
-              <div style="font-size:11.5px;font-weight:700;color:#334155;">Araç: ${assignedVeh.name} ${
-              inUseByPlayer ? '⚠️ (Şu an sende! Başka araç seç)' : '✅ Mesaiye hazır'
-            }</div>
-              <div style="font-size:11px;font-weight:600;color:#475569;">Beceri x${hd.skill.toFixed(
-                2
-              )} · Vardiya Maaşı ₺${hd.shiftSalary} · Toplam Kazandırdığı: ₺${Math.round(hd.totalEarned)}</div>`;
-            const fireBtn = document.createElement('button');
-            fireBtn.type = 'button';
-            fireBtn.className = 'comic-btn';
-            fireBtn.style.padding = '5px 9px';
-            fireBtn.style.fontSize = '11px';
-            fireBtn.textContent = 'AYIR';
-            fireBtn.addEventListener('click', () => {
-              sound.playClick();
-              boss.hiredDrivers = boss.hiredDrivers.filter((x) => x.id !== hd.id);
-              commitProfile(`${hd.name} filodan ayrıldı.`);
+        for (const driver of boss.hiredDrivers) {
+          const busy = driver.assignedVehicleId === activeVehId;
+          const card = bizCard(driver.name, `${getVehicleById(driver.assignedVehicleId).name}${busy ? ' · Bu aracı sen kullanıyorsun' : ' · Çalışıyor'}`, true);
+          card.append(
+            sheetButton('AYIR', 'card-btn', () => {
+              boss.hiredDrivers = boss.hiredDrivers.filter((x) => x.id !== driver.id);
+              commitProfile(`${driver.name} filodan ayrıldı.`);
               render();
-            });
-            row.append(info, fireBtn);
-            dCard.appendChild(row);
-            body.appendChild(dCard);
-          }
+            }),
+            sheetDetails('Ayrıntılar', [
+              ['Beceri', `×${driver.skill.toFixed(2)}`], ['Vardiya maaşı', `₺${driver.shiftSalary}`], ['Kazandırdığı', `₺${Math.round(driver.totalEarned)}`],
+            ])
+          );
         }
 
-        const freeVehicles = getAvailableFleetVehicles(
-          activeCareer,
-          profile.unlockedVehicles,
-          activeVehId,
-          boss.hiredDrivers
-        );
-        const candidates = NPC_DRIVER_ROSTER.filter(
-          (c) => c.career === activeCareer && !boss.hiredDrivers.some((h) => h.id === c.id)
-        );
-
-        if (boss.businessLevel === 0) {
-          const lockBox = document.createElement('div');
-          lockBox.className = 'boss-summary-bar';
-          lockBox.textContent = isTag
-            ? '🔒 NPC TAG şoförü işe almak için önce TAG Özel Ulaşım Şirketini Sv.1 kur.'
-            : '🔒 NPC Taksi şoförü işe almak için önce Özel Taksi Durağını Sv.1 kur.';
-          body.appendChild(lockBox);
-        } else if (boss.hiredDrivers.length < curTier.driverCapacity) {
-          if (freeVehicles.length === 0) {
-            const noCarBox = document.createElement('div');
-            noCarBox.className = 'boss-summary-bar';
-            noCarBox.textContent =
-              '🚗 Yeni şoföre verecek boşta yedek araç yok. GALERİ sekmesinden ikinci bir araç satın al!';
-            body.appendChild(noCarBox);
-          }
-          for (const cand of candidates) {
-            const cCard = document.createElement('div');
-            cCard.className = 'boss-card';
-            const cHead = document.createElement('div');
-            cHead.className = 'boss-card-head';
-            const cInfo = document.createElement('div');
-            cInfo.innerHTML = `<div style="font-weight:900;font-size:13.5px;">🧑‍✈️ ${cand.name}</div>
-              <div style="font-size:11.5px;font-weight:600;color:#334155;">${cand.bio}</div>
-              <div style="font-size:11px;font-weight:800;color:#475569;margin-top:2px;">Beceri x${cand.skill.toFixed(
-                2
-              )} · Maaş ₺${cand.shiftSalary}/vardiya · İmza ₺${cand.hireCost}</div>`;
-            cHead.appendChild(cInfo);
-            cCard.appendChild(cHead);
-
-            const actRow = document.createElement('div');
-            actRow.className = 'boss-btn-row';
-            if (freeVehicles.length > 0) {
-              const sel = document.createElement('select');
-              sel.className = 'boss-select';
-              for (const fv of freeVehicles) {
-                const opt = document.createElement('option');
-                opt.value = fv.id;
-                opt.textContent = fv.name;
-                sel.appendChild(opt);
-              }
-              if (selectedHireVehicle[cand.id] && freeVehicles.some((fv) => fv.id === selectedHireVehicle[cand.id])) {
-                sel.value = selectedHireVehicle[cand.id];
-              } else {
-                selectedHireVehicle[cand.id] = freeVehicles[0].id;
-              }
-              sel.addEventListener('change', () => {
-                selectedHireVehicle[cand.id] = sel.value;
-              });
-              actRow.appendChild(sel);
+        if (boss.businessLevel > 0 && boss.hiredDrivers.length < curTier.driverCapacity) {
+          const freeVehicles = getAvailableFleetVehicles(activeCareer, profile.unlockedVehicles, activeVehId, boss.hiredDrivers);
+          const heading = document.createElement('h2');
+          heading.className = 'settings-box-title';
+          heading.textContent = 'ŞOFÖR AL';
+          body.append(heading);
+          if (!freeVehicles.length) body.append(sheetMessage('Önce galeriden yedek bir araç al.'));
+          for (const cand of NPC_DRIVER_ROSTER.filter((c) => c.career === activeCareer && !boss.hiredDrivers.some((h) => h.id === c.id))) {
+            const card = bizCard(cand.name, `Beceri ×${cand.skill.toFixed(2)} · Maaş ₺${cand.shiftSalary}`, false);
+            if (freeVehicles.length) {
+              const select = document.createElement('select');
+              select.className = 'boss-select';
+              select.setAttribute('aria-label', `${cand.name} için araç`);
+              for (const vehicle of freeVehicles) select.add(new Option(vehicle.name, vehicle.id));
+              if (!freeVehicles.some((v) => v.id === selectedHireVehicle[cand.id])) selectedHireVehicle[cand.id] = freeVehicles[0].id;
+              select.value = selectedHireVehicle[cand.id];
+              select.addEventListener('change', () => { selectedHireVehicle[cand.id] = select.value; });
+              card.append(select, payButton('İŞE AL', cand.hireCost, () => {
+                boss.hiredDrivers.push({
+                  id: cand.id, name: cand.name, career: activeCareer, assignedVehicleId: selectedHireVehicle[cand.id],
+                  skill: cand.skill, shiftSalary: cand.shiftSalary, totalEarned: 0,
+                });
+                commitProfile(`${cand.name} filona katıldı.`);
+              }));
             }
-
-            const canHire = freeVehicles.length > 0 && profile.money >= cand.hireCost;
-            const hireBtn = document.createElement('button');
-            hireBtn.type = 'button';
-            hireBtn.className = `comic-btn ${canHire ? 'comic-btn--success' : ''}`;
-            hireBtn.style.padding = '5px 11px';
-            hireBtn.style.fontSize = '11.5px';
-            hireBtn.textContent = freeVehicles.length === 0 ? 'YEDEK ARAÇ GEREKİR' : `İŞE AL · ₺${cand.hireCost}`;
-            hireBtn.disabled = !canHire;
-            hireBtn.addEventListener('click', () => {
-              if (!canHire) return;
-              const chosenId = selectedHireVehicle[cand.id] || freeVehicles[0]?.id;
-              if (!chosenId) return;
-              sound.playCash();
-              profile.money -= cand.hireCost;
-              boss.hiredDrivers.push({
-                id: cand.id,
-                name: cand.name,
-                career: activeCareer,
-                assignedVehicleId: chosenId,
-                skill: cand.skill,
-                shiftSalary: cand.shiftSalary,
-                totalEarned: 0,
-              });
-              commitProfile(`🧑‍✈️ ${cand.name} filona katıldı (${getVehicleById(chosenId).name})!`);
-              render();
-            });
-            actRow.appendChild(hireBtn);
-            cCard.appendChild(actRow);
-            body.appendChild(cCard);
+            card.append(sheetDetails('Hakkında', [cand.bio]));
           }
         }
 
-        // 4. Career Boss Milestones
-        const msHeading = document.createElement('h2');
-        msHeading.className = 'settings-box-title';
-        msHeading.textContent = 'PATRONLUK HEDEFLERİ & ÖDÜLLERİ';
-        body.appendChild(msHeading);
-
-        for (const ms of BOSS_MILESTONES) {
-          const done = boss.claimedMilestones.includes(ms.id);
-          const mCard = document.createElement('div');
-          mCard.className = `boss-card ${done ? ownedCardCls : ''}`;
-          mCard.style.padding = '8px 10px';
-          mCard.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-            <strong style="font-size:12.5px;">${done ? '✅' : '🎯'} ${ms.title}</strong>
-            <span class="boss-pill" style="background:${done ? '#16a34a' : '#334155'};">${
-            done ? 'ALINDI' : `+₺${ms.reward}`
-          }</span>
-          </div>
-          <div style="font-size:11px;font-weight:600;color:#475569;">${ms.description}</div>`;
-          body.appendChild(mCard);
-        }
+        const done = BOSS_MILESTONES.filter((ms) => boss.claimedMilestones.includes(ms.id)).length;
+        body.append(sheetDetails(`Hedefler (${done}/${BOSS_MILESTONES.length})`, BOSS_MILESTONES.flatMap((ms): Array<string | [string, string]> => [
+          [ms.title, boss.claimedMilestones.includes(ms.id) ? 'Alındı ✓' : `+₺${ms.reward}`], ms.description,
+        ])));
       } else {
-        // ==================== GALERİ (14 ARAÇ: 7 TAKSİ + 7 TAG · 6 SINIF) ====================
+        // ==================== GALERİ ====================
         const capBar = document.createElement('div');
         capBar.className = 'boss-summary-bar';
         const capTxt = document.createElement('span');
-        capTxt.textContent = `🚗 Garaj Kapasitesi: ${careerOwnedVehIds.length} / ${garageCap} araç`;
-        capBar.appendChild(capTxt);
-        if (nextGarageCost !== null) {
-          const addSlotBtn = document.createElement('button');
-          addSlotBtn.type = 'button';
-          const canAdd = profile.money >= nextGarageCost;
-          addSlotBtn.className = `comic-btn ${canAdd ? 'comic-btn--yellow' : ''}`;
-          addSlotBtn.style.padding = '4px 9px';
-          addSlotBtn.style.fontSize = '11px';
-          addSlotBtn.textContent = `+1 Garaj Slotu · ₺${nextGarageCost}`;
-          addSlotBtn.disabled = !canAdd;
-          addSlotBtn.addEventListener('click', () => {
-            if (!canAdd) return;
-            sound.playCash();
-            profile.money -= nextGarageCost;
-            boss.extraGarageSlots += 1;
-            commitProfile(`🚗 Garaj +1 genişletildi (${computeGarageCapacity(boss)} araçlık yer)!`);
-            render();
-          });
-          capBar.appendChild(addSlotBtn);
-        }
-        body.appendChild(capBar);
+        capTxt.textContent = `Garaj ${careerOwnedVehIds.length}/${garageCap} araç`;
+        capBar.append(capTxt);
+        if (nextGarageCost !== null) capBar.append(buildGarageUpgrade(nextGarageCost));
+        body.append(capBar);
 
         const sections: Array<{ title: string; career: CareerMode }> =
           activeCareer === 'taxi'
-            ? [{ title: '06 ANKARA TAKSİ GALERİSİ (EKONOMİ → VIP)', career: 'taxi' }]
-            : [{ title: 'TAG SİVİL FİLO GALERİSİ (EKONOMİ → VIP)', career: 'tag' }];
+            ? [{ title: 'TAKSİLER', career: 'taxi' }]
+            : [{ title: 'TAG ARAÇLARI', career: 'tag' }];
 
         const custForPreview = profile.customization ?? createDefaultCustomization();
 
@@ -2076,7 +1794,7 @@ export class ModalManager {
             const nameCol = document.createElement('div');
             const vName = document.createElement('div');
             vName.style.fontWeight = '900';
-            vName.style.fontSize = '14.5px';
+            vName.style.fontSize = '15.5px';
             vName.textContent = v.name;
 
             const badgeRow = document.createElement('div');
@@ -2097,8 +1815,8 @@ export class ModalManager {
             vPlate.textContent = vPlateObj.text;
             badgeRow.appendChild(vPlate);
 
-            if (v.career === 'tag' && v.tagCategory) {
-              const catMeta = TAG_CATEGORY_META[v.tagCategory];
+            const catMeta = v.career === 'tag' && v.tagCategory ? TAG_CATEGORY_META[v.tagCategory] : null;
+            if (catMeta && catMeta.shortLabel !== clsMeta.label.toLocaleUpperCase('tr-TR')) {
               const catBadge = document.createElement('span');
               catBadge.className = 'boss-pill';
               catBadge.style.background = catMeta.color;
@@ -2124,13 +1842,13 @@ export class ModalManager {
             if (equipped) {
               actBtn.className = 'comic-btn comic-btn--dark';
               actBtn.style.padding = '5px 11px';
-              actBtn.style.fontSize = '11.5px';
+              actBtn.style.fontSize = '13.5px';
               actBtn.textContent = 'SEÇİLİ';
               actBtn.disabled = true;
             } else if (owned) {
               actBtn.className = 'comic-btn comic-btn--yellow';
               actBtn.style.padding = '5px 11px';
-              actBtn.style.fontSize = '11.5px';
+              actBtn.style.fontSize = '13.5px';
               actBtn.textContent = 'KULLAN';
               actBtn.addEventListener('click', () => {
                 sound.playClick();
@@ -2149,7 +1867,7 @@ export class ModalManager {
               const canBuy = lvlOk && hasSpace && profile.money >= v.price;
               actBtn.className = `comic-btn ${canBuy ? 'comic-btn--success' : ''}`;
               actBtn.style.padding = '5px 11px';
-              actBtn.style.fontSize = '11.5px';
+              actBtn.style.fontSize = '13.5px';
               actBtn.textContent = !lvlOk
                 ? `Sv.${v.minTagLevel}`
                 : !hasSpace
@@ -2176,7 +1894,7 @@ export class ModalManager {
               sellBtn.type = 'button';
               sellBtn.className = 'comic-btn';
               sellBtn.style.padding = '3px 8px';
-              sellBtn.style.fontSize = '10px';
+              sellBtn.style.fontSize = '12.5px';
               sellBtn.textContent = `SAT (+₺${resaleVal.toLocaleString('tr-TR')})`;
               sellBtn.addEventListener('click', () => {
                 sound.playCash();
@@ -2201,20 +1919,16 @@ export class ModalManager {
             head.append(left, actionsCol);
 
             const missionUnlockHint =
-              clsMeta.rank >= 4
-                ? 'VIP & Esenboğa elit transferleri açık'
-                : clsMeta.rank >= 3
-                ? 'Premium & otel transferleri açık'
-                : clsMeta.rank >= 2
-                ? 'Konfor sınıfı yolcular açık'
-                : 'Şehir içi standart seferler';
-            const desc = document.createElement('p');
-            desc.style.margin = '0';
-            desc.style.fontSize = '11.5px';
-            desc.style.fontWeight = '600';
-            desc.textContent = `${v.description} · İç Mekan: ${v.interiorLabel ?? 'Standart'} · Bakım: ₺${
-              v.maintenancePerKm ?? 5
-            }/km · ${missionUnlockHint}`;
+              clsMeta.rank >= 4 ? 'VIP ve Esenboğa' : clsMeta.rank >= 3 ? 'Premium ve otel' : clsMeta.rank >= 2 ? 'Konfor' : 'Şehir içi';
+            const info: Array<string | [string, string]> = [
+              ['Açtığı seferler', missionUnlockHint],
+              ['İç mekân', v.interiorLabel ?? 'Standart'],
+              ['Bakım', `₺${v.maintenancePerKm ?? 5}/km`],
+            ];
+            if (owned) {
+              info.push(['Sağlık', `%${Math.round(100 - getVehicleDamage(boss, v.id))}`], ['Kaza', String(getVehicleAccidents(boss, v.id))]);
+            }
+            info.push(v.description);
 
             const stats = document.createElement('div');
             stats.className = 'stat-bars stat-bars-4';
@@ -2229,78 +1943,7 @@ export class ModalManager {
               <div>Bahşiş<div class="stat-mini-bar"><span style="width:${tipPct}%"></span></div></div>
             `;
 
-            card.append(head, desc, stats);
-
-            // Owned vehicle condition, accident history & direct partial/full repair controls
-            if (owned) {
-              const dmg = getVehicleDamage(boss, v.id);
-              const healthPct = Math.max(0, Math.round(100 - dmg));
-              const vehAcc = getVehicleAccidents(boss, v.id);
-              const condRow = document.createElement('div');
-              condRow.className = 'boss-summary-bar';
-              condRow.style.padding = '5px 8px';
-              condRow.style.fontSize = '11px';
-              const condTxt = document.createElement('span');
-              condTxt.style.color = dmg >= 70 ? '#b91c1c' : dmg >= 35 ? '#b45309' : '#15803d';
-              const discHint =
-                locRepairDiscount > 0
-                  ? `${locRepairShopName ?? 'Servis'} -%${locRepairDiscount}`
-                  : 'OSTİM’de -%20';
-              condTxt.textContent =
-                dmg <= 0
-                  ? `✅ Sağlık %100 · Hasar %0 · Kaza: ${vehAcc} (Toplam: ${boss.lifetimeAccidents ?? 0})`
-                  : `🔧 Sağlık %${healthPct} · Hasar %${Math.round(dmg)} · Kaza: ${vehAcc} (${discHint})`;
-              condRow.appendChild(condTxt);
-
-              if (dmg > 0) {
-                const repBtns = document.createElement('div');
-                repBtns.className = 'boss-btn-row';
-                const qPartial = computeRepairCost(v, dmg, 'partial', locRepairDiscount);
-                const qFull = computeRepairCost(v, dmg, 'full', locRepairDiscount);
-
-                if (dmg >= 25) {
-                  const pBtn = document.createElement('button');
-                  pBtn.type = 'button';
-                  const canP = profile.money >= qPartial.cost;
-                  pBtn.className = `comic-btn ${canP ? 'comic-btn--yellow' : ''}`;
-                  pBtn.style.padding = '3px 7px';
-                  pBtn.style.fontSize = '10px';
-                  pBtn.textContent = `KISMİ TAMİR · ₺${qPartial.cost}`;
-                  pBtn.disabled = !canP;
-                  pBtn.addEventListener('click', () => {
-                    if (!canP) return;
-                    sound.playCash();
-                    profile.money -= qPartial.cost;
-                    boss.vehicleDamage[v.id] = qPartial.targetDamage;
-                    // Never reset lifetimeAccidents or vehicleAccidents on repair!
-                    commitProfile(`🔧 ${v.name} kısmen onarıldı (Hasar: %${Math.round(qPartial.targetDamage)}).`);
-                    render();
-                  });
-                  repBtns.appendChild(pBtn);
-                }
-
-                const fBtn = document.createElement('button');
-                fBtn.type = 'button';
-                const canF = profile.money >= qFull.cost;
-                fBtn.className = `comic-btn ${canF ? 'comic-btn--success' : ''}`;
-                fBtn.style.padding = '3px 7px';
-                fBtn.style.fontSize = '10px';
-                fBtn.textContent = `TAM TAMİR · ₺${qFull.cost}`;
-                fBtn.disabled = !canF;
-                fBtn.addEventListener('click', () => {
-                  if (!canF) return;
-                  sound.playCash();
-                  profile.money -= qFull.cost;
-                  boss.vehicleDamage[v.id] = 0;
-                  // Never reset lifetimeAccidents or vehicleAccidents on repair!
-                  commitProfile(`🔧 ${v.name} tamamen onarıldı (%0 hasar)!`);
-                  render();
-                });
-                repBtns.appendChild(fBtn);
-                condRow.appendChild(repBtns);
-              }
-              card.appendChild(condRow);
-            }
+            card.append(head, stats, sheetDetails('Ayrıntılar', info));
 
             body.appendChild(card);
           }
@@ -2322,145 +1965,100 @@ export class ModalManager {
     this.show(dialog);
   }
 
-  // ==================== 2b. OSTİM TAMİRHANE, BAKIM & ACİL YOL YARDIM ====================
+  // ==================== 2b. SERVİS EKRANLARI: ONARIM · BAKIM · YAKIT · YIKAMA · DİNLENME · YOL YARDIM ====================
+  /** Empties a service dialog and gives it one clear way back. */
+  private openSheet(shell: { dialog: HTMLDialogElement; body: HTMLElement; footer: HTMLElement; titleEl: HTMLElement }, title: string, closable = true) {
+    shell.titleEl.textContent = title;
+    shell.body.replaceChildren();
+    shell.footer.replaceChildren();
+    if (closable) shell.footer.append(sheetButton('MESAİYE DÖN', 'continue-big-btn', () => shell.dialog.close()));
+    shell.dialog.querySelector('.dialog-close-btn')?.classList.toggle('is-hidden', !closable);
+    return shell;
+  }
+
   openRepairShopModal(opts: {
     vehicle: VehicleDef;
     damagePct: number;
-    maintenancePct?: number;
     money: number;
     isBreakdown: boolean;
     shopName?: string;
     discountPct?: number;
     onRepair: (mode: 'partial' | 'full' | 'emergency') => void;
-    onMaintain?: (mode: 'partial' | 'full') => void;
+    onOpenMaintenance?: () => void;
   }): void {
-    const { dialog, body, footer } = this.repairDlg;
-    body.replaceChildren();
-    footer.replaceChildren();
-
-    const discount = opts.discountPct ?? (opts.isBreakdown ? 0 : REPAIR_SHOPS[0].discountPct);
-    const shopLabel = opts.shopName || (opts.isBreakdown ? 'Ankara Yol Yardım & OSTİM Çekici' : REPAIR_SHOPS[0].name);
-    const maintPct = Math.round(opts.maintenancePct ?? 100);
-    const qPartial = computeRepairCost(opts.vehicle, opts.damagePct, 'partial', discount);
-    const qFull = computeRepairCost(opts.vehicle, opts.damagePct, 'full', discount);
-    const mPartial = computeMaintenanceServiceQuote(opts.vehicle, opts.maintenancePct ?? 100, 'partial', discount);
-    const mFull = computeMaintenanceServiceQuote(opts.vehicle, opts.maintenancePct ?? 100, 'full', discount);
-
-    const card = document.createElement('div');
-    card.className = 'boss-card';
-    card.innerHTML = `<div style="font-weight:900;font-size:15px;">🔧 ${shopLabel}</div>
-      <div style="font-size:12px;font-weight:700;color:#334155;">
-        Araç: <strong>${opts.vehicle.name}</strong> · Hasar: <strong style="color:${
-      opts.damagePct >= 70 ? '#b91c1c' : '#b45309'
-    };">%${Math.round(opts.damagePct)}</strong> · Bakım: <strong style="color:${
-      maintPct <= 35 ? '#b45309' : '#15803d'
-    };">%${maintPct}</strong> · Kasa: <strong>₺${Math.round(opts.money)}</strong>
-        ${discount > 0 ? ` · <span style="color:#15803d;">OSTİM/Servis -%${discount} İndirim!</span>` : ''}
-      </div>
-      <p style="margin:4px 0 0;font-size:12px;font-weight:600;color:#475569;">
-        ${
-          opts.isBreakdown
-            ? 'Araç hasarı %100 seviyesine ulaştığı için güvenlik amacıyla durduruldu. Aşağıdaki onarım seçeneklerinden birini seçerek mesaiye güvenle devam edebilirsin.'
-            : 'Kaporta hasarı onarımı ile periyodik mekanik bakım ayrı ayrı veya birlikte yapılabilir.'
-        }
-      </p>`;
-    body.appendChild(card);
-
-    const btnCol = document.createElement('div');
-    btnCol.style.display = 'flex';
-    btnCol.style.flexDirection = 'column';
-    btnCol.style.gap = '8px';
-
-    if (opts.damagePct > 0 && opts.shopName) {
-      const fullBtn = document.createElement('button');
-      fullBtn.type = 'button';
-      const canFull = opts.money >= qFull.cost;
-      fullBtn.className = `comic-btn ${canFull ? 'comic-btn--success' : ''}`;
-      fullBtn.textContent = `TAM HASAR ONARIMI (%0 Hasar) · ₺${qFull.cost}`;
-      fullBtn.disabled = !canFull;
-      fullBtn.addEventListener('click', () => {
-        if (!canFull) return;
-        opts.onRepair('full');
-        dialog.close();
-      });
-      btnCol.appendChild(fullBtn);
-
+    const { dialog, body } = this.openSheet(this.repairDlg, opts.isBreakdown ? 'ARAÇ ARIZALANDI' : 'ONARIM', !opts.isBreakdown);
+    const discount = opts.discountPct ?? 0;
+    const pick = (mode: 'partial' | 'full' | 'emergency') => { dialog.close(); opts.onRepair(mode); };
+    body.append(
+      sheetHead(opts.shopName ?? 'Acil yol yardım', opts.money, opts.vehicle.name),
+      sheetMeter('Araç sağlığı', 100 - opts.damagePct)
+    );
+    const options: HTMLElement[] = [];
+    if (opts.shopName && opts.damagePct > 0) {
+      const full = computeRepairCost(opts.vehicle, opts.damagePct, 'full', discount);
+      const partial = computeRepairCost(opts.vehicle, opts.damagePct, 'partial', discount);
+      options.push(sheetOption({ label: 'Tam onarım', result: 'Sağlık %100 olur', cost: full.cost, money: opts.money, primary: true, onPick: () => pick('full') }));
       if (opts.damagePct >= 25) {
-        const partBtn = document.createElement('button');
-        partBtn.type = 'button';
-        const canPart = opts.money >= qPartial.cost;
-        partBtn.className = `comic-btn ${canPart ? 'comic-btn--yellow' : ''}`;
-        partBtn.textContent = `KISMİ HASAR ONARIMI (%${Math.round(qPartial.targetDamage)} Hasar) · ₺${qPartial.cost}`;
-        partBtn.disabled = !canPart;
-        partBtn.addEventListener('click', () => {
-          if (!canPart) return;
-          opts.onRepair('partial');
-          dialog.close();
-        });
-        btnCol.appendChild(partBtn);
+        options.push(sheetOption({
+          label: 'Kısmi onarım', result: `Sağlık %${Math.round(100 - partial.targetDamage)} olur`, cost: partial.cost, money: opts.money, onPick: () => pick('partial'),
+        }));
       }
-
     }
     if (opts.isBreakdown) {
-        const emergBtn = document.createElement('button');
-        emergBtn.type = 'button';
-        emergBtn.className = 'comic-btn comic-btn--dark';
-        emergBtn.textContent = `ÜCRETSİZ ACİL YOL YARDIM (%${EMERGENCY_RECOVERY_DAMAGE_TARGET} Geçici Onarım)`;
-        emergBtn.addEventListener('click', () => {
-          sound.playClick();
-          opts.onRepair('emergency');
-          dialog.close();
-        });
-        btnCol.appendChild(emergBtn);
+      options.push(sheetOption({
+        label: 'Acil destek', result: `Geçici onarım, sağlık %${100 - EMERGENCY_RECOVERY_DAMAGE_TARGET} olur`, cost: 0, money: opts.money,
+        primary: options.length === 0, onPick: () => pick('emergency'),
+      }));
     }
-
-    if (!opts.isBreakdown && opts.onMaintain && maintPct < 98) {
-      const mFullBtn = document.createElement('button');
-      mFullBtn.type = 'button';
-      const canMFull = opts.money >= mFull.cost;
-      mFullBtn.className = `comic-btn ${canMFull ? 'comic-btn--success' : ''}`;
-      mFullBtn.textContent = `🛠️ TAM PERİYODİK BAKIM (%100) · ₺${mFull.cost}`;
-      mFullBtn.disabled = !canMFull;
-      mFullBtn.addEventListener('click', () => {
-        if (!canMFull) return;
-        opts.onMaintain?.('full');
-        dialog.close();
-      });
-      btnCol.appendChild(mFullBtn);
-
-      if (maintPct < 75) {
-        const mPartBtn = document.createElement('button');
-        mPartBtn.type = 'button';
-        const canMPart = opts.money >= mPartial.cost;
-        mPartBtn.className = `comic-btn ${canMPart ? 'comic-btn--yellow' : ''}`;
-        mPartBtn.textContent = `🛠️ KISMİ BAKIM (%${Math.round(mPartial.targetMaintenance)}) · ₺${mPartial.cost}`;
-        mPartBtn.disabled = !canMPart;
-        mPartBtn.addEventListener('click', () => {
-          if (!canMPart) return;
-          opts.onMaintain?.('partial');
-          dialog.close();
-        });
-        btnCol.appendChild(mPartBtn);
-      }
+    body.append(options.length ? sheetList(...options) : sheetMessage('Araç hasarsız.'));
+    if (opts.onOpenMaintenance && !opts.isBreakdown) {
+      body.append(sheetButton('BAKIM EKRANINA GEÇ', 'comic-btn--yellow', () => { dialog.close(); opts.onOpenMaintenance?.(); }));
     }
-    body.appendChild(btnCol);
-
-    if (!opts.isBreakdown) {
-      const closeBtn = document.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.className = 'comic-btn continue-big-btn';
-      closeBtn.textContent = 'ŞİMDİLİK VAZGEÇ';
-      closeBtn.addEventListener('click', () => {
-        sound.playClick();
-        dialog.close();
-      });
-      footer.appendChild(closeBtn);
-    }
-
+    body.append(sheetDetails('Ayrıntılar', [
+      ['Servis indirimi', discount > 0 ? `%${discount}` : 'Yok'],
+      'Onarım yalnızca hasarı giderir. Motor bakımı ayrı bir işlemdir, kaza geçmişi silinmez.',
+    ]));
     this.show(dialog);
   }
 
-  // ==================== 2b-ii. AKARYAKIT İSTASYONU & BOŞ DEPO YOL YARDIM ====================
+  openMaintenanceModal(opts: {
+    vehicle: VehicleDef;
+    maintenancePct: number;
+    money: number;
+    shopName: string;
+    discountPct: number;
+    onMaintain: (mode: 'partial' | 'full') => void;
+    onOpenRepair: () => void;
+  }): void {
+    const { dialog, body } = this.openSheet(this.repairDlg, 'BAKIM');
+    const pick = (mode: 'partial' | 'full') => { dialog.close(); opts.onMaintain(mode); };
+    const effect = getMaintenancePerformanceImpact(opts.maintenancePct);
+    body.append(sheetHead(opts.shopName, opts.money, opts.vehicle.name), sheetMeter('Motor bakımı', opts.maintenancePct));
+    if (opts.maintenancePct < 98) {
+      const full = computeMaintenanceServiceQuote(opts.vehicle, opts.maintenancePct, 'full', opts.discountPct);
+      const partial = computeMaintenanceServiceQuote(opts.vehicle, opts.maintenancePct, 'partial', opts.discountPct);
+      const list = sheetList(sheetOption({ label: 'Tam bakım', result: 'Bakım %100 olur', cost: full.cost, money: opts.money, primary: true, onPick: () => pick('full') }));
+      if (opts.maintenancePct < 75) {
+        list.append(sheetOption({
+          label: 'Kısmi bakım', result: `Bakım %${Math.round(partial.targetMaintenance)} olur`, cost: partial.cost, money: opts.money, onPick: () => pick('partial'),
+        }));
+      }
+      body.append(list);
+    } else {
+      body.append(sheetMessage('Araç bakımlı.'));
+    }
+    body.append(
+      sheetButton('ONARIM EKRANINA GEÇ', 'comic-btn--yellow', () => { dialog.close(); opts.onOpenRepair(); }),
+      sheetDetails('Ayrıntılar', [
+        ['Durum', effect.statusLabel],
+        ['Hızlanma', effect.accelMult < 1 ? `-%${Math.round((1 - effect.accelMult) * 100)}` : 'Tam'],
+        ['Servis indirimi', opts.discountPct > 0 ? `%${opts.discountPct}` : 'Yok'],
+        'Düşük bakım hızlanmayı azaltır ve yakıt tüketimini artırır.',
+      ])
+    );
+    this.show(dialog);
+  }
+
   openFuelStationModal(opts: {
     vehicle: VehicleDef;
     fuelPct: number;
@@ -2471,187 +2069,56 @@ export class ModalManager {
     stationName?: string;
     pricePerPct?: number;
     onRefuel: (mode: 'partial_25' | 'partial_50' | 'full' | 'roadside_paid' | 'roadside_free') => void;
+    onOpenRest?: () => void;
     onRewardedFuel?: () => void;
     onUpdateProfile?: (p: PlayerProfile) => void;
   }): void {
-    const { dialog, body, footer } = this.fuelDlg;
-    body.replaceChildren();
-    footer.replaceChildren();
-
-    const curFuel = Math.round(opts.fuelPct);
+    const { dialog, body } = this.openSheet(this.fuelDlg, opts.isEmpty ? 'YAKIT BİTTİ' : 'YAKIT', !opts.isEmpty);
     const price = opts.pricePerPct ?? FUEL_STATIONS[0].pricePerPct;
-    const prof = getVehicleFuelProfile(opts.vehicle);
-    const curLiters = Math.round(((curFuel / 100) * prof.tankLiters) * 10) / 10;
-    const sampleQuote = computeRefuelQuote(opts.vehicle, Math.min(curFuel, 50), 'partial_25', price);
-    const pricePerLiterStr = sampleQuote.pricePerLiter.toFixed(2);
-    const stationLabel = opts.isEmpty
-      ? 'Ankara Yol Yardım · Mobil Yakıt'
-      : opts.stationName || FUEL_STATIONS[0].name;
-
-    const card = document.createElement('div');
-    card.className = 'boss-card';
-    card.style.borderLeft = '5px solid #dc2626';
-    card.innerHTML = `<div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-        <strong style="font-size:15px;">⛽ ${stationLabel}</strong>
-        <span class="monetization-badge" style="background:#dc2626;">ANGARA PETROL</span>
-      </div>
-      <div style="font-size:12px;font-weight:700;color:#334155;margin-top:2px;">
-        Araç: <strong>${opts.vehicle.name}</strong> · Depo Kapasitesi: <strong>${prof.tankLiters} L</strong>
-      </div>
-      <div style="font-size:12px;font-weight:800;color:#1e293b;margin-top:3px;">
-        Mevcut Yakıt: <strong style="color:${curFuel <= 15 ? '#dc2626' : '#15803d'};">%${curFuel} (${curLiters}/${prof.tankLiters} L)</strong>
-      </div>
-      <div style="font-size:12px;font-weight:800;color:#1e293b;margin-top:2px;">
-        Litre Fiyatı: <strong style="color:#b45309;">₺${pricePerLiterStr} / L</strong> · Kasa: <strong>₺${Math.round(opts.money)}</strong>
-      </div>`;
-
-    // Animated Fuel Gauge & Progress Indicator
-    const gaugeWrap = document.createElement('div');
-    gaugeWrap.style.marginTop = '8px';
-    const gaugeLabel = document.createElement('div');
-    gaugeLabel.style.fontSize = '11.5px';
-    gaugeLabel.style.fontWeight = '800';
-    gaugeLabel.style.color = '#334155';
-    gaugeLabel.style.marginBottom = '4px';
-    gaugeLabel.textContent = opts.isEmpty
-      ? 'Depo boş — yol yardım veya ücretsiz acil destek ile devam edebilirsin.'
-      : curFuel >= 99
-      ? '✅ Depo tamamen dolu (%100).'
-      : 'Dolum seçeneği seçtiğinde yakıt pompası anında devreye girer.';
-
-    const gaugeTrack = document.createElement('div');
-    gaugeTrack.style.height = '14px';
-    gaugeTrack.style.borderRadius = '8px';
-    gaugeTrack.style.border = '2px solid #141218';
-    gaugeTrack.style.background = '#e2e8f0';
-    gaugeTrack.style.overflow = 'hidden';
-
-    const gaugeFill = document.createElement('div');
-    gaugeFill.style.height = '100%';
-    gaugeFill.style.width = `${Math.max(0, Math.min(100, curFuel))}%`;
-    gaugeFill.style.background =
-      curFuel <= 15
-        ? 'linear-gradient(90deg, #ef4444, #f97316)'
-        : 'linear-gradient(90deg, #16a34a, #22c55e)';
-    gaugeFill.style.transition = 'width 0.12s linear';
-    gaugeTrack.appendChild(gaugeFill);
-    gaugeWrap.append(gaugeLabel, gaugeTrack);
-    card.appendChild(gaugeWrap);
-    body.appendChild(card);
-
-    const btnCol = document.createElement('div');
-    btnCol.style.display = 'flex';
-    btnCol.style.flexDirection = 'column';
-    btnCol.style.gap = '8px';
-
-    let isFilling = false;
-    const allActionBtns: HTMLButtonElement[] = [];
-
-    const startRefuel = (mode: 'partial_25' | 'partial_50' | 'full' | 'roadside_paid' | 'roadside_free') => {
-      if (isFilling) return;
-      isFilling = true;
-      allActionBtns.forEach((button) => { button.disabled = true; });
-      opts.onRefuel(mode);
-      dialog.close();
+    const tank = getVehicleFuelProfile(opts.vehicle);
+    const quote = (mode: 'partial_25' | 'partial_50' | 'full' | 'roadside_paid' | 'roadside_free') => computeRefuelQuote(opts.vehicle, opts.fuelPct, mode, price);
+    const option = (label: string, mode: 'partial_25' | 'partial_50' | 'full' | 'roadside_paid' | 'roadside_free', primary = false) => {
+      const q = quote(mode);
+      return sheetOption({
+        label, result: `${q.litersAdded.toFixed(1).replace('.', ',')} L · Depo %${Math.round(q.targetFuel)}`, cost: q.cost, money: opts.money, primary,
+        onPick: () => { dialog.close(); opts.onRefuel(mode); },
+      });
     };
-
+    body.append(
+      sheetHead(opts.isEmpty ? 'Mobil yakıt desteği' : opts.stationName ?? FUEL_STATIONS[0].name, opts.money, opts.vehicle.name),
+      sheetMeter('Depo', opts.fuelPct)
+    );
     if (opts.isEmpty) {
-      const qPaid = computeRefuelQuote(opts.vehicle, opts.fuelPct, 'roadside_paid', price);
-      const canPaid = opts.money >= qPaid.cost;
-      const paidBtn = document.createElement('button');
-      paidBtn.type = 'button';
-      paidBtn.className = `comic-btn ${canPaid ? 'comic-btn--yellow' : ''}`;
-      paidBtn.textContent = `⛽ MOBİL YAKIT TAKVİYESİ (+%${ROADSIDE_FUEL_PAID_PCT} · +${qPaid.litersAdded.toFixed(1)} L) · ₺${qPaid.cost}`;
-      paidBtn.disabled = !canPaid;
-      paidBtn.addEventListener('click', () => {
-        if (!canPaid) return;
-        startRefuel('roadside_paid');
-      });
-      allActionBtns.push(paidBtn);
-      btnCol.appendChild(paidBtn);
-
-      const freeBtn = document.createElement('button');
-      freeBtn.type = 'button';
-      freeBtn.className = 'comic-btn comic-btn--dark';
-      const qFree = computeRefuelQuote(opts.vehicle, opts.fuelPct, 'roadside_free', price);
-      freeBtn.textContent = `🚚 ÜCRETSİZ ACİL YAKIT DESTEĞİ (+%${ROADSIDE_FUEL_FREE_PCT} · +${qFree.litersAdded.toFixed(1)} L · ₺0)`;
-      freeBtn.addEventListener('click', () => {
-        startRefuel('roadside_free');
-      });
-      allActionBtns.push(freeBtn);
-      btnCol.appendChild(freeBtn);
-    } else if (curFuel < 99) {
-      const q25 = computeRefuelQuote(opts.vehicle, opts.fuelPct, 'partial_25', price);
-      const q50 = computeRefuelQuote(opts.vehicle, opts.fuelPct, 'partial_50', price);
-      const qFull = computeRefuelQuote(opts.vehicle, opts.fuelPct, 'full', price);
-
-      const addFuelBtn = (
-        label: string,
-        quote: ReturnType<typeof computeRefuelQuote>,
-        mode: 'partial_25' | 'partial_50' | 'full',
-        variant: string
-      ) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        const can = opts.money >= quote.cost;
-        b.className = `comic-btn ${can ? variant : ''}`;
-        b.textContent = can
-          ? `${label} (+${quote.litersAdded.toFixed(1)} L) · Toplam ₺${quote.cost}`
-          : `${label} · ₺${quote.cost} (Yetersiz Bakiye)`;
-        b.disabled = !can;
-        b.addEventListener('click', () => {
-          if (!can) return;
-          startRefuel(mode);
-        });
-        allActionBtns.push(b);
-        btnCol.appendChild(b);
-      };
-
-      addFuelBtn(`DEPOYU DOLDUR (%100)`, qFull, 'full', 'comic-btn--success');
-      if (curFuel <= 75) {
-        addFuelBtn(`+%50 DOLUM (→ %${Math.round(q50.targetFuel)})`, q50, 'partial_50', 'comic-btn--yellow');
-      }
-      addFuelBtn(`+%25 DOLUM (→ %${Math.round(q25.targetFuel)})`, q25, 'partial_25', '');
+      body.append(sheetList(option('Mobil yakıt', 'roadside_paid', true), option('Acil destek', 'roadside_free')));
+    } else if (opts.fuelPct < 99) {
+      const list = sheetList(option('Depoyu doldur', 'full', true));
+      if (opts.fuelPct <= 75) list.append(option('%50 ekle', 'partial_50'));
+      list.append(option('%25 ekle', 'partial_25'));
+      body.append(list);
     } else {
-      const fullNote = document.createElement('div');
-      fullNote.className = 'boss-banner';
-      fullNote.textContent = `✅ ${opts.vehicle.name} deposu zaten %100 dolu (${prof.tankLiters}/${prof.tankLiters} L).`;
-      btnCol.appendChild(fullNote);
+      body.append(sheetMessage('Depo dolu.'));
     }
-    body.appendChild(btnCol);
-
-    // Optional Rewarded Ad: +25% Fuel (Max 2/day, clearly disclosed, disabled offline/declined)
-    if (curFuel < 99 && opts.profile && opts.onRewardedFuel) {
-      body.appendChild(
-        this.buildRewardedAdBox({
-          profile: opts.profile,
-          career: opts.career ?? opts.profile.preferredCareer ?? 'taxi',
-          placement: 'fuel_restore_25',
-          rewardSummaryTr: 'Aktif aracına ücretsiz +%25 yakıt eklenir.',
-          onVerifiedReward: () => {
-            opts.onRewardedFuel!();
-            dialog.close();
-          },
-          onProfileUpdated: (p) => opts.onUpdateProfile?.(p),
-        })
-      );
+    if (opts.onOpenRest && !opts.isEmpty) {
+      body.append(sheetButton('DİNLENME ODASI', 'comic-btn--yellow', () => { dialog.close(); opts.onOpenRest?.(); }));
     }
-
-    if (!opts.isEmpty) {
-      const closeBtn = document.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.className = 'comic-btn continue-big-btn';
-      closeBtn.textContent = 'MESAİYE DÖN';
-      closeBtn.addEventListener('click', () => {
-        sound.playClick();
-        dialog.close();
-      });
-      footer.appendChild(closeBtn);
+    body.append(sheetDetails('Ayrıntılar', [
+      ['Depo', `${tank.tankLiters} L`],
+      ['Litre fiyatı', `₺${quote('full').pricePerLiter.toFixed(2).replace('.', ',')}`],
+      ['Tüketim', `%${tank.perKmPct.toFixed(1).replace('.', ',')} / km`],
+    ]));
+    if (opts.fuelPct < 99 && opts.profile && opts.onRewardedFuel) {
+      body.append(this.buildRewardedAdBox({
+        profile: opts.profile,
+        career: opts.career ?? opts.profile.preferredCareer ?? 'taxi',
+        placement: 'fuel_restore_25',
+        rewardSummaryTr: 'Aktif aracına ücretsiz +%25 yakıt eklenir.',
+        onVerifiedReward: () => { opts.onRewardedFuel!(); dialog.close(); },
+        onProfileUpdated: (p) => opts.onUpdateProfile?.(p),
+      }));
     }
     this.show(dialog);
   }
 
-  // ==================== 2b-iii. ANKARA OTO YIKAMA ====================
   openCarWashModal(opts: {
     vehicle: VehicleDef;
     cleanlinessPct: number;
@@ -2663,368 +2130,176 @@ export class ModalManager {
     onRewardedWash?: () => void;
     onUpdateProfile?: (p: PlayerProfile) => void;
   }): void {
-    const { dialog, body, footer } = this.washDlg;
-    body.replaceChildren();
-    footer.replaceChildren();
-
-    const cur = Math.round(opts.cleanlinessPct);
+    const { dialog, body } = this.openSheet(this.washDlg, 'OTO YIKAMA');
     const wash = opts.wash ?? CAR_WASHES[0];
-    const qStd = computeCarWashQuote(opts.vehicle, opts.cleanlinessPct, 'standard', wash);
-    const qFull = computeCarWashQuote(opts.vehicle, opts.cleanlinessPct, 'full', wash);
-
-    const card = document.createElement('div');
-    card.className = 'boss-card';
-    card.innerHTML = `<div style="font-weight:900;font-size:15px;">🚿 ${wash.name}</div>
-      <div style="font-size:12px;font-weight:700;color:#334155;">
-        Araç: <strong>${opts.vehicle.name}</strong> · Temizlik: <strong style="color:${cur <= 35 ? '#b45309' : '#0284c7'};">%${cur}</strong> · Kasa: <strong>₺${Math.round(opts.money)}</strong>
-      </div>
-      <p style="margin:4px 0 0;font-size:11.5px;font-weight:600;color:#475569;">
-        ${wash.description} Temiz araç yolcu memnuniyetini ve bahşiş şansını olumlu etkiler.
-      </p>`;
-    body.appendChild(card);
-
-    const btnCol = document.createElement('div');
-    btnCol.style.display = 'flex';
-    btnCol.style.flexDirection = 'column';
-    btnCol.style.gap = '8px';
-
-    if (cur < 98) {
-      const fullBtn = document.createElement('button');
-      fullBtn.type = 'button';
-      const canFull = opts.money >= qFull.cost;
-      fullBtn.className = `comic-btn ${canFull ? 'comic-btn--success' : ''}`;
-      fullBtn.textContent = `✨ DETAYLI YIKAMA (%100 Pırıl Pırıl) · ₺${qFull.cost}`;
-      fullBtn.disabled = !canFull;
-      fullBtn.addEventListener('click', () => {
-        if (!canFull) return;
-        opts.onWash('full');
-        dialog.close();
+    const option = (label: string, mode: 'standard' | 'full', primary = false) => {
+      const q = computeCarWashQuote(opts.vehicle, opts.cleanlinessPct, mode, wash);
+      return sheetOption({
+        label, result: `Temizlik %${Math.round(q.targetCleanliness)} olur`, cost: q.cost, money: opts.money, primary,
+        onPick: () => { dialog.close(); opts.onWash(mode); },
       });
-      btnCol.appendChild(fullBtn);
-
-      if (cur < 75) {
-        const stdBtn = document.createElement('button');
-        stdBtn.type = 'button';
-        const canStd = opts.money >= qStd.cost;
-        stdBtn.className = `comic-btn ${canStd ? 'comic-btn--yellow' : ''}`;
-        stdBtn.textContent = `🚿 KÖPÜKLÜ DIŞ YIKAMA (%${qStd.targetCleanliness}) · ₺${qStd.cost}`;
-        stdBtn.disabled = !canStd;
-        stdBtn.addEventListener('click', () => {
-          if (!canStd) return;
-          opts.onWash('standard');
-          dialog.close();
-        });
-        btnCol.appendChild(stdBtn);
-      }
+    };
+    body.append(sheetHead(wash.name, opts.money, opts.vehicle.name), sheetMeter('Temizlik', opts.cleanlinessPct));
+    if (opts.cleanlinessPct < 98) {
+      const list = sheetList(option('Detaylı yıkama', 'full', true));
+      if (opts.cleanlinessPct < 75) list.append(option('Köpüklü dış yıkama', 'standard'));
+      body.append(list);
     } else {
-      const cleanNote = document.createElement('div');
-      cleanNote.className = 'boss-banner';
-      cleanNote.textContent = `✨ ${opts.vehicle.name} zaten pırıl pırıl (%${cur}).`;
-      btnCol.appendChild(cleanNote);
+      body.append(sheetMessage('Araç zaten temiz.'));
     }
-    body.appendChild(btnCol);
-
-    // Optional Rewarded Ad: Free Full Car Wash (Max 1/day, clearly disclosed)
-    if (cur < 98 && opts.profile && opts.onRewardedWash) {
-      body.appendChild(
-        this.buildRewardedAdBox({
-          profile: opts.profile,
-          career: opts.career ?? opts.profile.preferredCareer ?? 'taxi',
-          placement: 'free_car_wash',
-          rewardSummaryTr: 'Aktif aracın ücretsiz olarak %100 detaylı yıkanır.',
-          onVerifiedReward: () => {
-            opts.onRewardedWash!();
-            dialog.close();
-          },
-          onProfileUpdated: (p) => opts.onUpdateProfile?.(p),
-        })
-      );
+    body.append(sheetDetails('Ayrıntılar', ['Temiz araç yolcu memnuniyetini ve bahşiş ihtimalini artırır.']));
+    if (opts.cleanlinessPct < 98 && opts.profile && opts.onRewardedWash) {
+      body.append(this.buildRewardedAdBox({
+        profile: opts.profile,
+        career: opts.career ?? opts.profile.preferredCareer ?? 'taxi',
+        placement: 'free_car_wash',
+        rewardSummaryTr: 'Aktif aracın ücretsiz olarak %100 detaylı yıkanır.',
+        onVerifiedReward: () => { opts.onRewardedWash!(); dialog.close(); },
+        onProfileUpdated: (p) => opts.onUpdateProfile?.(p),
+      }));
     }
-
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'comic-btn continue-big-btn';
-    closeBtn.textContent = 'MESAİYE DÖN';
-    closeBtn.addEventListener('click', () => {
-      sound.playClick();
-      dialog.close();
-    });
-    footer.appendChild(closeBtn);
     this.show(dialog);
   }
 
-  // ==================== 2c. ARAÇ DURUMU, YAKIT, BAKIM, TEMİZLİK & KAZA GEÇMİŞİ PANELİ ====================
+  openRestModal(opts: {
+    energy: number;
+    money: number;
+    timeMinutes: number;
+    spots: RestSpot[];
+    blocked: string | null;
+    homeName: string | null;
+    rent: { name: string; perDay: number; unpaidDays: number } | null;
+    onRest: (kind: RestSpotKind, hours: number) => void;
+    onNavigateHome: () => void;
+    onNavigateLounge: () => void;
+    onOpenHomes: () => void;
+  }): void {
+    const { dialog, body } = this.openSheet(this.conditionDlg, 'DİNLENME');
+    const clock = (hours: number) => {
+      const t = Math.round(opts.timeMinutes + hours * 60) % 1440;
+      return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`;
+    };
+    const atHome = opts.spots.find((spot) => spot.kind === 'home');
+    body.append(
+      sheetHead(atHome ? atHome.label : 'Sürücü', opts.money, `Saat ${clock(0)}`),
+      sheetMeter('Enerji', opts.energy)
+    );
+    if (opts.blocked) body.append(sheetMessage(opts.blocked));
+    const list = sheetList();
+    opts.spots.forEach((spot, index) => {
+      const full = restQuote(spot, opts.energy, 99);
+      const nap = restQuote(spot, opts.energy, 2);
+      const add = (quote: typeof full, label: string, primary: boolean) => list.append(sheetOption({
+        label: `${label} · ${quote.hours} saat`,
+        result: `Enerji %${Math.round(quote.energyAfter)} · Saat ${clock(quote.hours)}`,
+        cost: quote.cost, money: opts.money, primary, blocked: opts.blocked,
+        onPick: () => { dialog.close(); opts.onRest(spot.kind, quote.hours); },
+      }));
+      const name = spot.kind === 'home' ? 'Evde uyu' : spot.label;
+      if (full.hours > 0) add(full, name, index === 0);
+      if (full.hours > 2 && spot.kind !== 'car') add(nap, spot.kind === 'home' ? 'Evde kısa mola' : 'Odada kısa mola', false);
+    });
+    body.append(list.childElementCount ? list : sheetMessage(opts.energy >= 99.5 ? 'Tamamen dinçsin.' : 'Burada daha fazla dinlenemezsin.'));
+    const tiles = [];
+    if (!atHome) {
+      tiles.push(opts.homeName
+        ? { icon: '🏠', label: 'Eve git', status: opts.homeName, onClick: () => { dialog.close(); opts.onNavigateHome(); } }
+        : { icon: '🏠', label: 'Ev bul', status: 'Daha hızlı dinlen', onClick: () => { dialog.close(); opts.onOpenHomes(); } });
+    }
+    if (!opts.spots.some((spot) => spot.kind === 'lounge')) {
+      tiles.push({ icon: '🛋️', label: 'Dinlenme odası', status: 'En yakın istasyon', onClick: () => { dialog.close(); opts.onNavigateLounge(); } });
+    }
+    if (tiles.length) body.append(sheetTiles(tiles));
+    const lines: Array<string | [string, string]> = [
+      'Enerji %25’in altına inince araç biraz yavaşlar ve bahşiş azalır. Sürüş hiçbir zaman engellenmez.',
+      'Uyuyunca oyun saati ilerler, gerçek zamanda beklemezsin.',
+    ];
+    if (opts.rent) {
+      lines.unshift(['Günlük kira', `₺${opts.rent.perDay}`]);
+      if (opts.rent.unpaidDays > 0) lines.unshift(['Geciken kira', `${opts.rent.unpaidDays}/3 gün`]);
+    }
+    body.append(sheetDetails('Ayrıntılar', lines));
+    this.show(dialog);
+  }
+
+  openRoadsideAssistModal(opts: {
+    vehicle: VehicleDef;
+    damagePct: number;
+    fuelPct: number;
+    money: number;
+    blocked: string | null;
+    repair: AssistQuote;
+    tow: AssistQuote;
+    onRequest: (kind: AssistKind) => void;
+  }): void {
+    const { dialog, body } = this.openSheet(this.conditionDlg, 'YOL YARDIM');
+    const option = (quote: AssistQuote, label: string, result: string, primary: boolean) => sheetOption({
+      label, result, cost: quote.cost, money: opts.money, primary,
+      blocked: opts.blocked ?? (quote.useful ? null : quote.kind === 'tow' ? 'Servis zaten yakında' : 'Araç iyi durumda'),
+      onPick: () => { dialog.close(); opts.onRequest(quote.kind); },
+    });
+    body.append(
+      sheetHead(opts.vehicle.name, opts.money),
+      sheetMeter('Araç sağlığı', 100 - opts.damagePct),
+      sheetMeter('Depo', opts.fuelPct),
+      sheetList(
+        option(opts.repair, 'Yerinde onarım', `Sağlık %${Math.round(100 - opts.repair.damageAfter)} · Depo %${Math.round(opts.repair.fuelAfter)}`, true),
+        option(opts.tow, 'Servise çek', opts.tow.shop?.station.name ?? '', false)
+      ),
+      sheetDetails('Ayrıntılar', [
+        'Yardım aracı gelene kadar olduğun yerde bekle. Ücret iş bitince bir kez alınır; uzaklaşırsan çağrı ücretsiz iptal olur.',
+        'Servise kendin gitmek daha ucuzdur.',
+      ])
+    );
+    this.show(dialog);
+  }
+
+  // ==================== 2c. ARAÇ DURUMU ====================
   openVehicleConditionPanel(opts: {
-    career: CareerMode;
     vehicle: VehicleDef;
     plateText: string;
     damagePct: number;
-    fuelPct?: number;
-    maintenancePct?: number;
-    cleanlinessPct?: number;
+    fuelPct: number;
+    maintenancePct: number;
+    cleanlinessPct: number;
+    energyPct: number;
     shiftAccidents: number;
     vehicleAccidents: number;
     lifetimeAccidents: number;
     money: number;
-    shopName?: string;
-    discountPct?: number;
-    nearFuelStation?: { id: string; name: string; pricePerPct: number } | null;
-    nearCarWash?: CarWashDef | null;
-    onRepair: (mode: 'partial' | 'full' | 'emergency') => void;
-    onMaintain?: (mode: 'partial' | 'full') => void;
-    onOpenFuel?: () => void;
-    onOpenWash?: () => void;
-    onNavigateService?: (kind: 'fuel' | 'wash' | 'repair') => void;
-    onOpenStore: () => void;
+    here: { fuel: boolean; wash: boolean; garage: boolean };
+    onFuel: () => void;
+    onRepair: () => void;
+    onMaintain: () => void;
+    onWash: () => void;
+    onRest: () => void;
+    onAssist: () => void;
+    onEmergency: (() => void) | null;
   }): void {
-    const { dialog, body, footer } = this.conditionDlg;
-    body.replaceChildren();
-    footer.replaceChildren();
-
-    const isTag = opts.career === 'tag';
-    const dmg = Math.max(0, Math.min(100, Math.round(opts.damagePct)));
-    const health = 100 - dmg;
-    const fuel = Math.max(0, Math.min(100, Math.round(opts.fuelPct ?? 100)));
-    const maint = Math.max(0, Math.min(100, Math.round(opts.maintenancePct ?? 100)));
-    const clean = Math.max(0, Math.min(100, Math.round(opts.cleanlinessPct ?? 100)));
-    const maintFx = getMaintenancePerformanceImpact(maint);
-    const fuelProf = getVehicleFuelProfile(opts.vehicle);
-    const discount = opts.discountPct ?? 0;
-    const qPartial = computeRepairCost(opts.vehicle, dmg, 'partial', discount);
-    const qFull = computeRepairCost(opts.vehicle, dmg, 'full', discount);
-    const mPartial = computeMaintenanceServiceQuote(opts.vehicle, opts.maintenancePct ?? 100, 'partial', discount);
-    const mFull = computeMaintenanceServiceQuote(opts.vehicle, opts.maintenancePct ?? 100, 'full', discount);
-    const barColor = dmg >= 70 ? '#dc2626' : dmg >= 35 ? '#d97706' : '#16a34a';
-    const fuelColor = fuel <= 15 ? '#dc2626' : fuel <= 30 ? '#d97706' : '#16a34a';
-    const maintColor = maint <= 30 ? '#dc2626' : maint <= 60 ? '#d97706' : '#0284c7';
-    const cleanColor = clean <= 35 ? '#b45309' : '#0ea5e9';
-
-    const topCard = document.createElement('div');
-    topCard.className = `boss-card ${isTag ? 'is-owned-tag' : 'is-owned-taxi'}`;
-    topCard.innerHTML = `
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
-        <div>
-          <div style="font-weight:900;font-size:15px;">🚗 ${opts.vehicle.name}</div>
-          <div style="font-size:11.5px;font-weight:800;color:#475569;margin-top:2px;">
-            ${isTag ? 'TAG SİVİL' : '06 TAKSİ'} · Plaka: ${opts.plateText} · ${fuelProf.perKmPct.toFixed(1)}%/km
-          </div>
-        </div>
-        <span class="boss-pill" style="background:${barColor};font-size:12px;padding:4px 8px;">
-          SAĞLIK %${health}
-        </span>
-      </div>
-      <div style="display:flex;flex-direction:column;gap:6px;margin-top:4px;">
-        <div>
-          <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:800;margin-bottom:2px;">
-            <span style="color:#15803d;">Sağlamlık / Hasar</span>
-            <span style="color:${barColor};">%${health} (Hasar %${dmg})</span>
-          </div>
-          <div class="cond-bar-track"><div class="cond-bar-fill" style="width:${health}%;background:${barColor};"></div></div>
-        </div>
-        <div>
-          <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:800;margin-bottom:2px;">
-            <span>⛽ Yakıt Deposu (${fuelProf.tankLiters}L)</span>
-            <span style="color:${fuelColor};">%${fuel}</span>
-          </div>
-          <div class="cond-bar-track"><div class="cond-bar-fill" style="width:${fuel}%;background:${fuelColor};"></div></div>
-        </div>
-        <div>
-          <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:800;margin-bottom:2px;">
-            <span>🛠️ Mekanik Bakım (${maintFx.statusLabel})</span>
-            <span style="color:${maintColor};">%${maint}${maint < 60 ? ` · İvme -%${Math.round((1 - maintFx.accelMult) * 100)}` : ''}</span>
-          </div>
-          <div class="cond-bar-track"><div class="cond-bar-fill" style="width:${maint}%;background:${maintColor};"></div></div>
-        </div>
-        <div>
-          <div style="display:flex;justify-content:space-between;font-size:11px;font-weight:800;margin-bottom:2px;">
-            <span>🚿 Temizlik (${clean >= 82 ? 'Pırıl Pırıl' : clean <= 35 ? 'Kirli' : 'Normal'})</span>
-            <span style="color:${cleanColor};">%${clean}</span>
-          </div>
-          <div class="cond-bar-track"><div class="cond-bar-fill" style="width:${clean}%;background:${cleanColor};"></div></div>
-        </div>
-      </div>
-    `;
-    body.appendChild(topCard);
-
-    const statsGrid = document.createElement('div');
-    statsGrid.className = 'cond-stats-grid';
-    statsGrid.innerHTML = `
-      <div class="cond-stat-box">
-        <div class="cond-stat-val">${opts.shiftAccidents}</div>
-        <div class="cond-stat-lbl">BU VARDİYA KAZA</div>
-      </div>
-      <div class="cond-stat-box">
-        <div class="cond-stat-val">${opts.vehicleAccidents}</div>
-        <div class="cond-stat-lbl">BU ARAÇ KAZASI</div>
-      </div>
-      <div class="cond-stat-box">
-        <div class="cond-stat-val">${opts.lifetimeAccidents}</div>
-        <div class="cond-stat-lbl">KARİYER TOPLAM</div>
-      </div>
-    `;
-    body.appendChild(statsGrid);
-
-    const repairCard = document.createElement('div');
-    repairCard.className = 'boss-card';
-    repairCard.innerHTML = `
-      <div style="font-weight:900;font-size:13.5px;">🔧 Servis, Yakıt, Bakım &amp; Yıkama</div>
-      <div style="font-size:11.5px;font-weight:700;color:#334155;">
-        Kasa: <strong>₺${Math.round(opts.money).toLocaleString('tr-TR')}</strong>${
-          discount > 0 ? ` · <span style="color:#15803d;">${opts.shopName ?? 'Servis'} -%${discount} indirim aktif!</span>` : ' · OSTİM Oto Sanayi’de -%20 indirim!'
-        }
-      </div>
-      <div style="font-size:10.5px;font-weight:700;color:#64748b;">
-        Not: Hasar onarımı ile mekanik bakım ayrıdır; kaza geçmişi kalıcı olarak korunur.
-      </div>
-    `;
-
-    const actionCol = document.createElement('div');
-    actionCol.style.display = 'flex';
-    actionCol.style.flexDirection = 'column';
-    actionCol.style.gap = '7px';
-    actionCol.style.marginTop = '4px';
-
-    const quickSvcRow = document.createElement('div');
-    quickSvcRow.style.display = 'grid';
-    quickSvcRow.style.gridTemplateColumns = '1fr 1fr';
-    quickSvcRow.style.gap = '6px';
-
-    const fuelBtn = document.createElement('button');
-    fuelBtn.type = 'button';
-    fuelBtn.className = 'comic-btn comic-btn--yellow';
-    fuelBtn.style.fontSize = '12.5px';
-    fuelBtn.style.padding = '7px 6px';
-    const fuelEmpty = (opts.fuelPct ?? 100) <= 0.05;
-    fuelBtn.textContent = fuelEmpty ? '⛽ ACİL YAKIT' : opts.nearFuelStation ? '⛽ YAKIT AL' : '⛽ EN YAKIN PETROL';
-    fuelBtn.addEventListener('click', () => {
-      sound.playClick();
-      dialog.close();
-      if ((fuelEmpty || opts.nearFuelStation) && opts.onOpenFuel) opts.onOpenFuel();
-      else opts.onNavigateService?.('fuel');
+    const { dialog, body } = this.openSheet(this.conditionDlg, 'ARAÇ DURUMU');
+    const go = (next: () => void) => () => { dialog.close(); next(); };
+    const tile = (icon: string, label: string, value: number, here: boolean, onClick: () => void): SheetTile => ({
+      icon, label, status: here ? `%${Math.round(value)} · Buradasın` : `%${Math.round(value)} · Yol tarifi`, tone: meterTone(value), onClick: go(onClick),
     });
-
-    const washBtn = document.createElement('button');
-    washBtn.type = 'button';
-    washBtn.className = 'comic-btn';
-    washBtn.style.fontSize = '12.5px';
-    washBtn.style.padding = '7px 6px';
-    washBtn.textContent = opts.nearCarWash ? '🚿 OTO YIKAMA' : '🚿 EN YAKIN YIKAMA';
-    washBtn.addEventListener('click', () => {
-      sound.playClick();
-      dialog.close();
-      if (opts.nearCarWash && opts.onOpenWash) opts.onOpenWash();
-      else opts.onNavigateService?.('wash');
-    });
-    quickSvcRow.append(fuelBtn, washBtn);
-    actionCol.appendChild(quickSvcRow);
-
-    if (dmg > 0 && opts.shopName) {
-      const fullBtn = document.createElement('button');
-      fullBtn.type = 'button';
-      const canFull = opts.money >= qFull.cost;
-      fullBtn.className = `comic-btn ${canFull ? 'comic-btn--success' : ''}`;
-      fullBtn.textContent = `TAM HASAR ONARIMI (%0 Hasar) · ₺${qFull.cost}`;
-      fullBtn.disabled = !canFull;
-      fullBtn.addEventListener('click', () => {
-        if (!canFull) return;
-        opts.onRepair('full');
-        dialog.close();
-      });
-      actionCol.appendChild(fullBtn);
-
-      if (dmg >= 25) {
-        const partBtn = document.createElement('button');
-        partBtn.type = 'button';
-        const canPart = opts.money >= qPartial.cost;
-        partBtn.className = `comic-btn ${canPart ? 'comic-btn--yellow' : ''}`;
-        partBtn.textContent = `KISMİ HASAR ONARIMI (%${Math.round(qPartial.targetDamage)} Hasar) · ₺${qPartial.cost}`;
-        partBtn.disabled = !canPart;
-        partBtn.addEventListener('click', () => {
-          if (!canPart) return;
-          opts.onRepair('partial');
-          dialog.close();
-        });
-        actionCol.appendChild(partBtn);
-      }
-
+    body.append(sheetHead(opts.vehicle.name, opts.money, opts.plateText));
+    if (opts.onEmergency) {
+      body.append(sheetList(sheetOption({ label: 'Acil destek', result: 'Araç yeniden yürür', cost: 0, money: opts.money, primary: true, onPick: go(opts.onEmergency) })));
     }
-    if ((opts.damagePct ?? 0) >= 100) {
-      const recover = document.createElement('button');
-      recover.type = 'button';
-      recover.className = 'comic-btn comic-btn--dark';
-      recover.textContent = '🚚 ÜCRETSİZ ACİL YOL YARDIMI';
-      recover.addEventListener('click', () => {
-        opts.onRepair('emergency');
-        dialog.close();
-      });
-      actionCol.appendChild(recover);
-    }
-    if (!opts.shopName && (dmg > 0 || maint < 98)) {
-      const navigate = document.createElement('button');
-      navigate.type = 'button';
-      navigate.className = 'comic-btn comic-btn--orange';
-      navigate.textContent = '🔧 EN YAKIN SERVİSE GİT';
-      navigate.addEventListener('click', () => {
-        dialog.close();
-        opts.onNavigateService?.('repair');
-      });
-      actionCol.appendChild(navigate);
-    }
-
-    if (opts.shopName && opts.onMaintain && maint < 98) {
-      const mFullBtn = document.createElement('button');
-      mFullBtn.type = 'button';
-      const canMFull = opts.money >= mFull.cost;
-      mFullBtn.className = `comic-btn ${canMFull ? 'comic-btn--success' : ''}`;
-      mFullBtn.textContent = `🛠️ TAM MEKANİK BAKIM (%100) · ₺${mFull.cost}`;
-      mFullBtn.disabled = !canMFull;
-      mFullBtn.addEventListener('click', () => {
-        if (!canMFull) return;
-        opts.onMaintain?.('full');
-        dialog.close();
-      });
-      actionCol.appendChild(mFullBtn);
-
-      if (maint < 75) {
-        const mPartBtn = document.createElement('button');
-        mPartBtn.type = 'button';
-        const canMPart = opts.money >= mPartial.cost;
-        mPartBtn.className = `comic-btn ${canMPart ? 'comic-btn--yellow' : ''}`;
-        mPartBtn.textContent = `🛠️ KISMİ MEKANİK BAKIM (%${Math.round(mPartial.targetMaintenance)}) · ₺${mPartial.cost}`;
-        mPartBtn.disabled = !canMPart;
-        mPartBtn.addEventListener('click', () => {
-          if (!canMPart) return;
-          opts.onMaintain?.('partial');
-          dialog.close();
-        });
-        actionCol.appendChild(mPartBtn);
-      }
-    }
-
-    const storeShortcut = document.createElement('button');
-    storeShortcut.type = 'button';
-    storeShortcut.className = `comic-btn ${isTag ? 'comic-btn--green' : 'comic-btn--yellow'}`;
-    storeShortcut.textContent = 'MAĞAZA (GALERİ · PLAKA · EMLAK · İŞLETME)';
-    storeShortcut.addEventListener('click', () => {
-      sound.playClick();
-      dialog.close();
-      opts.onOpenStore();
-    });
-    actionCol.appendChild(storeShortcut);
-
-    repairCard.appendChild(actionCol);
-    body.appendChild(repairCard);
-
-    const closeBtn = document.createElement('button');
-    closeBtn.type = 'button';
-    closeBtn.className = 'comic-btn continue-big-btn';
-    closeBtn.textContent = 'MESAİYE DÖN';
-    closeBtn.addEventListener('click', () => {
-      sound.playClick();
-      dialog.close();
-    });
-    footer.appendChild(closeBtn);
-
+    body.append(
+      sheetTiles([
+        tile('⛽', 'Yakıt', opts.fuelPct, opts.here.fuel, opts.onFuel),
+        tile('🔧', 'Onarım', 100 - opts.damagePct, opts.here.garage, opts.onRepair),
+        tile('🛠️', 'Bakım', opts.maintenancePct, opts.here.garage, opts.onMaintain),
+        tile('🚿', 'Yıkama', opts.cleanlinessPct, opts.here.wash, opts.onWash),
+        { icon: '😴', label: 'Dinlenme', status: `Enerji %${Math.round(opts.energyPct)}`, tone: meterTone(opts.energyPct), onClick: go(opts.onRest) },
+        { icon: '🚚', label: 'Yol yardım', status: 'Ücretli çağrı', onClick: go(opts.onAssist) },
+      ]),
+      sheetDetails('Kaza geçmişi', [
+        ['Bu vardiya', String(opts.shiftAccidents)],
+        ['Bu araç', String(opts.vehicleAccidents)],
+        ['Kariyer', String(opts.lifetimeAccidents)],
+      ])
+    );
     this.show(dialog);
   }
 
@@ -3048,9 +2323,9 @@ export class ModalManager {
     careerBox.className = 'settings-box';
     careerBox.innerHTML = `
       <div class="settings-box-title">SEVİYE ${lvl.level} · ${lvl.title.toLocaleUpperCase('tr-TR')}</div>
-      <div style="font-size:12.5px;font-weight:700;">Deneyim (XP): ${profile.xp} / ${lvl.nextLevelXp}</div>
+      <div style="font-size:14px;font-weight:700;">Deneyim (XP): ${profile.xp} / ${lvl.nextLevelXp}</div>
       <div class="stat-mini-bar" style="height:12px;"><span style="width:${pct}%;background:#f7c925;"></span></div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:4px;font-size:12px;font-weight:800;">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:4px;font-size:14px;font-weight:800;">
         <div>Sarı Taksi Seferi: ${profile.taxiTrips}</div>
         <div>Taksi Puanı: ★ ${profile.taxiReputation.toFixed(1)}</div>
         <div>TAG Seferi: ${profile.tagTrips}</div>
@@ -3148,20 +2423,20 @@ export class ModalManager {
         const milestoneHtml = tagMeta.dailyBonus.milestones
           .map(
             (m) =>
-              `<span style="padding:2px 6px;border-radius:4px;font-size:10.5px;font-weight:900;border:1.5px solid #141218;background:${
+              `<span style="padding:2px 6px;border-radius:4px;font-size:12.5px;font-weight:900;border:1.5px solid #141218;background:${
                 m.claimed ? '#16a34a' : '#ffffff'
               };color:${m.claimed ? '#ffffff' : '#141218'};">${m.claimed ? '✓ ' : ''}${m.target} Sefer: +₺${m.reward}</span>`
           )
           .join(' ');
         tierBox.innerHTML = `
           <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
-            <span style="padding:2px 8px;border-radius:5px;background:${tagMeta.tier.badgeColor};color:#fff;font-size:11.5px;font-weight:900;">${tagMeta.tier.label.toLocaleUpperCase('tr-TR')}${tagMeta.tier.fareBonusPct > 0 ? ` · +%${tagMeta.tier.fareBonusPct}` : ''}</span>
-            <span style="padding:2px 7px;border-radius:5px;background:${catMeta.color};color:#fff;font-size:11px;font-weight:900;">ARAÇ: ${catMeta.shortLabel}</span>
-            <span style="font-size:12px;font-weight:900;color:#b45309;">★ ${tagMeta.driverRating.toFixed(1)}</span>
+            <span style="padding:2px 8px;border-radius:5px;background:${tagMeta.tier.badgeColor};color:#fff;font-size:13.5px;font-weight:900;">${tagMeta.tier.label.toLocaleUpperCase('tr-TR')}${tagMeta.tier.fareBonusPct > 0 ? ` · +%${tagMeta.tier.fareBonusPct}` : ''}</span>
+            <span style="padding:2px 7px;border-radius:5px;background:${catMeta.color};color:#fff;font-size:13.5px;font-weight:900;">ARAÇ: ${catMeta.shortLabel}</span>
+            <span style="font-size:14px;font-weight:900;color:#b45309;">★ ${tagMeta.driverRating.toFixed(1)}</span>
           </div>
-          <div style="font-size:11px;font-weight:700;color:#334155;margin-top:4px;">${tagMeta.tier.perkSummary} · ${nextLine}</div>
+          <div style="font-size:13.5px;font-weight:700;color:#334155;margin-top:4px;">${tagMeta.tier.perkSummary} · ${nextLine}</div>
           <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;margin-top:6px;">
-            <span style="font-size:11px;font-weight:900;color:#14532d;">Günlük (${tagMeta.dailyBonus.completedToday}):</span>
+            <span style="font-size:13.5px;font-weight:900;color:#14532d;">Günlük (${tagMeta.dailyBonus.completedToday}):</span>
             ${milestoneHtml}
           </div>
         `;
@@ -3175,11 +2450,11 @@ export class ModalManager {
           const chips = tagMeta.demandZones
             .map(
               (z) =>
-                `<span style="padding:2px 7px;border-radius:4px;background:#fef3c7;border:1.5px solid #d97706;font-size:11px;font-weight:900;color:#92400e;">🔥 ${z.label} x${z.multiplier.toFixed(2)} (+₺${z.bonusFare})</span>`
+                `<span style="padding:2px 7px;border-radius:4px;background:#fef3c7;border:1.5px solid #d97706;font-size:13.5px;font-weight:900;color:#92400e;">🔥 ${z.label} x${z.multiplier.toFixed(2)} (+₺${z.bonusFare})</span>`
             )
             .join(' ');
           zoneStrip.innerHTML = `
-            <div style="font-size:10.5px;font-weight:900;color:#92400e;margin-bottom:4px;">DİNAMİK TALEP BÖLGELERİ (BONUS ÜCRET)</div>
+            <div style="font-size:12.5px;font-weight:900;color:#92400e;margin-bottom:4px;">DİNAMİK TALEP BÖLGELERİ (BONUS ÜCRET)</div>
             <div style="display:flex;gap:5px;flex-wrap:wrap;">${chips}</div>
           `;
           body.appendChild(zoneStrip);
@@ -3194,7 +2469,7 @@ export class ModalManager {
       topStrip.style.gap = '8px';
 
       const info = document.createElement('div');
-      info.style.fontSize = '12px';
+      info.style.fontSize = '14px';
       info.style.fontWeight = '800';
       info.textContent = `${demandLabel} · ${offers.length} açık talep (dilediğini seç)`;
 
@@ -3202,7 +2477,7 @@ export class ModalManager {
       refBtn.type = 'button';
       refBtn.className = 'comic-btn comic-btn--green';
       refBtn.style.padding = '4px 10px';
-      refBtn.style.fontSize = '13px';
+      refBtn.style.fontSize = '15px';
       refBtn.textContent = 'YENİLE';
       refBtn.addEventListener('click', () => {
         onRefresh();
@@ -3243,7 +2518,7 @@ export class ModalManager {
         empty.style.textAlign = 'center';
         empty.innerHTML = `
           <div class="settings-box-title">ÇAĞRI ARANIYOR...</div>
-          <p style="margin:0;font-size:13px;font-weight:600;">TAG talebi değişkenlik gösterir. Talep bölgelerine yaklaş veya YENİLE butonuna bas!</p>
+          <p style="margin:0;font-size:15px;font-weight:600;">TAG talebi değişkenlik gösterir. Talep bölgelerine yaklaş veya YENİLE butonuna bas!</p>
         `;
         body.appendChild(empty);
       } else {
@@ -3265,7 +2540,7 @@ export class ModalManager {
             const b = document.createElement('span');
             b.style.padding = '1px 6px';
             b.style.borderRadius = '4px';
-            b.style.fontSize = '10px';
+            b.style.fontSize = '12.5px';
             b.style.fontWeight = '900';
             b.style.color = '#fff';
             b.style.background = cm.color;
@@ -3276,7 +2551,7 @@ export class ModalManager {
             const b = document.createElement('span');
             b.style.padding = '1px 6px';
             b.style.borderRadius = '4px';
-            b.style.fontSize = '10px';
+            b.style.fontSize = '12.5px';
             b.style.fontWeight = '900';
             b.style.background = '#fef08a';
             b.style.color = '#713f12';
@@ -3288,7 +2563,7 @@ export class ModalManager {
             const b = document.createElement('span');
             b.style.padding = '1px 6px';
             b.style.borderRadius = '4px';
-            b.style.fontSize = '10px';
+            b.style.fontSize = '12.5px';
             b.style.fontWeight = '900';
             b.style.background = '#e0f2fe';
             b.style.color = '#075985';
@@ -3299,7 +2574,7 @@ export class ModalManager {
             const b = document.createElement('span');
             b.style.padding = '1px 6px';
             b.style.borderRadius = '4px';
-            b.style.fontSize = '10px';
+            b.style.fontSize = '12.5px';
             b.style.fontWeight = '900';
             b.style.background = '#dcfce7';
             b.style.color = '#166534';
@@ -3318,10 +2593,10 @@ export class ModalManager {
           meta.className = 'tag-offer-meta';
           const nm = document.createElement('div');
           nm.style.fontWeight = '900';
-          nm.style.fontSize = '15px';
+          nm.style.fontSize = '16px';
           nm.textContent = `${offer.archetype.name} · ★ ${offer.rating.toFixed(1)}`;
           const rl = document.createElement('div');
-          rl.style.fontSize = '11.5px';
+          rl.style.fontSize = '13.5px';
           rl.style.fontWeight = '700';
           rl.style.color = '#4a5568';
           rl.textContent = offer.demandZoneLabel
@@ -3335,7 +2610,7 @@ export class ModalManager {
           fareEl.className = 'tag-offer-fare';
           fareEl.textContent = `₺${offer.guaranteedFare}`;
           const surgeEl = document.createElement('div');
-          surgeEl.style.fontSize = '10.5px';
+          surgeEl.style.fontSize = '12.5px';
           surgeEl.style.fontWeight = '800';
           surgeEl.style.color = offer.surgeMultiplier > 1 ? '#d9531e' : '#166534';
           surgeEl.textContent =
@@ -3416,7 +2691,7 @@ export class ModalManager {
           .slice(0, 3)
           .map(
             (r) =>
-              `<div style="font-size:11.5px;font-weight:700;padding:4px 0;border-top:1px dashed rgba(20,18,24,0.16);"><span style="color:#b45309;font-weight:900;">★ ${r.stars.toFixed(1)}</span> · <strong>${r.passengerName}</strong>: "${r.comment}"</div>`
+              `<div style="font-size:13.5px;font-weight:700;padding:4px 0;border-top:1px dashed rgba(20,18,24,0.16);"><span style="color:#b45309;font-weight:900;">★ ${r.stars.toFixed(1)}</span> · <strong>${r.passengerName}</strong>: "${r.comment}"</div>`
           )
           .join('');
         revBox.innerHTML = `<div class="settings-box-title" style="margin-bottom:3px;">SON YOLCU YORUMLARI</div>${rows}`;
@@ -3454,15 +2729,11 @@ export class ModalManager {
     const net = params.netProfit;
 
     const plateText =
-      params.career === 'tag'
-        ? '₺0 (TAG Muaf)'
-        : exp.plateRental > 0
+      exp.plateRental > 0
         ? `-₺${exp.plateRental}`
         : '₺0';
     const standText =
-      params.career === 'tag'
-        ? '₺0 (TAG Muaf)'
-        : exp.standFee > 0
+      exp.standFee > 0
         ? `-₺${exp.standFee}`
         : '₺0';
 
@@ -3483,9 +2754,9 @@ export class ModalManager {
         <div style="font-size:20px;font-weight:900;color:#d98200;letter-spacing:1px;">
           ${this.renderStarBar(params.overallRating)} <span style="color:#141218;">${params.overallRating.toFixed(1)}/5.0</span>
         </div>
-        <span style="font-size:11.5px;font-weight:800;color:#3b4252;">Toplam ${params.overallRatingCount} puan</span>
+        <span style="font-size:13.5px;font-weight:800;color:#3b4252;">Toplam ${params.overallRatingCount} puan</span>
       </div>
-      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;font-weight:800;">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:14px;font-weight:800;">
         <div>Tamamlanan: <span style="color:#15519c;">${params.trips} sefer</span></div>
         <div>Bahşişler: <span style="color:#168545;">+₺${params.tips}</span></div>
         <div>Vardiya Puanı: <span style="color:#b45309;">${shiftStarText}</span></div>
@@ -3497,12 +2768,12 @@ export class ModalManager {
       </div>
       ${
         params.recentReviewNote
-          ? `<p style="margin:7px 0 0;padding-top:6px;border-top:1.5px dashed rgba(20,18,24,0.2);font-size:11.5px;font-weight:700;color:#2b303a;">Son Yorum · ${params.recentReviewNote}</p>`
+          ? `<p style="margin:7px 0 0;padding-top:6px;border-top:1.5px dashed rgba(20,18,24,0.2);font-size:13.5px;font-weight:700;color:#2b303a;">Son Yorum · ${params.recentReviewNote}</p>`
           : ''
       }
       ${
         params.activeEventTitle
-          ? `<p style="margin:5px 0 0;font-size:11.5px;font-weight:800;color:#b45309;">Aktif Etkinlik: ${params.activeEventTitle}</p>`
+          ? `<p style="margin:5px 0 0;font-size:13.5px;font-weight:800;color:#b45309;">Aktif Etkinlik: ${params.activeEventTitle}</p>`
           : ''
       }
     `;
@@ -3511,14 +2782,14 @@ export class ModalManager {
     card.className = 'settings-box';
     card.innerHTML = `
       <div class="settings-box-title">${params.career === 'taxi' ? 'SARI TAKSİ VARDİYA BÜTÇESİ' : 'TAG VARDİYA BÜTÇESİ'}</div>
-      <div class="ledger-row"><span>Vardiya Brüt Gelir (Bahşiş Dahil)</span><span style="color:#168545;">+₺${params.earned}</span></div>
+      <div class="ledger-row"><span>Brüt Gelir (bahşiş dahil)</span><span style="color:#168545;">+₺${params.earned}</span></div>
       <div class="ledger-row"><span>Müşteri Bahşişleri</span><span style="color:#168545;">+₺${params.tips}</span></div>
       <div class="ledger-row"><span>Yakıt Gideri</span><span style="color:#c92a2a;">-₺${exp.fuel}</span></div>
-      <div class="ledger-row"><span>Araç Bakım &amp; Hasar</span><span style="color:#c92a2a;">-₺${exp.maintenance}</span></div>
+      <div class="ledger-row"><span>Bakım, Onarım ve Yol Yardım</span><span style="color:#c92a2a;">-₺${exp.maintenance}</span></div>
       <div class="ledger-row"><span>Oto Yıkama Gideri</span><span style="color:#c92a2a;">-₺${exp.carWash ?? 0}</span></div>
-      <div class="ledger-row"><span>Ev Kirası</span><span style="color:#c92a2a;">-₺${exp.homeRent ?? 0}</span></div>
-      <div class="ledger-row"><span>Plaka Kirası (Sadece Taksi)</span><span style="color:${params.career === 'tag' ? '#168545' : '#c92a2a'};">${plateText}</span></div>
-      <div class="ledger-row"><span>Durak Aidatı (Sadece Taksi)</span><span style="color:${params.career === 'tag' ? '#168545' : '#c92a2a'};">${standText}</span></div>
+      <div class="ledger-row"><span>Ev Kirası ve Konaklama</span><span style="color:#c92a2a;">-₺${exp.homeRent ?? 0}</span></div>
+      ${params.career === 'taxi' ? `<div class="ledger-row"><span>Plaka Kirası</span><span style="color:#c92a2a;">${plateText}</span></div>
+      <div class="ledger-row"><span>Durak Aidatı</span><span style="color:#c92a2a;">${standText}</span></div>` : ''}
       <div class="ledger-row"><span>Radar / Durak Cezaları</span><span style="color:#c92a2a;">-₺${exp.fines}</span></div>
       <div class="ledger-row"><span><strong>Toplam Gider</strong></span><span style="color:#c92a2a;"><strong>-₺${totalOut}</strong></span></div>
       <div class="ledger-row is-total"><span>Vardiya Net Kâr</span><span style="color:${net >= 0 ? '#168545' : '#c92a2a'};">${net >= 0 ? '+' : '-'}₺${Math.abs(net)}</span></div>
@@ -3537,7 +2808,7 @@ export class ModalManager {
       endBtn.type = 'button';
       endBtn.className = 'comic-btn';
       endBtn.style.padding = '10px';
-      endBtn.style.fontSize = '15px';
+      endBtn.style.fontSize = '16px';
       endBtn.textContent = 'VARDİYAYI BİTİR';
       endBtn.addEventListener('click', () => {
         sound.playClick();
@@ -3578,6 +2849,7 @@ export class ModalManager {
     onResume: () => void;
     onOpenFinance: () => void;
     onOpenVehicleCondition?: () => void;
+    onOpenRest: () => void;
     onOpenProfile: () => void;
     onOpenStore: () => void;
     onOpenHelp: () => void;
@@ -3618,8 +2890,9 @@ export class ModalManager {
       makeBtn('MAĞAZA', careerBtnVariant, params.onOpenStore, renderPixelIconHtml('store', 22)),
     ];
     if (params.onOpenVehicleCondition) {
-      items.push(makeBtn('ARAÇ DURUMU & TAMİR', '', params.onOpenVehicleCondition));
+      items.push(makeBtn('ARAÇ DURUMU', '', params.onOpenVehicleCondition));
     }
+    items.push(makeBtn('DİNLENME', '', params.onOpenRest));
     items.push(
       makeBtn('GELİR / GİDER RAPORU', '', params.onOpenFinance, renderPixelIconHtml('chart_up', 22)),
       makeBtn('SÜRÜŞ AYARLARI & SES', '', params.onOpenProfile),
@@ -3638,41 +2911,19 @@ export class ModalManager {
     body.replaceChildren();
     footer.replaceChildren();
 
-    body.innerHTML = `
-      <div class="settings-box">
-        <div class="settings-box-title">DOKUNMATİK SÜRÜŞ KONTROLLERİ</div>
-        <p style="margin:0;font-size:12.5px;font-weight:600;">
-          <strong>Dokunmatik Direksiyon:</strong> Ekranda parmağını basılı tutup istediğin yöne sürükleyerek aracını yumuşakça yönlendir! Küçük dokunuşlarla şeridinde kalabilir, bıraktığında rahatça yavaşlayabilirsin.
-        </p>
-        <p style="margin:4px 0 0;font-size:12.5px;font-weight:600;">
-          <strong>Far &amp; Korna / NİTRO:</strong> Sağ alttaki <strong>far düğmesine</strong> dokunarak selektör ve korna ile öndeki araçlardan yol isteyebilir ya da yakındaki müşteriye selam verebilirsin. <strong>NİTRO</strong> düğmesine basılı tutarak hızlanabilirsin.
-        </p>
-      </div>
-      <div class="settings-box">
-        <div class="settings-box-title">ANKARA GPS HARİTASI &amp; SİMGE KEŞFİ</div>
-        <p style="margin:0;font-size:12.5px;font-weight:600;">
-          Sağ üstteki mini haritaya dokunarak tam ekran <strong>06 Angara Haritasını</strong> açabilir, parmaklarınla veya <strong>+ / −</strong> düğmeleriyle yakınlaştırıp istediğin Ankara semtine veya simgesine çevrimdışı GPS rotası çizebilirsin.
-        </p>
-        <p style="margin:4px 0 0;font-size:11px;font-weight:700;opacity:0.8;">
-          Harita verisi: © OpenStreetMap contributors (ODbL). Oyun tamamen çevrimdışı çalışır.
-        </p>
-      </div>
-      <div class="settings-box">
-        <div class="settings-box-title">TAKSİCİ OL &amp; TAG'CI OL</div>
-        <p style="margin:0;font-size:12.5px;font-weight:600;">
-          <strong>Taksici Ol:</strong> Kaldırımdaki müşterilere yaklaş veya gelen <strong>Durak Telsizi</strong> çağrılarını kabul et, taksimetre aç ve sohbet ederek bol bahşiş topla!
-        </p>
-        <p style="margin:4px 0 0;font-size:12.5px;font-weight:600;">
-          <strong>TAG'cı Ol:</strong> Sağdaki telefon simgesine dokunup gelen çağrıları mesafe ve ücrete göre karşılaştır, dilediğini seçip yeşil alım noktasına sür!
-        </p>
-      </div>
-      <div class="settings-box">
-        <div class="settings-box-title">SOHBET VE MİZAHİ REKABET</div>
-        <p style="margin:0;font-size:12.5px;font-weight:600;">
-          Yolculuk sırasında sol alttaki <strong>KONUŞ</strong> düğmesine dokunarak yolcularla sohbet edebilirsin. Şehirde devriye gezen polis araçlarına ve mizahi Taksi–TAG meydan okumalarına hazırlıklı ol!
-        </p>
-      </div>
-    `;
+    const topics: Array<[string, string]> = [
+      ['Sürüş', 'Parmağını ekranda basılı tutup gideceğin yöne sürükle; bırakınca araç yavaşlar. Sağ alttaki <strong>far</strong> düğmesi korna ve selektör, <strong>NİTRO</strong> kısa süreli hız verir.'],
+      ['Taksi', 'Kaldırımdaki müşteriye yaklaş ya da <strong>Durak Telsizi</strong> çağrısını kabul et.'],
+      ['TAG', 'Sağdaki telefonu aç, çağrıları mesafe ve ücrete göre karşılaştır, birini seçip yeşil noktaya sür.'],
+      ['Sohbet', 'Yolculukta sol alttaki <strong>KONUŞ</strong> düğmesiyle yolcuyla konuş; iyi sohbet bahşişi artırır.'],
+      ['Yakıt ve servis', 'İstasyonda pompaların çevresindeki sarı çerçeveye girip dur, <strong>YAKIT AL</strong>a dokun. Onarım ve bakım turuncu tabelalı servislerde, yıkama mavi tabelalı yıkamacılarda yapılır.'],
+      ['Yol yardım', 'Araç yolda kaldıysa kenarda dur, <strong>Araç Durumu → Yol yardım</strong>ı aç. Ücreti önce görürsün; hareket edersen çağrı ücretsiz iptal olur.'],
+      ['Enerji ve ev', 'Çalıştıkça enerjin azalır; yorgunken hız ve bahşiş biraz düşer. Evinin önündeki yeşil tabelada, istasyonda ya da arabada dinlen. Oyun saati ilerler, gerçek süre beklemezsin. Ev kirası her oyun günü bir kez alınır.'],
+      ['Harita', 'Mini haritaya dokun, bir semt ya da simge seç, <strong>ROTA BAŞLAT</strong>a bas. Harita verisi: © OpenStreetMap contributors (ODbL).'],
+    ];
+    body.innerHTML = topics
+      .map(([title, text], i) => `<details class="sheet-details"${i === 0 ? ' open' : ''}><summary>${title}</summary><div class="sheet-details-body"><p>${text}</p></div></details>`)
+      .join('');
 
     const okBtn = document.createElement('button');
     okBtn.type = 'button';
@@ -3710,11 +2961,11 @@ export class ModalManager {
         ([title, text]) => `
       <div class="settings-box">
         <div class="settings-box-title">${title}</div>
-        <p style="margin:0;font-size:12.5px;font-weight:600;">${text}</p>
+        <p style="margin:0;font-size:14px;font-weight:600;">${text}</p>
       </div>`
       )
       .join('') +
-      `<p style="margin:6px 0 0;font-size:11px;font-weight:700;opacity:0.8;text-align:center;">Ayrıntılı rehber: ana menüdeki <strong>?</strong> düğmesi veya mola menüsündeki <strong>NASIL OYNANIR?</strong></p>`;
+      `<p style="margin:6px 0 0;font-size:13.5px;font-weight:700;opacity:0.8;text-align:center;">Ayrıntılı rehber: ana menüdeki <strong>?</strong> düğmesi veya mola menüsündeki <strong>NASIL OYNANIR?</strong></p>`;
 
     const okBtn = document.createElement('button');
     okBtn.type = 'button';
@@ -3768,7 +3019,7 @@ export class ModalManager {
 
     const msg = document.createElement('p');
     msg.style.margin = '0';
-    msg.style.fontSize = '13.5px';
+    msg.style.fontSize = '15px';
     msg.style.fontWeight = '700';
     msg.style.textAlign = 'center';
     msg.textContent = outcome.message;
@@ -3833,25 +3084,25 @@ export class ModalManager {
           <div style="font-family:var(--font-display);font-size:38px;font-weight:900;color:${effectiveNet >= 0 ? '#178a47' : '#c92a2a'};line-height:1;">
             ${effectiveNet >= 0 ? '+' : '-'}₺${Math.abs(effectiveNet)} NET
           </div>
-          <div style="font-size:13px;font-weight:800;margin-top:4px;">
+          <div style="font-size:15px;font-weight:800;margin-top:4px;">
             Yolculuk: ${summary.trips} · Bahşiş: +₺${summary.tips} · ${summary.career === 'taxi' ? 'Sarı Taksi' : 'TAG'}
           </div>
-          <div style="font-size:14px;font-weight:900;color:#d98200;margin-top:4px;">
+          <div style="font-size:15.5px;font-weight:900;color:#d98200;margin-top:4px;">
             ${this.renderStarBar(summary.overallRating)} Genel Puan: ${summary.overallRating.toFixed(1)}/5.0 · Vardiya: ${shiftRatingStr}
           </div>
           ${
             claimedShiftBonus > 0
-              ? `<div style="font-size:12.5px;font-weight:900;color:#15803d;margin-top:4px;">✨ +%20 Ödüllü Vardiya Bonusu Eklendi: +₺${claimedShiftBonus}</div>`
+              ? `<div style="font-size:14px;font-weight:900;color:#15803d;margin-top:4px;">✨ +%20 Ödüllü Vardiya Bonusu Eklendi: +₺${claimedShiftBonus}</div>`
               : ''
           }
           ${
             summary.lostItemsReturned > 0 || summary.specialRides > 0
-              ? `<div style="font-size:12px;font-weight:800;color:#5b21b6;margin-top:3px;">Özel Sefer: ${summary.specialRides} · Unutulan Eşya İadesi: ${summary.lostItemsReturned}</div>`
+              ? `<div style="font-size:14px;font-weight:800;color:#5b21b6;margin-top:3px;">Özel Sefer: ${summary.specialRides} · Unutulan Eşya İadesi: ${summary.lostItemsReturned}</div>`
               : ''
           }
           ${
             summary.recentReviewNote
-              ? `<p style="margin:6px 0 0;font-size:11.5px;font-weight:700;color:#334155;">${summary.recentReviewNote}</p>`
+              ? `<p style="margin:6px 0 0;font-size:13.5px;font-weight:700;color:#334155;">${summary.recentReviewNote}</p>`
               : ''
           }
         </div>
@@ -3861,7 +3112,7 @@ export class ModalManager {
           <div class="ledger-row"><span>Yakıt</span><span style="color:#c92a2a;">-₺${exp.fuel}</span></div>
           <div class="ledger-row"><span>Bakım / Hasar</span><span style="color:#c92a2a;">-₺${exp.maintenance}</span></div>
           <div class="ledger-row"><span>Oto Yıkama</span><span style="color:#c92a2a;">-₺${exp.carWash ?? 0}</span></div>
-          <div class="ledger-row"><span>Ev Kirası</span><span style="color:#c92a2a;">-₺${exp.homeRent ?? 0}</span></div>
+          <div class="ledger-row"><span>Ev Kirası ve Konaklama</span><span style="color:#c92a2a;">-₺${exp.homeRent ?? 0}</span></div>
           <div class="ledger-row"><span>Plaka Kirası</span><span style="color:#c92a2a;">-₺${exp.plateRental}</span></div>
           <div class="ledger-row"><span>Durak Aidatı</span><span style="color:#c92a2a;">-₺${exp.standFee}</span></div>
           <div class="ledger-row"><span>Cezalar</span><span style="color:#c92a2a;">-₺${exp.fines}</span></div>
@@ -3944,7 +3195,7 @@ export class ModalManager {
       card.replaceChildren();
       const title = document.createElement('div');
       title.style.fontWeight = '900';
-      title.style.fontSize = '13px';
+      title.style.fontSize = '15px';
       title.textContent = '🛡️ Gizlilik, Yaş & İsteğe Bağlı Ödüllü Reklam Tercihi';
 
       const statusMap: Record<ConsentStatus, string> = {
@@ -3954,14 +3205,14 @@ export class ModalManager {
         declined: 'Reklamlar Kapalı (SDK başlatılmaz · Tamamen Ücretsiz)',
       };
       const curLine = document.createElement('div');
-      curLine.style.fontSize = '11.5px';
+      curLine.style.fontSize = '13.5px';
       curLine.style.fontWeight = '800';
       curLine.style.color = '#1e293b';
       curLine.textContent = `Durum: ${statusMap[mon.consent.status]}`;
 
       const info = document.createElement('p');
       info.style.margin = '2px 0';
-      info.style.fontSize = '11px';
+      info.style.fontSize = '13.5px';
       info.style.fontWeight = '600';
       info.style.color = '#475569';
       info.textContent =
@@ -4004,7 +3255,7 @@ export class ModalManager {
       npaBtn.type = 'button';
       npaBtn.className = 'comic-btn comic-btn--success';
       npaBtn.style.padding = '7px 10px';
-      npaBtn.style.fontSize = '12px';
+      npaBtn.style.fontSize = '14px';
       npaBtn.textContent = 'KİŞİSELLEŞTİRİLMEMİŞ REKLAMLARI ONAYLA (ÖNERİLEN)';
       npaBtn.addEventListener('click', () => apply('accepted_non_personalized'));
       btnRow.appendChild(npaBtn);
@@ -4014,7 +3265,7 @@ export class ModalManager {
         paBtn.type = 'button';
         paBtn.className = 'comic-btn';
         paBtn.style.padding = '7px 10px';
-        paBtn.style.fontSize = '12px';
+        paBtn.style.fontSize = '14px';
         paBtn.textContent = 'KİŞİSELLEŞTİRİLMİŞ REKLAMLARI ONAYLA (18+)';
         paBtn.addEventListener('click', () => apply('accepted_personalized'));
         btnRow.appendChild(paBtn);
@@ -4024,7 +3275,7 @@ export class ModalManager {
       decBtn.type = 'button';
       decBtn.className = 'comic-btn comic-btn--dark';
       decBtn.style.padding = '7px 10px';
-      decBtn.style.fontSize = '12px';
+      decBtn.style.fontSize = '14px';
       decBtn.textContent = 'REKLAMLARI REDDET (ÜCRETSİZ ÇEVRİMDIŞI DEVAM)';
       decBtn.addEventListener('click', () => apply('declined'));
       btnRow.appendChild(decBtn);
@@ -4068,14 +3319,14 @@ export class ModalManager {
       head.style.justifyContent = 'space-between';
       head.style.alignItems = 'center';
       head.style.gap = '6px';
-      head.innerHTML = `<strong style="font-size:13px;">🎬 ${policy.titleTr}</strong>
+      head.innerHTML = `<strong style="font-size:15px;">🎬 ${policy.titleTr}</strong>
         <span class="monetization-badge" style="background:${opts.career === 'tag' ? '#15803d' : '#b45309'};">
           Kalan: ${quota.remaining}/${quota.limit}
         </span>`;
 
       const disc = document.createElement('p');
       disc.style.margin = '2px 0';
-      disc.style.fontSize = '11px';
+      disc.style.fontSize = '13.5px';
       disc.style.fontWeight = '700';
       disc.style.color = '#334155';
       disc.textContent = `${policy.disclosureTr} ${isProd ? '' : '(Test/Sandbox reklam birimi)'}`;
@@ -4085,7 +3336,7 @@ export class ModalManager {
       if (statusMsg) {
         const st = document.createElement('div');
         st.className = 'boss-banner';
-        st.style.fontSize = '11.5px';
+        st.style.fontSize = '13.5px';
         st.textContent = statusMsg;
         box.appendChild(st);
       }
@@ -4103,7 +3354,7 @@ export class ModalManager {
 
       if (quota.remaining <= 0) {
         const lim = document.createElement('div');
-        lim.style.fontSize = '11.5px';
+        lim.style.fontSize = '13.5px';
         lim.style.fontWeight = '800';
         lim.style.color = '#64748b';
         lim.textContent = `Günlük hakkın doldu (${quota.used}/${quota.limit}). Yarın tekrar kullanılabilir.`;
@@ -4113,7 +3364,7 @@ export class ModalManager {
 
       if (!online) {
         const off = document.createElement('div');
-        off.style.fontSize = '11.5px';
+        off.style.fontSize = '13.5px';
         off.style.fontWeight = '800';
         off.style.color = '#64748b';
         off.textContent = '📡 Çevrimdışı mod — ödüllü reklamlar için internet gerekir. Ücretsiz oyun kesintisiz devam eder.';
@@ -4126,7 +3377,7 @@ export class ModalManager {
         cBtn.type = 'button';
         cBtn.className = 'comic-btn';
         cBtn.style.padding = '8px 10px';
-        cBtn.style.fontSize = '12px';
+        cBtn.style.fontSize = '14px';
         cBtn.textContent = isDeclined
           ? '🛡️ REKLAM TERCİHİNİ GÜNCELLE (ŞU AN KAPALI)'
           : '🛡️ ÖNCE GİZLİLİK & YAŞ ONAYI VER';
@@ -4141,7 +3392,7 @@ export class ModalManager {
 
       if (confirming) {
         const confNote = document.createElement('div');
-        confNote.style.fontSize = '11.5px';
+        confNote.style.fontSize = '13.5px';
         confNote.style.fontWeight = '800';
         confNote.style.color = '#0f172a';
         confNote.textContent = `Açık Ödül Bildirimi: ${opts.rewardSummaryTr} Devam etmek istiyor musun?`;
@@ -4155,7 +3406,7 @@ export class ModalManager {
         cancelBtn.type = 'button';
         cancelBtn.className = 'comic-btn';
         cancelBtn.style.padding = '7px';
-        cancelBtn.style.fontSize = '12px';
+        cancelBtn.style.fontSize = '14px';
         cancelBtn.textContent = 'VAZGEÇ';
         cancelBtn.disabled = loading;
         cancelBtn.addEventListener('click', () => {
@@ -4168,7 +3419,7 @@ export class ModalManager {
         goBtn.type = 'button';
         goBtn.className = `comic-btn ${opts.career === 'tag' ? 'comic-btn--success' : 'comic-btn--yellow'}`;
         goBtn.style.padding = '7px';
-        goBtn.style.fontSize = '12px';
+        goBtn.style.fontSize = '14px';
         goBtn.textContent = loading ? 'YÜKLENİYOR...' : isProd ? 'REKLAMI İZLE' : 'TEST REKLAMI İZLE';
         goBtn.disabled = loading;
         goBtn.addEventListener('click', () => {
@@ -4207,7 +3458,7 @@ export class ModalManager {
       openBtn.type = 'button';
       openBtn.className = `comic-btn ${opts.career === 'tag' ? 'comic-btn--success' : 'comic-btn--yellow'}`;
       openBtn.style.padding = '8px 10px';
-      openBtn.style.fontSize = '12.5px';
+      openBtn.style.fontSize = '14px';
       openBtn.textContent = `🎬 ${policy.shortLabelTr}`;
       openBtn.addEventListener('click', () => {
         sound.playClick();
@@ -4280,7 +3531,7 @@ export class ModalManager {
 
       statusBox.innerHTML = `
         <div class="settings-box-title">HESAP DURUMU · ${statusBadge.toLocaleUpperCase('tr-TR')}</div>
-        <div style="font-size:12.5px;font-weight:700;line-height:1.5;color:#1e293b;">
+        <div style="font-size:14px;font-weight:700;line-height:1.5;color:#1e293b;">
           <div><strong>Mod:</strong> ${st.mode === 'authenticated' ? 'Bağlı Oyuncu Hesabı' : 'Misafir (Çevrimdışı Yerel)'}</div>
           ${st.uid ? `<div><strong>Hesap Kimliği:</strong> ${st.uid.slice(0, 14)}…</div>` : ''}
           <div><strong>Bağlı Girişler:</strong> ${linkedList}</div>
@@ -4295,7 +3546,7 @@ export class ModalManager {
         msgBox.className = 'settings-box';
         const isErr = feedbackTone === 'err' || Boolean(st.lastError && !feedbackText);
         msgBox.style.background = isErr ? '#fef2f2' : feedbackTone === 'warn' ? '#fffbeb' : '#eff6ff';
-        msgBox.innerHTML = `<div style="font-size:12px;font-weight:800;color:${isErr ? '#b91c1c' : '#1e3a8a'};">${feedbackText || st.lastError}</div>`;
+        msgBox.innerHTML = `<div style="font-size:14px;font-weight:800;color:${isErr ? '#b91c1c' : '#1e3a8a'};">${feedbackText || st.lastError}</div>`;
         body.appendChild(msgBox);
       }
 
@@ -4306,7 +3557,7 @@ export class ModalManager {
         cBox.style.background = '#fff7ed';
         cBox.innerHTML = `
           <div class="settings-box-title" style="color:#9a3412;">KAYIT ÇAKIŞMASI ÇÖZÜMÜ</div>
-          <div style="font-size:12px;font-weight:700;line-height:1.45;margin-bottom:8px;">
+          <div style="font-size:14px;font-weight:700;line-height:1.45;margin-bottom:8px;">
             <div><strong>Bu Cihaz:</strong> ${activeConflict.localSummary}</div>
             <div><strong>Bulut Yedeği:</strong> ${activeConflict.cloudSummary}</div>
             <div style="margin-top:4px;color:#0f766e;">Akıllı Birleştirme her iki kariyerin (Taksi &amp; TAG) en ileri aşamalarını kaybetmeden birleştirir.</div>
@@ -4321,7 +3572,7 @@ export class ModalManager {
           b.type = 'button';
           b.className = `comic-btn ${cls}`;
           b.style.padding = '8px 10px';
-          b.style.fontSize = '13.5px';
+          b.style.fontSize = '15px';
           b.disabled = busy;
           b.textContent = label;
           b.addEventListener('click', async () => {
@@ -4371,7 +3622,7 @@ export class ModalManager {
         btn.type = 'button';
         btn.className = `comic-btn ${alreadyLinked ? 'comic-btn--green' : 'comic-btn--yellow'}`;
         btn.style.padding = '9px 12px';
-        btn.style.fontSize = '14px';
+        btn.style.fontSize = '15.5px';
         btn.disabled = busy || alreadyLinked;
         btn.textContent = alreadyLinked ? `✓ ${providerLabelTr(p.id)} Bağlı` : `${p.label} (${p.note})`;
         btn.addEventListener('click', async () => {
@@ -4406,7 +3657,7 @@ export class ModalManager {
       backupBtn.type = 'button';
       backupBtn.className = 'comic-btn comic-btn--green';
       backupBtn.style.padding = '9px';
-      backupBtn.style.fontSize = '13.5px';
+      backupBtn.style.fontSize = '15px';
       backupBtn.disabled = busy || st.mode !== 'authenticated';
       backupBtn.textContent = 'BULUTA YEDEKLE';
       backupBtn.addEventListener('click', async () => {
@@ -4426,7 +3677,7 @@ export class ModalManager {
       restoreBtn.type = 'button';
       restoreBtn.className = 'comic-btn';
       restoreBtn.style.padding = '9px';
-      restoreBtn.style.fontSize = '13.5px';
+      restoreBtn.style.fontSize = '15px';
       restoreBtn.disabled = busy || st.mode !== 'authenticated';
       restoreBtn.textContent = 'BULUTTAN YÜKLE';
       restoreBtn.addEventListener('click', async () => {
@@ -4453,7 +3704,7 @@ export class ModalManager {
         rollbackBtn.style.marginTop = '7px';
         rollbackBtn.style.width = '100%';
         rollbackBtn.style.padding = '8px';
-        rollbackBtn.style.fontSize = '13px';
+        rollbackBtn.style.fontSize = '15px';
         rollbackBtn.disabled = busy;
         rollbackBtn.textContent = 'ÖNCEKİ YEREL GÜVENLİK YEDEĞİNE DÖN';
         rollbackBtn.addEventListener('click', () => {
@@ -4478,7 +3729,7 @@ export class ModalManager {
         if (confirmAction) {
           const isDel = confirmAction === 'delete';
           const warnP = document.createElement('div');
-          warnP.style.fontSize = '12px';
+          warnP.style.fontSize = '14px';
           warnP.style.fontWeight = '800';
           warnP.style.marginBottom = '8px';
           warnP.style.color = '#7f1d1d';
@@ -4495,7 +3746,7 @@ export class ModalManager {
           cancelBtn.type = 'button';
           cancelBtn.className = 'comic-btn';
           cancelBtn.style.padding = '8px';
-          cancelBtn.style.fontSize = '13px';
+          cancelBtn.style.fontSize = '15px';
           cancelBtn.textContent = 'VAZGEÇ';
           cancelBtn.addEventListener('click', () => {
             confirmAction = null;
@@ -4506,7 +3757,7 @@ export class ModalManager {
           okBtn.type = 'button';
           okBtn.className = 'comic-btn comic-btn--red';
           okBtn.style.padding = '8px';
-          okBtn.style.fontSize = '13px';
+          okBtn.style.fontSize = '15px';
           okBtn.disabled = busy;
           okBtn.textContent = isDel ? 'EVET, KALICI SİL' : 'EVET, ÇIKIŞ YAP';
           okBtn.addEventListener('click', async () => {
@@ -4534,7 +3785,7 @@ export class ModalManager {
           signOutBtn.type = 'button';
           signOutBtn.className = 'comic-btn';
           signOutBtn.style.padding = '8px';
-          signOutBtn.style.fontSize = '13px';
+          signOutBtn.style.fontSize = '15px';
           signOutBtn.textContent = 'ÇIKIŞ YAP';
           signOutBtn.addEventListener('click', () => {
             confirmAction = 'signout';
@@ -4545,7 +3796,7 @@ export class ModalManager {
           delBtn.type = 'button';
           delBtn.className = 'comic-btn comic-btn--red';
           delBtn.style.padding = '8px';
-          delBtn.style.fontSize = '13px';
+          delBtn.style.fontSize = '15px';
           delBtn.textContent = 'HESABI SİL';
           delBtn.addEventListener('click', () => {
             confirmAction = 'delete';

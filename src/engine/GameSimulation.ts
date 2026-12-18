@@ -1,5 +1,7 @@
+import { getApproachPhase, getPhaseColor, getSignalAt } from './trafficSignals';
+import { getStopLineDistance } from './roadMarkings';
 import { pickPickup, recordTrip } from '../systems/careerGoals';
-import { SERVICE_LOTS, hitsServiceStructure, vehicleInServiceBay, serviceVehicleSize, type ServiceLot } from '../data/serviceLots';
+import { SERVICE_LOTS, hitsServiceStructure, vehicleAtService, serviceVehicleSize, type ServiceLot } from '../data/serviceLots';
 import {
   ANKARA_DISTRICTS,
   ANKARA_LANDMARKS,
@@ -14,7 +16,6 @@ import {
   ROAD_PLAY_MIN_Z,
   SAFE_ZONES,
   SidewalkAnchor,
-  TRAFFIC_LIGHTS,
   TrafficLightNode,
   WORLD_MAX_X,
   WORLD_MAX_Z,
@@ -38,7 +39,6 @@ import {
   getNearestRoadSegment,
   getNodeHubRadius,
   getRoadNameAt,
-  getTrafficLightState,
   isInsideCompactFootprint,
   isPointBlockedBySolid,
   isValidSidewalkSpawn,
@@ -118,6 +118,8 @@ import {
   PassengerRequestType,
   PassengerReviewEntry,
   PlayerProfile,
+  PortraitSpec,
+  PropertyDef,
   PortraitMood,
   RideCabinState,
   RivalEncounter,
@@ -163,6 +165,11 @@ import {
   TAXI_PLATE_FEES, TAXI_STAND_FEE,
 } from '../systems/economy';
 import { createEmptyLedger, saveProfile, sumLedger, switchCareerProfile } from '../systems/storage';
+import {
+  CAR_REST, ENERGY_PER_HOUR, LOUNGE_REST, TIRED_BELOW, fatigueFactor, findHomeAt, getDriverHomes, getEnergy, getHomeAccess,
+  homeRestSpot, restQuote, settleDailyRent, type RestSpot, type RestSpotKind,
+} from '../systems/dailyLife';
+import { AssistDrive, quoteAssist, type AssistKind, type AssistQuote, type AssistTruck } from '../systems/roadsideAssist';
 import { analyzeGpsProgress } from '../systems/gpsNavigation';
 
 interface TrafficCarEntity extends TrafficCarRenderState {
@@ -178,6 +185,9 @@ interface TrafficCarEntity extends TrafficCarRenderState {
   yieldBoost: number;
   stuckTimer: number;
   blockedSeconds?: number;
+  /** Standing at a red signal, or queued behind a vehicle that is. */
+  heldBySignal?: boolean;
+  laneOffset?: number;
   familiarDriverId?: string;
   lastGreetedSec?: number;
 }
@@ -218,8 +228,7 @@ export interface SimulationCallbacks {
 }
 
 const TRAFFIC_COLORS = [
-  '#f1f5f9', '#cbd5e1', '#38465e', '#b53939', '#3d7052', '#4c525c',
-  '#d48d3b', '#3a6ba6', '#1e293b', '#7c2d12', '#155e75', '#6b7280',
+  '#e5352f', '#1f78e0', '#17a673', '#f7f9fc', '#ff8a1c', '#7c4dd6', '#20b6cf', '#2d3a55', '#c9d3df', '#b5223f', '#f0c419', '#3f9b3a',
 ];
 
 const ROAD_EVENTS: Array<Omit<RoadEventState, 'endsAt'>> = [
@@ -385,7 +394,6 @@ export function computeFairArrivalSeconds(distanceKm: number): number {
 }
 
 export class GameSimulation {
-  readonly trafficLights: TrafficLightNode[];
   readonly anchors: SidewalkAnchor[];
   readonly renderer: CityRenderer;
 
@@ -418,6 +426,17 @@ export class GameSimulation {
   private career: CareerMode = 'taxi';
   private sessionMode: SessionMode = 'quick';
   private difficulty: Difficulty = 'medium';
+  private assist: {
+    quote: AssistQuote;
+    drive: AssistDrive;
+    phase: 'coming' | 'working';
+    timer: number;
+    x: number;
+    z: number;
+    career: CareerMode;
+    vehicleId: string;
+    profile: PlayerProfile;
+  } | null = null;
   private timeMinutes = 300; // 05:00 Ankara dawn!
   private weather: WeatherMood = 'ayaz';
   private nextWeatherChangeSec = 55;
@@ -553,7 +572,6 @@ export class GameSimulation {
   constructor(canvasHost: HTMLElement, profile: PlayerProfile, callbacks: SimulationCallbacks) {
     this.profile = profile;
     this.callbacks = callbacks;
-    this.trafficLights = TRAFFIC_LIGHTS;
     this.anchors = generateSidewalkAnchors();
     this.renderer = new CityRenderer(canvasHost, profile.graphicsQuality);
 
@@ -1070,6 +1088,194 @@ export class GameSimulation {
     return out;
   }
 
+  // ==================== DRIVER ENERGY, REST & DAILY RENT ====================
+
+  private drainEnergy(dt: number): void {
+    const boss = this.getBossState();
+    const before = getEnergy(boss);
+    boss.energy = Math.max(0, before - (dt * 1.35 / 60) * ENERGY_PER_HOUR);
+    for (const [level, text] of [[TIRED_BELOW, 'Yoruldun. Dinlenmezsen yavaşlarsın ve bahşişin azalır.'], [8, 'Çok yorgunsun! Uygun bir yerde dinlen.']] as const) {
+      if (before > level && boss.energy <= level) this.callbacks.onToast(text, 'gold');
+    }
+  }
+
+  private chargeDailyRent(): void {
+    const result = settleDailyRent(this.getBossState(), this.profile.money);
+    if (!result) return;
+    if (result.paid > 0) this.recordExpense('homeRent', result.paid, 'Günlük Ev Kirası');
+    if (result.leaseEnded) {
+      this.callbacks.onToast(`Kira üç gün ödenemedi, ${result.property.name} kontratı bitti. Borç yazılmadı.`, 'red');
+    } else if (result.unpaidDays > 0) {
+      this.callbacks.onToast(`Kira için bakiye yetmedi (${result.unpaidDays}/3 gün gecikme).`, 'gold');
+    } else {
+      this.callbacks.onToast(`Günlük kira ödendi (-₺${result.paid}).`, 'dark');
+    }
+    this.persistShiftSnapshot();
+    this.callbacks.onProfileChanged(this.profile);
+  }
+
+  /** The home the player is currently stopped in front of. */
+  getHomeHere(): PropertyDef | null {
+    return Math.abs(this.playerSpeed) <= 0.16 ? findHomeAt(this.getBossState(), this.playerX, this.playerZ) : null;
+  }
+
+  getRestSpots(): RestSpot[] {
+    const home = this.getHomeHere();
+    const spots: RestSpot[] = home ? [homeRestSpot(home)] : [];
+    if (this.getParkedService('fuel')) spots.push(LOUNGE_REST);
+    spots.push(CAR_REST);
+    return spots;
+  }
+
+  getRestBlockReason(): string | null {
+    if (this.activeRide) return 'Önce yolculuğu tamamla.';
+    if (this.driveInService || this.assist) return 'Önce servis bitsin.';
+    if (this.dialogueActive || this.rival) return 'Şu an dinlenemezsin.';
+    if (Math.abs(this.playerSpeed) > 0.16) return 'Dinlenmek için dur.';
+    return null;
+  }
+
+  /** Sleeps for whole in-game hours: the clock jumps ahead at once, nobody waits in real time. */
+  restAt(kind: RestSpotKind, hours: number): { ok: boolean; message: string } {
+    const fail = (message: string) => { this.callbacks.onToast(message, 'gold'); return { ok: false, message }; };
+    const blocked = this.getRestBlockReason();
+    if (blocked) return fail(blocked);
+    const spot = this.getRestSpots().find((s) => s.kind === kind);
+    if (!spot) return fail('Burada dinlenemezsin.');
+    const boss = this.getBossState();
+    const hoursLeft = this.sessionMode === 'quick' ? Math.floor((1379 - this.timeMinutes) / 60) : 24;
+    const quote = restQuote(spot, getEnergy(boss), Math.min(hours, hoursLeft));
+    if (quote.hours < 1) return fail(hoursLeft < 1 ? 'Mesai bitmek üzere, gece zaten dinleneceksin.' : 'Yeterince dinlenmişsin.');
+    if (this.profile.money < quote.cost) return fail('Dinlenme odası için bakiye yetersiz.');
+
+    boss.energy = quote.energyAfter;
+    if (quote.cost > 0) this.recordExpense('homeRent', quote.cost, 'Konaklama');
+    const before = this.timeMinutes;
+    this.timeMinutes += quote.hours * 60;
+    if (this.timeMinutes >= 1440) {
+      this.timeMinutes -= 1440;
+      this.chargeDailyRent();
+    }
+    // Working-hour fees and the fleet do not run while the driver sleeps.
+    const shift = (hour: number): number => (hour + quote.hours) % 24;
+    this.lastPlateRentalHour = shift(this.lastPlateRentalHour);
+    this.lastStandFeeHour = shift(this.lastStandFeeHour);
+    this.lastBusinessHour = shift(this.lastBusinessHour);
+    this.checkTimeAndExpenseEvents(before, this.timeMinutes);
+    this.incomingRadioCall = null;
+    this.nextWeatherChangeSec = Math.min(this.nextWeatherChangeSec, this.elapsedSec + 4);
+    if (this.career === 'tag') {
+      this.tagOffers = [];
+      this.populateTagOffers(this.getDesiredTagOfferCount());
+      this.callbacks.onTagOffersChanged(this.tagOffers);
+    }
+    this.clearInputs();
+    this.persistShiftSnapshot();
+    this.callbacks.onProfileChanged(this.profile);
+    this.pushHudSnapshot();
+    const message = `${quote.hours} saat dinlendin · Enerji %${Math.round(quote.energyAfter)}`;
+    this.callbacks.onToast(message, 'green');
+    return { ok: true, message };
+  }
+
+  navigateHome(propertyId?: string): void {
+    const homes = getDriverHomes(this.getBossState());
+    const home = homes.find((h) => h.id === (propertyId ?? this.getBossState().homePropertyId)) ?? homes[0];
+    if (!home) return;
+    const { x, z } = getHomeAccess(home);
+    this.setCustomNavTarget({ x, z, label: home.name, districtId: home.district });
+  }
+
+  // ==================== PAID ROADSIDE ASSISTANCE ====================
+
+  getAssistQuote(kind: AssistKind): AssistQuote {
+    const veh = this.getActiveVehicle();
+    const boss = this.getBossState();
+    return quoteAssist(kind, veh, getVehicleDamage(boss, veh.id), getVehicleFuel(boss, veh.id), this.playerX, this.playerZ);
+  }
+
+  getAssistBlockReason(): string | null {
+    if (this.assist) return 'Yol yardım aracı zaten yolda.';
+    if (this.driveInService) return 'Önce servis bitsin.';
+    if (this.activeRide) return 'Önce yolculuğu tamamla.';
+    if (this.rival || this.dialogueActive) return 'Şu an yol yardım çağrılamaz.';
+    if (Math.abs(this.playerSpeed) > 0.16) return 'Yol yardım için güvenli bir yerde dur.';
+    return null;
+  }
+
+  requestRoadsideAssist(kind: AssistKind): { ok: boolean; message: string } {
+    const quote = this.getAssistQuote(kind);
+    const problem = this.getAssistBlockReason() ?? (!quote.useful ? 'Bu hizmete ihtiyacın yok.'
+      : this.profile.money < quote.cost ? 'Yol yardım için bakiye yetersiz.' : null);
+    if (problem) {
+      this.callbacks.onToast(problem, 'gold');
+      return { ok: false, message: problem };
+    }
+    this.clearInputs();
+    this.assist = {
+      quote, drive: new AssistDrive(this.playerX, this.playerZ), phase: 'coming', timer: 0,
+      x: this.playerX, z: this.playerZ, career: this.career, vehicleId: this.getActiveVehicle().id, profile: this.profile,
+    };
+    const message = 'Yol yardım yola çıktı. Olduğun yerde bekle.';
+    this.callbacks.onToast(message, 'green');
+    this.pushHudSnapshot();
+    return { ok: true, message };
+  }
+
+  cancelRoadsideAssist(): void {
+    if (!this.assist) return;
+    this.assist = null;
+    this.callbacks.onToast('Yol yardım iptal edildi. Ücret alınmadı.', 'gold');
+    this.pushHudSnapshot();
+  }
+
+  private updateRoadsideAssist(dt: number): void {
+    const job = this.assist;
+    if (!job) return;
+    if (job.profile !== this.profile || job.career !== this.career || job.vehicleId !== this.getActiveVehicle().id ||
+        this.activeRide || Math.hypot(this.playerX - job.x, this.playerZ - job.z) > 6) {
+      this.cancelRoadsideAssist();
+      return;
+    }
+    if (job.phase === 'coming') {
+      if (job.drive.approach(dt)) {
+        job.phase = 'working';
+        job.drive.truck.working = true;
+      }
+      return;
+    }
+    job.timer += dt;
+    if (job.timer < 3.2) return;
+
+    // Finish exactly once: the job is cleared first, then work and payment are applied together.
+    this.assist = null;
+    const { quote } = job;
+    if (this.profile.money < quote.cost) {
+      this.callbacks.onToast('Bakiye yetmediği için işlem yapılmadı. Ücret alınmadı.', 'gold');
+      this.pushHudSnapshot();
+      return;
+    }
+    const boss = this.getBossState();
+    if (quote.kind === 'repair') {
+      boss.vehicleDamage[job.vehicleId] = Math.min(getVehicleDamage(boss, job.vehicleId), quote.damageAfter);
+      (boss.vehicleFuel ??= {})[job.vehicleId] = Math.max(getVehicleFuel(boss, job.vehicleId), quote.fuelAfter);
+      this.lowFuelWarnLevel = 20;
+    } else if (quote.shop) {
+      const { entrance } = getServiceAccess(quote.shop);
+      this.playerX = entrance.x;
+      this.playerZ = entrance.z;
+      this.playerAngle = (quote.shop.station.rot ?? 0) + Math.PI;
+      this.playerSpeed = 0;
+      this.lastRouteDestKey = '';
+      this.resolveBuildingCollisions();
+      this.renderer.syncWorldForSession(this.playerX, this.playerZ, this.playerAngle, this.timeMinutes, this.weather);
+    }
+    this.recordExpense('maintenance', quote.cost, quote.kind === 'tow' ? 'Çekici' : 'Yol Yardım');
+    sound.playCash();
+    this.callbacks.onToast(quote.kind === 'tow' ? `Araç servise çekildi · ₺${quote.cost}` : `Yerinde onarım tamam · ₺${quote.cost}`, 'green');
+    this.pushHudSnapshot();
+  }
+
   cancelDriveInService(): void {
     if (!this.driveInService) return;
     this.driveInService = null;
@@ -1083,7 +1289,7 @@ export class GameSimulation {
     return SERVICE_LOTS.find((lot) =>
       (!kind || lot.kind === kind) &&
       Math.abs(this.playerX - lot.station.x) < 9 && Math.abs(this.playerZ - lot.station.z) < 9 &&
-      vehicleInServiceBay(lot, this.playerX, this.playerZ, this.playerAngle, vehicle)
+      vehicleAtService(lot, this.playerX, this.playerZ, this.playerAngle, vehicle)
     ) ?? null;
   }
 
@@ -1109,7 +1315,7 @@ export class GameSimulation {
     const vehicle = this.getActiveVehicle();
     if (service.profile !== this.profile || service.career !== this.career ||
         service.vehicleId !== vehicle.id || this.profile.money < service.cost ||
-        !vehicleInServiceBay(service.lot, this.playerX, this.playerZ, this.playerAngle, vehicle)) {
+        !vehicleAtService(service.lot, this.playerX, this.playerZ, this.playerAngle, vehicle)) {
       this.driveInService = null;
       this.clearInputs();
       this.callbacks.onToast('Servis iptal edildi. Ücret alınmadı.', 'gold');
@@ -1150,7 +1356,7 @@ export class GameSimulation {
     const roadside = mode === 'roadside_paid' || mode === 'roadside_free';
     const lot = this.getParkedService('fuel');
     if (this.driveInService || (roadside ? curFuel > 0.05 : lot?.kind !== 'fuel')) {
-      return this.rejectService({ newFuel: curFuel }, 'Yakıt almak için pompaya girip dur.');
+      return this.rejectService({ newFuel: curFuel }, 'Yakıt almak için istasyonda pompaların yanında dur.');
     }
     const quote = computeRefuelQuote(veh, curFuel, mode, lot?.kind === 'fuel' ? lot.station.pricePerPct : 0.62);
     if (quote.addedPct <= 0.4) {
@@ -1320,6 +1526,7 @@ export class GameSimulation {
 
   startSession(career: CareerMode, sessionMode: SessionMode, difficulty: Difficulty, skipInitialSave = false): void {
     this.driveInService = null;
+    this.assist = null;
     this.career = career;
     this.profile.preferredCareer = career;
 
@@ -2007,6 +2214,27 @@ export class GameSimulation {
     this.incomingRadioCall = null;
     sound.playClick();
     this.pushHudSnapshot();
+  }
+
+  /** Everyone who could start talking in the next moments, most likely first. */
+  getLikelySpeakers(): PortraitSpec[] {
+    const out: Array<PortraitSpec | undefined> = [
+      this.activeRide?.archetype.portrait, this.rivalProfile?.portrait, this.incomingRadioCall?.archetype.portrait,
+    ];
+    if (!this.activeRide) {
+      const distance = (p: WaitingPassenger) => Math.hypot(p.x - this.playerX, p.z - this.playerZ);
+      if (this.career === 'taxi') {
+        out.push(...[...this.waitingPassengers].sort((a, b) => distance(a) - distance(b)).slice(0, 5).map((p) => p.archetype.portrait));
+      } else {
+        out.push(...this.tagOffers.map((offer) => offer.archetype.portrait));
+      }
+    }
+    const roster = this.career === 'taxi' ? FAMILIAR_DRIVERS : FAMILIAR_TAG_DRIVERS;
+    for (const car of this.trafficCars) {
+      if (car.familiarDriverId) out.push(roster.find((f) => f.id === car.familiarDriverId)?.portrait);
+    }
+    out.push(this.career === 'taxi' ? NIYAZI_ABI.portrait : undefined, POLICE_OFFICER_PORTRAIT);
+    return out.filter((spec): spec is PortraitSpec => Boolean(spec));
   }
 
   private findNearbyConversableColleague(): { id: string; name: string; title: string; isStandManager?: boolean } | null {
@@ -3060,6 +3288,8 @@ export class GameSimulation {
     // Battery saver: skip simulation & GPU draw when tab/app is backgrounded
     if (this.tabHidden) return;
 
+    if (this.renderer.halfRate && nowMs - this.lastFrameMs < 29) return;
+
     const rawDt = (nowMs - this.lastFrameMs) / 1000;
     const dt = rawDt > 0.12 ? 1 / 60 : Math.min(0.05, Math.max(0.001, rawDt));
     this.lastFrameMs = nowMs;
@@ -3126,6 +3356,8 @@ export class GameSimulation {
         activeRoute: this.getActiveRoute(),
         routeColor: this.getCurrentRouteColor(),
         rivalCar: rivalCarObj,
+        assistTruck: this.assist?.drive.truck ?? null,
+        homes: getDriverHomes(this.getBossState()),
         safeZone: safeZoneObj,
         paused: simFrozen,
       });
@@ -3164,9 +3396,11 @@ export class GameSimulation {
     }
     if (this.timeMinutes >= 1440) {
       this.timeMinutes -= 1440;
-
+      this.chargeDailyRent();
     }
     this.checkTimeAndExpenseEvents(prevTime, this.timeMinutes);
+    this.drainEnergy(dt);
+    this.updateRoadsideAssist(dt);
 
     // 2. Dynamic Ankara Weather Progression (Sunny ↔ Cloudy ↔ Fog / Rain / Light Snow ↔ Heavy Snow!)
     if (this.elapsedSec >= this.nextWeatherChangeSec) {
@@ -3352,7 +3586,7 @@ export class GameSimulation {
       }
     }
 
-    const normalMaxSpd = computeVehicleNormalMaxSpeed(veh);
+    const normalMaxSpd = computeVehicleNormalMaxSpeed(veh) * fatigueFactor(getEnergy(bossDrive));
     const maxSpd = normalMaxSpd * (this.nitroActive ? NITRO_SPEED_BOOST : 1.0);
     const accelRate = veh.accel * 0.82 * maintImpact.accelMult * (this.nitroActive ? NITRO_SPEED_BOOST : 1.0);
 
@@ -3942,6 +4176,8 @@ export class GameSimulation {
     car.yieldBoost = 1;
     car.stuckTimer = 0;
     car.blockedSeconds = 0;
+    car.heldBySignal = false;
+    car.laneOffset = undefined;
     return true;
   }
 
@@ -4053,24 +4289,23 @@ export class GameSimulation {
       let redLightStop = false;
       let minAheadGap = 999;
       let leaderSpeed = 0;
+      let leaderHeld = false;
 
-      // 1. Functional traffic lights: stop cleanly BEFORE enlarged intersection crosswalk, never freeze INSIDE it!
+      // 1. Signals: brake smoothly to the painted stop line; a vehicle already past the line clears the junction.
       const targetNode = OSM_NODES[car.toNode];
       const distToNode = targetNode ? Math.hypot(targetNode.x - car.x, targetNode.z - car.z) : 999;
       const stopMin = getNodeHubRadius(car.toNode) + 1.4;
       const stopMax = stopMin + Math.max(7.4, car.speed * .48);
-      if (targetNode && distToNode < stopMax && distToNode > stopMin) {
-        for (let i = 0; i < this.trafficLights.length; i++) {
-          const tl = this.trafficLights[i];
-          if (tl.nodeId === car.toNode) {
-            const st = getTrafficLightState(tl, this.elapsedSec);
-            const goingNS = Math.abs(fwdZ) >= Math.abs(fwdX);
-            if (goingNS ? !st.nsGreen : !st.ewGreen) {
-              redLightStop = true;
-            }
-            break;
-          }
-        }
+      const signal = getSignalAt(car.toNode);
+      let gapToLine = Infinity;
+      if (signal) {
+        const edge = OSM_EDGES[car.edgeId];
+        const halfLength = car.bodyStyle === 'minibus' || car.bodyStyle === 'van' ? 2.9 : 2.5;
+        gapToLine = (1 - car.t) * edge.length - getStopLineDistance(edge, car.toNode) - halfLength;
+        const color = gapToLine > -0.9 && gapToLine < 34
+          ? getPhaseColor(signal, getApproachPhase(car.toNode, car.edgeId), this.elapsedSec) : 'green';
+        // On yellow, stop only when there is comfortable room; otherwise drive through.
+        redLightStop = color === 'red' || (color === 'yellow' && gapToLine > car.speed * 0.55);
       }
 
       // 2. Generous following spacing + anti-congestion intersection merge priority
@@ -4091,6 +4326,7 @@ export class GameSimulation {
             if (forwardDot < minAheadGap) {
               minAheadGap = forwardDot;
               leaderSpeed = other.speed;
+              leaderHeld = Boolean(other.heldBySignal);
             }
           } else if (
             // Converging car at an intersection: let the car already inside the junction clear first!
@@ -4104,6 +4340,13 @@ export class GameSimulation {
             if (forwardDot < minAheadGap) { minAheadGap = forwardDot; leaderSpeed = 0; }
           }
         }
+      }
+
+      const truck: AssistTruck | undefined = this.assist?.drive.truck;
+      if (truck) {
+        const ahead = (truck.x - car.x) * fwdX + (truck.z - car.z) * fwdZ;
+        const aside = Math.abs((truck.x - car.x) * fwdZ - (truck.z - car.z) * fwdX);
+        if (ahead > 0.4 && ahead < 20 && aside < 2.6 && ahead < minAheadGap) { minAheadGap = ahead; leaderSpeed = truck.speed; }
       }
 
       // 3. Yield cleanly when player is directly ahead in the same lane
@@ -4144,7 +4387,7 @@ export class GameSimulation {
         targetSpd = Math.min(targetSpd, 9 + Math.max(0, distToNode - stopMin));
       }
       if (redLightStop) {
-        targetSpd = Math.min(targetSpd, Math.max(0, (distToNode - stopMin - .6) * 2));
+        targetSpd = Math.min(targetSpd, gapToLine < 0.25 ? 0 : 0.6 + gapToLine * 1.15);
       }
       if (minAheadGap < 24.5) {
         // Follow moving traffic without treating every leader as a stationary obstacle.
@@ -4155,7 +4398,8 @@ export class GameSimulation {
       // Fast deadlock & intersection-clear guard: never allow cars to stagnate or block intersections!
       const waitingToTalk = Boolean(car.familiarDriverId) && pDist < 20 && Math.abs(this.playerSpeed) <= 1.2;
       if (waitingToTalk) targetSpd = 0;
-      if (!waitingToTalk && !redLightStop && !blockedByPlayer && car.speed < 1.1 && targetSpd < 1.4) {
+      car.heldBySignal = redLightStop || (leaderHeld && minAheadGap < 14);
+      if (!waitingToTalk && !car.heldBySignal && !blockedByPlayer && car.speed < 1.1 && targetSpd < 1.4) {
         car.stuckTimer += dt;
         if (car.stuckTimer > 4.2) {
           const eid = this.pickNearbyOsmEdge(115, 240);
@@ -4173,6 +4417,8 @@ export class GameSimulation {
       const accelResponse = targetSpd < car.speed ? 6.2 : 2.7;
       car.speed += (targetSpd - car.speed) * (1 - Math.exp(-accelResponse * dt));
       if (dt > 0 && minAheadGap < 9) car.speed = Math.min(car.speed, Math.max(0, minAheadGap - 5.4) / dt);
+      // Never roll over the line on red, whatever the frame time.
+      if (redLightStop && dt > 0) car.speed = Math.min(car.speed, Math.max(0, gapToLine) / dt);
 
       const e = OSM_EDGES[car.edgeId];
       const na = OSM_NODES[car.fromNode];
@@ -4235,7 +4481,10 @@ export class GameSimulation {
       while (adiff < -Math.PI) adiff += Math.PI * 2;
       car.angle += adiff * (1 - Math.exp(-8.5 * dt));
 
-      const baseLaneOff = Math.min(3.55, Math.max(1.85, curEdge.width * 0.25));
+      // Ease into the next road's lane instead of hopping sideways where the road width changes.
+      const laneTarget = Math.min(3.55, Math.max(1.85, curEdge.width * 0.25));
+      const baseLaneOff = (car.laneOffset ?? laneTarget) + (laneTarget - (car.laneOffset ?? laneTarget)) * (1 - Math.exp(-2.6 * dt));
+      car.laneOffset = baseLaneOff;
       const maxRoadOff = Math.max(2.1, curEdge.width * 0.5 - 1.45);
       const totalLaneOff = Math.min(maxRoadOff, baseLaneOff + nextYieldOffset);
       // Rotate the lane offset with the vehicle through turns instead of jumping across lanes.
@@ -5980,7 +6229,7 @@ export class GameSimulation {
       isLostItemReturn,
       isVipOrTourist: Boolean(ride.archetype.isVip || ride.archetype.isTourist),
     });
-    const tip = tipEval.tip;
+    const tip = Math.round(tipEval.tip * fatigueFactor(getEnergy(this.getBossState())));
     const totalPay = Math.round(baseFare + tip);
 
     this.profile.money += totalPay;
@@ -6754,13 +7003,10 @@ export class GameSimulation {
       this.sessionEarned += 40;
       this.callbacks.onToast(`🏠 ${homeProp.name} önünde mesaiyi bitirdin (+₺40 dinlenme bonusu)!`, 'gold');
     }
-    if (boss.rentedPropertyId && !boss.ownedPropertyIds.includes(boss.rentedPropertyId)) {
-      const rentProp = getPropertyById(boss.rentedPropertyId);
-      if (rentProp && rentProp.rentPerShift !== null && this.profile.money >= rentProp.rentPerShift) {
-        this.recordExpense('homeRent', rentProp.rentPerShift, 'Ev Kirası');
-        this.callbacks.onToast(`🏠 Vardiya ev kirası ödendi (-₺${rentProp.rentPerShift}).`, 'dark');
-      }
-    }
+    // The day is over: pay today's rent and sleep until the next morning (a home restores far more).
+    this.chargeDailyRent();
+    const bed = getDriverHomes(boss).map(homeRestSpot).sort((a, b) => b.perHour - a.perHour)[0] ?? { ...CAR_REST, cap: 80 };
+    boss.energy = restQuote(bed, getEnergy(boss), 10).energyAfter;
 
     const summary = this.getShiftSummaryReport();
     const score = Math.max(0, summary.netProfit);
@@ -6904,6 +7150,11 @@ export class GameSimulation {
           }
         : null,
       activeRoadworksCount: this.activeRoadworks.length,
+      energy: getEnergy(bossHud),
+      nearHome: this.getHomeHere(),
+      roadsideAssist: this.assist
+        ? { phase: this.assist.phase, label: this.assist.quote.kind === 'tow' ? 'Çekici' : 'Yol yardım', etaSec: this.assist.drive.etaSec }
+        : null,
     };
     this.callbacks.onHudUpdate(snap);
   }

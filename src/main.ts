@@ -1,5 +1,8 @@
 // Unified 100% offline Turkish bold italic comic typography (Barlow Condensed 600–900 Italic + DynaPuff brand logo, 15/15 Turkish glyphs + ₺!)
 import '@fontsource/dynapuff/700.css';
+import '@fontsource/nunito/600.css';
+import '@fontsource/nunito/700.css';
+import '@fontsource/nunito/800.css';
 import '@fontsource/barlow-condensed/600-italic.css';
 import '@fontsource/barlow-condensed/700-italic.css';
 import '@fontsource/barlow-condensed/800-italic.css';
@@ -27,6 +30,9 @@ import { sound } from './systems/audio';
 import { exitNativeApp, initNativeBridge, isNativeApp } from './systems/nativeBridge';
 import { GameSimulation } from './engine/GameSimulation';
 import { MainMenu } from './ui/MainMenu';
+import { getDriverHomes, getEnergy } from './systems/dailyLife';
+import { getDriverPortrait } from './art/portraits';
+import { preloadPortraits } from './art/portraitCache';
 import { HudView } from './ui/HudView';
 import { DialogueModal } from './ui/DialogueModal';
 import { ModalManager } from './ui/Modals';
@@ -257,8 +263,8 @@ async function bootstrap(): Promise<void> {
     );
   };
 
-  const openStoreModal = () => {
-    const shop = inGame ? latestHudSnap?.nearRepairShop ?? null : null;
+  let lastPortraitScan = 0;
+  const openStoreModal = (initialTab?: 'property') => {
     modals.openStore(
       profile,
       (updated) => {
@@ -267,7 +273,7 @@ async function bootstrap(): Promise<void> {
         mainMenu.updateProfile(updated);
         if (inGame) sim.pushHudSnapshot();
       },
-      shop ? { repairDiscountPct: shop.discountPct, repairShopName: shop.name } : undefined
+      { initialTab, onNavigateHome: inGame ? (id) => sim.navigateHome(id) : undefined }
     );
   };
 
@@ -296,6 +302,7 @@ async function bootstrap(): Promise<void> {
       onRefuel: (mode) => {
         sim.refuelActiveVehicle(mode, st?.pricePerPct ?? 0.62);
       },
+      onOpenRest: () => openRestModal(),
       onRewardedFuel: () => {
         sim.applyRewardedFuelRestore(25);
       },
@@ -341,47 +348,129 @@ async function bootstrap(): Promise<void> {
     });
   };
 
+  const getBoss = () => hydrateBossState(lastSessionConfig.career, profile.boss ?? profile.careers?.[lastSessionConfig.career]?.boss);
+
+  const openRepairModal = () => {
+    if (!inGame) return;
+    const lot = sim.getParkedService('repair');
+    if (lot?.kind !== 'repair') {
+      sim.navigateToNearestService('repair');
+      return;
+    }
+    const vehicle = sim.getActiveVehicle();
+    resetAllTouchAndInputs();
+    modals.openRepairShopModal({
+      vehicle,
+      damagePct: getVehicleDamage(getBoss(), vehicle.id),
+      money: profile.money,
+      isBreakdown: false,
+      shopName: lot.station.name,
+      discountPct: lot.station.discountPct,
+      onRepair: (mode) => sim.repairActiveVehicle(mode),
+      onOpenMaintenance: () => openMaintenanceModal(),
+    });
+  };
+
+  const openMaintenanceModal = () => {
+    if (!inGame) return;
+    const lot = sim.getParkedService('repair');
+    if (lot?.kind !== 'repair') {
+      sim.navigateToNearestService('repair');
+      return;
+    }
+    const vehicle = sim.getActiveVehicle();
+    resetAllTouchAndInputs();
+    modals.openMaintenanceModal({
+      vehicle,
+      maintenancePct: getVehicleMaintenance(getBoss(), vehicle.id),
+      money: profile.money,
+      shopName: lot.station.name,
+      discountPct: lot.station.discountPct,
+      onMaintain: (mode) => sim.serviceActiveVehicleMaintenance(mode),
+      onOpenRepair: () => openRepairModal(),
+    });
+  };
+
+  /** In a garage, start on whichever of the two screens the car needs. */
+  const openGarage = () => {
+    const vehicle = sim.getActiveVehicle();
+    const boss = getBoss();
+    if (getVehicleDamage(boss, vehicle.id) < 1 && getVehicleMaintenance(boss, vehicle.id) < 98) openMaintenanceModal();
+    else openRepairModal();
+  };
+
+  const openRestModal = () => {
+    if (!inGame) return;
+    const boss = getBoss();
+    const homes = getDriverHomes(boss);
+    const rented = getPropertyById(boss.rentedPropertyId);
+    resetAllTouchAndInputs();
+    modals.openRestModal({
+      energy: getEnergy(boss),
+      money: profile.money,
+      timeMinutes: latestHudSnap?.timeMinutes ?? 540,
+      spots: sim.getRestSpots(),
+      blocked: sim.getRestBlockReason(),
+      homeName: (homes.find((home) => home.id === boss.homePropertyId) ?? homes[0])?.name ?? null,
+      rent: rented?.rentPerDay ? { name: rented.name, perDay: rented.rentPerDay, unpaidDays: boss.unpaidRentDays ?? 0 } : null,
+      onRest: (kind, hours) => {
+        sim.restAt(kind, hours);
+      },
+      onNavigateHome: () => sim.navigateHome(),
+      onNavigateLounge: () => sim.navigateToNearestService('fuel'),
+      onOpenHomes: () => openStoreModal('property'),
+    });
+  };
+
+  const openAssistModal = () => {
+    if (!inGame) return;
+    const vehicle = sim.getActiveVehicle();
+    const boss = getBoss();
+    resetAllTouchAndInputs();
+    modals.openRoadsideAssistModal({
+      vehicle,
+      damagePct: getVehicleDamage(boss, vehicle.id),
+      fuelPct: getVehicleFuel(boss, vehicle.id),
+      money: profile.money,
+      blocked: sim.getAssistBlockReason(),
+      repair: sim.getAssistQuote('repair'),
+      tow: sim.getAssistQuote('tow'),
+      onRequest: (kind) => {
+        sim.requestRoadsideAssist(kind);
+      },
+    });
+  };
+
   const openVehicleConditionModal = () => {
     if (!inGame) return;
-    const career = lastSessionConfig.career;
     const veh = sim.getActiveVehicle();
-    const boss = hydrateBossState(career, profile.boss ?? profile.careers?.[career]?.boss);
-    const dmg = getVehicleDamage(boss, veh.id);
+    const boss = getBoss();
+    const damagePct = getVehicleDamage(boss, veh.id);
     const fuelPct = getVehicleFuel(boss, veh.id);
-    const maintPct = getVehicleMaintenance(boss, veh.id);
-    const cleanPct = getVehicleCleanliness(boss, veh.id);
-    const shopLot = sim.getParkedService('repair');
-    const shop = shopLot?.kind === 'repair' ? shopLot.station : null;
-    const nearFuel = latestHudSnap?.nearFuelStation ?? null;
-    const nearW = latestHudSnap?.nearCarWash ?? null;
-    const washDef = nearW ? CAR_WASHES.find((w) => w.id === nearW.id) ?? null : null;
-    const plate = getEffectiveVehiclePlate(veh, boss, profile.customization);
     modals.openVehicleConditionPanel({
-      career,
       vehicle: veh,
-      plateText: plate.text,
-      damagePct: dmg,
+      plateText: getEffectiveVehiclePlate(veh, boss, profile.customization).text,
+      damagePct,
       fuelPct,
-      maintenancePct: maintPct,
-      cleanlinessPct: cleanPct,
+      maintenancePct: getVehicleMaintenance(boss, veh.id),
+      cleanlinessPct: getVehicleCleanliness(boss, veh.id),
+      energyPct: getEnergy(boss),
       shiftAccidents: sim.getShiftAccidents(),
       vehicleAccidents: getVehicleAccidents(boss, veh.id),
       lifetimeAccidents: boss.lifetimeAccidents ?? 0,
       money: profile.money,
-      shopName: shop?.name,
-      discountPct: shop?.discountPct ?? 0,
-      nearFuelStation: nearFuel,
-      nearCarWash: washDef,
-      onRepair: (mode) => {
-        sim.repairActiveVehicle(mode, shop?.discountPct ?? 0);
+      here: {
+        fuel: Boolean(sim.getParkedService('fuel')),
+        wash: Boolean(sim.getParkedService('wash')),
+        garage: Boolean(sim.getParkedService('repair')),
       },
-      onMaintain: (mode) => {
-        sim.serviceActiveVehicleMaintenance(mode, shop?.discountPct ?? 0);
-      },
-      onOpenFuel: () => openFuelStationModal(fuelPct <= 0.05),
-      onOpenWash: () => openCarWashModal(),
-      onNavigateService: (kind) => sim.navigateToNearestService(kind),
-      onOpenStore: () => openStoreModal(),
+      onFuel: () => openFuelStationModal(fuelPct <= 0.05),
+      onRepair: () => openRepairModal(),
+      onMaintain: () => openMaintenanceModal(),
+      onWash: () => openCarWashModal(),
+      onRest: () => openRestModal(),
+      onAssist: () => openAssistModal(),
+      onEmergency: damagePct >= 100 ? () => { sim.repairActiveVehicle('emergency'); } : null,
     });
   };
 
@@ -391,6 +480,7 @@ async function bootstrap(): Promise<void> {
       onResume: () => {},
       onOpenFinance: () => openFinanceModal(),
       onOpenVehicleCondition: () => openVehicleConditionModal(),
+      onOpenRest: () => openRestModal(),
       onOpenProfile: () => {
         modals.openProfile(profile, (updated) => {
           profile = updated;
@@ -448,7 +538,8 @@ async function bootstrap(): Promise<void> {
       sim.triggerNitro();
     },
     onOpenRepairShop: () => {
-      openVehicleConditionModal();
+      if (sim.getParkedService('repair')) openGarage();
+      else openVehicleConditionModal();
     },
     onOpenFuelStation: () => {
       openFuelStationModal(false);
@@ -459,6 +550,8 @@ async function bootstrap(): Promise<void> {
     onOpenVehicleCondition: () => {
       openVehicleConditionModal();
     },
+    onOpenRest: () => openRestModal(),
+    onCancelAssist: () => sim.cancelRoadsideAssist(),
   });
 
   // One-time career-specific guide for brand-new Taxi / TAG players (kept outside the save profile)
@@ -481,6 +574,8 @@ async function bootstrap(): Promise<void> {
       }
     });
   };
+
+  preloadPortraits([getDriverPortrait('taxi', profile.driverPortraitId), getDriverPortrait('tag', profile.driverPortraitId)], true);
 
   const mainMenu = new MainMenu(
     {
@@ -580,6 +675,11 @@ async function bootstrap(): Promise<void> {
     onHudUpdate: (snap) => {
       latestHudSnap = snap;
       hud.update(snap);
+      const now = performance.now();
+      if (now - lastPortraitScan > 900) {
+        lastPortraitScan = now;
+        preloadPortraits(sim.getLikelySpeakers());
+      }
       if (hud.hasFloatingTexts()) {
         hud.updateFloatingTexts((wx, wy, wz) => sim.renderer.projectToScreen(wx, wy, wz, cachedStageW, cachedStageH));
       }
@@ -645,16 +745,12 @@ async function bootstrap(): Promise<void> {
       modals.openRepairShopModal({
         vehicle,
         damagePct,
-        maintenancePct: getVehicleMaintenance(boss, vehicle.id),
         money: profile.money,
         isBreakdown: true,
         shopName: shop?.name,
         discountPct: shop?.discountPct ?? 0,
         onRepair: (mode) => {
           sim.repairActiveVehicle(mode, shop?.discountPct ?? 0);
-        },
-        onMaintain: (mode) => {
-          sim.serviceActiveVehicleMaintenance(mode, shop?.discountPct ?? 0);
         },
       });
     },
@@ -927,6 +1023,9 @@ async function bootstrap(): Promise<void> {
     if (inGame) sim.saveCurrentProgress();
   });
 
+  // Dev-server only handle for visual checks and benchmarks (stripped from every production build)
+  if (import.meta.env.DEV) (window as unknown as { __sim?: typeof sim }).__sim = sim;
+
   // Lightweight read-only performance diagnostic helper for mobile/desktop profiling
   (window as unknown as { __angaraPerf?: () => ReturnType<typeof sim.renderer.getPerformanceStats> }).__angaraPerf =
     () => sim.renderer.getPerformanceStats();
@@ -956,7 +1055,9 @@ async function bootstrap(): Promise<void> {
     activeRoute: [],
     routeColor: '#f4b41a',
     rivalCar: null,
-    safeZone: null,
+    assistTruck: null,
+        homes: [],
+        safeZone: null,
   });
 
   await setBootProgress(100, 'Hazır! Mesai başlıyor...');

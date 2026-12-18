@@ -35,6 +35,8 @@ export interface HudCallbacks {
   onOpenFuelStation?: () => void;
   onOpenCarWash?: () => void;
   onOpenVehicleCondition?: () => void;
+  onOpenRest?: () => void;
+  onCancelAssist?: () => void;
 }
 
 export class HudView {
@@ -59,9 +61,10 @@ export class HudView {
   private econGrossEl: HTMLElement;
   private econExpEl: HTMLElement;
   private econNetEl: HTMLElement;
+  private energyBtn: HTMLButtonElement;
   private fuelStatusBtn: HTMLButtonElement;
   private vehicleStatusBtn: HTMLButtonElement;
-  private activeServiceMode: 'repair' | 'fuel' | 'wash' = 'repair';
+  private activeServiceMode: 'repair' | 'fuel' | 'wash' | 'rest' | 'assist' = 'repair';
 
   // Blue GPS banner removed: navigation lives cleanly in the minimap & vehicle roof arrow!
 
@@ -269,9 +272,19 @@ export class HudView {
 
     const pillsWrap = document.createElement('div');
     pillsWrap.className = 'hud-status-pills';
-    pillsWrap.append(this.fuelStatusBtn, this.vehicleStatusBtn);
+    this.energyBtn = document.createElement('button');
+    this.energyBtn.type = 'button';
+    this.energyBtn.className = 'hud-fuel-pill hud-energy-pill';
+    this.energyBtn.setAttribute('aria-label', 'Sürücü enerjisi ve dinlenme');
+    this.energyBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.energyBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      sound.playClick();
+      callbacks.onOpenRest?.();
+    });
+    pillsWrap.append(this.fuelStatusBtn, this.vehicleStatusBtn, this.energyBtn);
 
-    econStrip.append(this.econGrossEl, this.econExpEl, this.econNetEl, pillsWrap);
+    econStrip.append(this.econNetEl, pillsWrap);
 
     headerStack.append(topBar, this.tickerBar, econStrip);
     this.root.appendChild(headerStack);
@@ -487,6 +500,10 @@ export class HudView {
         callbacks.onOpenFuelStation();
       } else if (this.activeServiceMode === 'wash' && callbacks.onOpenCarWash) {
         callbacks.onOpenCarWash();
+      } else if (this.activeServiceMode === 'rest') {
+        callbacks.onOpenRest?.();
+      } else if (this.activeServiceMode === 'assist') {
+        callbacks.onCancelAssist?.();
       } else {
         callbacks.onOpenRepairShop?.();
       }
@@ -933,6 +950,10 @@ export class HudView {
 
     // Contextual 1-tap service action chip (shows prominent action when vehicle stops inside marked station zone!)
     const isStoppedAtService = snap.speedKmh === 0;
+    const energy = Math.round(snap.energy ?? 100);
+    this.energyBtn.classList.toggle('is-warn', energy < 25 && energy >= 10);
+    this.energyBtn.classList.toggle('is-crit', energy < 10);
+    this.energyBtn.textContent = `⚡%${energy}`;
     this.repairBtn.style.removeProperty('background-image');
     if (snap.driveInService) {
       const progress = Math.floor(snap.driveInService.progress * 100);
@@ -942,6 +963,14 @@ export class HudView {
       this.repairBtn.style.background = '#17334b';
       this.repairBtn.style.backgroundImage = `linear-gradient(90deg, #147952 ${progress}%, transparent ${progress}%)`;
       this.repairBtn.style.borderColor = '#bfe8dd';
+    } else if (snap.roadsideAssist) {
+      this.activeServiceMode = 'assist';
+      this.repairBtn.classList.remove('is-hidden');
+      this.repairBtn.disabled = snap.roadsideAssist.phase === 'working';
+      this.repairBtn.style.background = '#b45309';
+      this.repairBtn.style.borderColor = '#ffe08a';
+      this.repairBtn.textContent = snap.roadsideAssist.phase === 'working'
+        ? '🚚 ÇALIŞIYOR…' : `🚚 ${Math.ceil(snap.roadsideAssist.etaSec)} SN · İPTAL`;
     } else if (snap.nearFuelStation) {
       this.activeServiceMode = 'fuel';
       this.repairBtn.classList.remove('is-hidden');
@@ -949,7 +978,7 @@ export class HudView {
       this.repairBtn.style.borderColor = '#facc15';
       this.repairBtn.disabled = !isStoppedAtService;
       this.repairBtn.textContent = isStoppedAtService
-        ? `⛽ YAKIT AL (%${fuel})`
+        ? '⛽ YAKIT AL'
         : '⛽ YAKIT ALMAK İÇİN DUR';
     } else if (snap.nearCarWash) {
       this.activeServiceMode = 'wash';
@@ -958,7 +987,7 @@ export class HudView {
       this.repairBtn.style.borderColor = '#bae6fd';
       this.repairBtn.disabled = !isStoppedAtService;
       this.repairBtn.textContent = isStoppedAtService
-        ? `🚿 YIKAMAYI BAŞLAT (%${clean})`
+        ? '🚿 YIKA'
         : '🚿 YIKAMA İÇİN DUR';
     } else if (snap.nearRepairShop || dmg >= 70) {
       this.activeServiceMode = 'repair';
@@ -969,9 +998,16 @@ export class HudView {
       this.repairBtn.disabled = !canOpenRepair;
       this.repairBtn.textContent = snap.nearRepairShop
         ? isStoppedAtService
-          ? `🔧 ${snap.nearRepairShop.discountPct > 0 ? 'OSTİM -%' + snap.nearRepairShop.discountPct : 'OTO SERVİS'} (B:%${maint})`
+          ? '🔧 SERVİS'
           : '🔧 SERVİS İÇİN DUR'
         : `🔧 HASAR %${dmg}`;
+    } else if (snap.nearHome && !snap.activeRide) {
+      this.activeServiceMode = 'rest';
+      this.repairBtn.classList.remove('is-hidden');
+      this.repairBtn.disabled = false;
+      this.repairBtn.style.background = '#15803d';
+      this.repairBtn.style.borderColor = '#bbf7d0';
+      this.repairBtn.textContent = '🏠 EVDE DİNLEN';
     } else {
       this.activeServiceMode = 'repair';
       this.repairBtn.disabled = false;

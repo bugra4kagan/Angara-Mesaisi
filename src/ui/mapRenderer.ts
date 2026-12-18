@@ -5,7 +5,7 @@ import {
   OSM_NODE_DEGREE,
   OSM_NODE_MAX_CLS,
   OSM_PARKS,
-  getChunkData,
+  chunkDataSteps,
   getEdgesInBounds,
   getNodeHubRadius,
 } from '../data/ankaraMapData';
@@ -378,7 +378,8 @@ export function getMinimapCacheStats(): { rebuildCount: number; blitCount: numbe
   };
 }
 
-function drawStaticBaseMapLayer(
+/** Draws the base map. Each `yield` is a safe place to pause, so the mini map can spread a redraw over frames. */
+function* drawBaseMapSteps(
   ctx: CanvasRenderingContext2D,
   centerX: number,
   centerZ: number,
@@ -388,7 +389,7 @@ function drawStaticBaseMapLayer(
   minWZ: number,
   maxWZ: number,
   mode: 'minimap' | 'full'
-): OsmEdge[] {
+): Generator<void, OsmEdge[]> {
   const toLocalX = (wx: number) => (wx - centerX) * zoom;
   const toLocalY = (wz: number) => (wz - centerZ) * zoom;
 
@@ -404,7 +405,7 @@ function drawStaticBaseMapLayer(
 
     for (let cx = minCX; cx <= maxCX; cx++) {
       for (let cz = minCZ; cz <= maxCZ; cz++) {
-        const ch = getChunkData(cx, cz);
+        const ch = yield* chunkDataSteps(cx, cz);
         if (!ch) continue;
         for (let i = 0; i < ch.parks.length; i++) localParks.push(ch.parks[i]);
         if (zoom >= 0.21) {
@@ -437,6 +438,7 @@ function drawStaticBaseMapLayer(
     }
   }
 
+  yield;
   // 2. Actual Ankara Buildings (OSM footprints + road-aligned city blocks)
   if (localBuildings.length > 0 && zoom >= 0.21) {
     const drawOutline = zoom >= 0.3;
@@ -446,6 +448,7 @@ function drawStaticBaseMapLayer(
     for (let i = 0; i < localBuildings.length; i++) {
       const b = localBuildings[i];
       if (b.x < minWX || b.x > maxWX || b.z < minWZ || b.z > maxWZ) continue;
+      if (i % 90 === 89) yield;
       const bw = b.w * zoom;
       const bd = b.d * zoom;
       if (bw < 1.6 && bd < 1.6) continue;
@@ -464,6 +467,7 @@ function drawStaticBaseMapLayer(
     }
   }
 
+  yield;
   // 3. Synchronized Playable Road Network (1:1 world-scale widths + sorted junction hubs)
   const minCls =
     mode === 'minimap'
@@ -512,6 +516,7 @@ function drawStaticBaseMapLayer(
   for (let cls = minCls; cls <= 5; cls++) {
     const list = buckets[cls];
     if (list.length === 0) continue;
+    yield;
     const core = roadCoreWidth(cls, list[0].width);
     const casingExtra = cls >= 3 ? 2.2 : 1.7;
     ctx.strokeStyle = ROAD_CASING[cls] ?? '#d1d7de';
@@ -525,6 +530,7 @@ function drawStaticBaseMapLayer(
     ctx.stroke();
   }
 
+  yield;
   for (let i = 0; i < sortedJunctions.length; i++) {
     const jn = sortedJunctions[i];
     const lx = toLocalX(jn.x);
@@ -539,6 +545,7 @@ function drawStaticBaseMapLayer(
   for (let cls = minCls; cls <= 5; cls++) {
     const list = buckets[cls];
     if (list.length === 0) continue;
+    yield;
     ctx.strokeStyle = ROAD_FILL[cls] ?? '#ffffff';
     ctx.lineWidth = roadCoreWidth(cls, list[0].width);
     ctx.beginPath();
@@ -550,6 +557,7 @@ function drawStaticBaseMapLayer(
     ctx.stroke();
   }
 
+  yield;
   for (let i = 0; i < sortedJunctions.length; i++) {
     const jn = sortedJunctions[i];
     const lx = toLocalX(jn.x);
@@ -573,65 +581,81 @@ function drawStaticBaseMapLayer(
   return labelEdges;
 }
 
+function drawStaticBaseMapLayer(...args: Parameters<typeof drawBaseMapSteps>): OsmEdge[] {
+  const steps = drawBaseMapSteps(...args);
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+interface MinimapTileBuild {
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  centerX: number;
+  centerZ: number;
+  zoom: number;
+  steps: Generator<void, OsmEdge[]>;
+}
+let minimapBuild: MinimapTileBuild | null = null;
+let spareMinimapCanvas: HTMLCanvasElement | null = null;
+const MINIMAP_SLICE_MS = 1.5;
+
+function startMinimapBuild(viewX: number, viewZ: number, zoom: number, tileSize: number): MinimapTileBuild | null {
+  const canvas = spareMinimapCanvas ?? document.createElement('canvas');
+  spareMinimapCanvas = canvas;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const dpr = minimapBaseCache.dpr;
+  if (canvas.width !== tileSize * dpr || canvas.height !== tileSize * dpr) {
+    canvas.width = tileSize * dpr;
+    canvas.height = tileSize * dpr;
+  }
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.fillStyle = MAP_BG;
+  ctx.fillRect(0, 0, tileSize, tileSize);
+  ctx.translate(tileSize * 0.5, tileSize * 0.5);
+  const halfWorld = (tileSize * 0.5) / Math.max(0.06, zoom) + 48 / Math.max(0.06, zoom);
+  return {
+    canvas, ctx, centerX: viewX, centerZ: viewZ, zoom,
+    steps: drawBaseMapSteps(ctx, viewX, viewZ, zoom, viewX - halfWorld, viewX + halfWorld, viewZ - halfWorld, viewZ + halfWorld, 'minimap'),
+  };
+}
+
+/**
+ * The mini map blits one oversized tile. A replacement is drawn on a second canvas in small slices
+ * once the player is halfway to its edge, then swapped in, so no single frame pays for the redraw.
+ */
 function ensureMinimapBaseTile(viewX: number, viewZ: number, zoom: number, W: number, H: number): MinimapBaseTileCache {
   const tileSize = Math.max(360, Math.ceil(Math.hypot(W, H) * 2.15));
   const safeHalfPx = tileSize * 0.5 - Math.hypot(W, H) * 0.58;
   const maxDriftWorld = Math.max(22, safeHalfPx / Math.max(0.08, zoom));
-  const drift = Math.hypot(viewX - minimapBaseCache.centerX, viewZ - minimapBaseCache.centerZ);
+  const cache = minimapBaseCache;
+  const drift = Math.hypot(viewX - cache.centerX, viewZ - cache.centerZ);
+  const mustHave = !cache.valid || !cache.canvas || Math.abs(cache.zoom - zoom) > 0.001 || cache.logicalSize < tileSize || drift > maxDriftWorld;
+  if (!mustHave && drift < maxDriftWorld * 0.5 && !minimapBuild) return cache;
+  if (typeof document === 'undefined') return cache;
 
-  const needsRebuild =
-    !minimapBaseCache.valid ||
-    !minimapBaseCache.canvas ||
-    !minimapBaseCache.ctx ||
-    Math.abs(minimapBaseCache.zoom - zoom) > 0.001 ||
-    minimapBaseCache.logicalSize < tileSize ||
-    drift > maxDriftWorld;
+  const stale = minimapBuild &&
+    (Math.abs(minimapBuild.zoom - zoom) > 0.001 || Math.hypot(viewX - minimapBuild.centerX, viewZ - minimapBuild.centerZ) > maxDriftWorld * 0.8);
+  if (!minimapBuild || stale) minimapBuild = startMinimapBuild(viewX, viewZ, zoom, tileSize);
+  const build = minimapBuild;
+  if (!build) return cache;
 
-  if (!needsRebuild) return minimapBaseCache;
-
-  if (!minimapBaseCache.canvas && typeof document !== 'undefined') {
-    minimapBaseCache.canvas = document.createElement('canvas');
-    minimapBaseCache.ctx = minimapBaseCache.canvas.getContext('2d');
+  const startedAt = performance.now();
+  for (;;) {
+    const step = build.steps.next();
+    if (step.done) {
+      spareMinimapCanvas = cache.canvas;
+      Object.assign(cache, {
+        canvas: build.canvas, ctx: build.ctx, labelEdges: step.value, centerX: build.centerX, centerZ: build.centerZ,
+        zoom, logicalSize: tileSize, valid: true, rebuildCount: cache.rebuildCount + 1,
+      });
+      minimapBuild = null;
+      return cache;
+    }
+    if (!mustHave && performance.now() - startedAt > MINIMAP_SLICE_MS) return cache;
   }
-  if (!minimapBaseCache.canvas || !minimapBaseCache.ctx) return minimapBaseCache;
-
-  const dpr = minimapBaseCache.dpr;
-  if (
-    minimapBaseCache.canvas.width !== tileSize * dpr ||
-    minimapBaseCache.canvas.height !== tileSize * dpr
-  ) {
-    minimapBaseCache.canvas.width = tileSize * dpr;
-    minimapBaseCache.canvas.height = tileSize * dpr;
-  }
-
-  const bctx = minimapBaseCache.ctx;
-  bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  bctx.fillStyle = MAP_BG;
-  bctx.fillRect(0, 0, tileSize, tileSize);
-
-  const halfWorld = (tileSize * 0.5) / Math.max(0.06, zoom) + 48 / Math.max(0.06, zoom);
-  bctx.save();
-  bctx.translate(tileSize * 0.5, tileSize * 0.5);
-  minimapBaseCache.labelEdges = drawStaticBaseMapLayer(
-    bctx,
-    viewX,
-    viewZ,
-    zoom,
-    viewX - halfWorld,
-    viewX + halfWorld,
-    viewZ - halfWorld,
-    viewZ + halfWorld,
-    'minimap'
-  );
-  bctx.restore();
-
-  minimapBaseCache.centerX = viewX;
-  minimapBaseCache.centerZ = viewZ;
-  minimapBaseCache.zoom = zoom;
-  minimapBaseCache.logicalSize = tileSize;
-  minimapBaseCache.valid = true;
-  minimapBaseCache.rebuildCount++;
-  return minimapBaseCache;
 }
 
 export function renderAnkaraVectorMap(opts: VectorMapRenderOptions): void {
