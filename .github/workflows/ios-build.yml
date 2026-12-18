@@ -60,6 +60,14 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             build
 
+      - name: Report iOS app version from the built bundle
+        run: |
+          APP=$(find ~/Library/Developer/Xcode/DerivedData -maxdepth 5 -path '*Debug-iphonesimulator/App.app' | head -1)
+          if [ -z "$APP" ]; then echo "::warning title=iOS app version::App.app not found"; exit 0; fi
+          V=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
+          B=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")
+          echo "::notice title=iOS app version::$V ($B) unsigned simulator build (${GITHUB_SHA})"
+
       # Future TestFlight distribution note:
       # When ready for TestFlight, add a workflow_dispatch archive job using encrypted
       # Apple Distribution certificate (.p12), provisioning profile, and App Store Connect API Key secrets.

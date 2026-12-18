@@ -82,6 +82,12 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleDebug --no-daemon --stacktrace
 
+      - name: Verify APK version from the built file
+        run: |
+          AAPT=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | tail -1)
+          INFO=$("$AAPT" dump badging android/app/build/outputs/apk/debug/app-debug.apk | head -1)
+          echo "::notice title=APK version::$INFO (${GITHUB_SHA})"
+
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -146,12 +152,18 @@ jobs:
           chmod +x gradlew
           ./gradlew bundleRelease --no-daemon --stacktrace
 
-      - name: Report AAB signing state
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+      - name: Verify AAB signature from the built file
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then echo "AAB: signed with release keystore (${GITHUB_SHA})" >> "$GITHUB_STEP_SUMMARY";
-          else echo "AAB: UNSIGNED - signing secrets not configured (${GITHUB_SHA})" >> "$GITHUB_STEP_SUMMARY"; fi
+          AAB=android/app/build/outputs/bundle/release/app-release.aab
+          if jarsigner -verify "$AAB" > "$RUNNER_TEMP/jarsigner.txt" 2>&1 && grep -q "jar verified" "$RUNNER_TEMP/jarsigner.txt"; then
+            CERT=$(keytool -printcert -jarfile "$AAB" | grep -m1 'SHA256:' | xargs)
+            MSG="SIGNED - $CERT"
+            echo "::notice title=AAB signing::$MSG (${GITHUB_SHA})"
+          else
+            MSG="UNSIGNED - configure ANDROID_KEYSTORE_* secrets before a Play upload"
+            echo "::warning title=AAB signing::$MSG (${GITHUB_SHA})"
+          fi
+          echo "AAB: $MSG (${GITHUB_SHA})" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Release AAB artifact
         uses: actions/upload-artifact@v4
