@@ -1,8 +1,57 @@
-import zeynepodtuPortrait from '../assets/portraits/dialogue/young-passenger.webp';
-import ardakpssPortrait from '../assets/portraits/dialogue/student.webp';
-import sibelogretmenPortrait from '../assets/portraits/dialogue/civil-servant.webp';
-import yusufesnafPortrait from '../assets/portraits/dialogue/shopkeeper.webp';
-import rizaamcaPortrait from '../assets/portraits/dialogue/retiree.webp';
+import mehmetUstaImg from '../assets/portraits/mehmet_usta.webp';
+import zeynepOdtuImg from '../assets/portraits/zeynep_odtu.webp';
+import kamilMemurImg from '../assets/portraits/kamil_memur.webp';
+import rizaAmcaImg from '../assets/portraits/riza_amca.webp';
+import serkanTaraftarImg from '../assets/portraits/serkan_taraftar.webp';
+import hansTuristImg from '../assets/portraits/hans_turist.webp';
+import aylaTeyzeImg from '../assets/portraits/ayla_teyze.webp';
+import berkcanStartupImg from '../assets/portraits/berkcan_startup.webp';
+import selimVipImg from '../assets/portraits/selim_vip.webp';
+import esraYolcuImg from '../assets/portraits/esra_yolcu.webp';
+import eceTipImg from '../assets/portraits/ece_tip.webp';
+import cemilDayiImg from '../assets/portraits/cemil_dayi.webp';
+import merveInfluencerImg from '../assets/portraits/merve_influencer.webp';
+import oguzGenclerImg from '../assets/portraits/oguz_gencler.webp';
+import yukiTuristImg from '../assets/portraits/yuki_turist.webp';
+import banuAvukatImg from '../assets/portraits/banu_avukat.webp';
+import emreMuzisyenImg from '../assets/portraits/emre_muzisyen.webp';
+import tolgaKuryeImg from '../assets/portraits/tolga_kurye.webp';
+import kemalDoktorImg from '../assets/portraits/kemal_doktor.webp';
+import nerminHanimImg from '../assets/portraits/nermin_hanim.webp';
+import ardaKpssImg from '../assets/portraits/arda_kpss.webp';
+import haydarAspavaImg from '../assets/portraits/haydar_aspava.webp';
+import elenaTuristImg from '../assets/portraits/elena_turist.webp';
+import sukruMuhtarImg from '../assets/portraits/sukru_muhtar.webp';
+import kaanDjImg from '../assets/portraits/kaan_dj.webp';
+import sibelOgretmenImg from '../assets/portraits/sibel_ogretmen.webp';
+import fuatAntikaciImg from '../assets/portraits/fuat_antikaci.webp';
+import denizStajyerImg from '../assets/portraits/deniz_stajyer.webp';
+import yusufEsnafImg from '../assets/portraits/yusuf_esnaf.webp';
+import defneMimarImg from '../assets/portraits/defne_mimar.webp';
+import leventTiyatroImg from '../assets/portraits/levent_tiyatro.webp';
+import burakSefImg from '../assets/portraits/burak_sef.webp';
+import pelinSosyologImg from '../assets/portraits/pelin_sosyolog.webp';
+import hasanGurbetciImg from '../assets/portraits/hasan_gurbetci.webp';
+import arabTouristTarikImg from '../assets/portraits/arab_tourist_tarik.webp';
+import agTaraftarSerkanImg from '../assets/portraits/ag_taraftar_serkan.webp';
+import gbTaraftarDenizImg from '../assets/portraits/gb_taraftar_deniz.webp';
+import etkinlikSelinImg from '../assets/portraits/etkinlik_selin.webp';
+import ostimUstaIsmailImg from '../assets/portraits/ostim_usta_ismail.webp';
+import eczaciSeldaImg from '../assets/portraits/eczaci_selda.webp';
+import kuyumcuMetinImg from '../assets/portraits/kuyumcu_metin.webp';
+import veterinerNilayImg from '../assets/portraits/veteriner_nilay.webp';
+import otoElektrikAdemImg from '../assets/portraits/oto_elektrik_adem.webp';
+import pilotGokhanImg from '../assets/portraits/pilot_gokhan.webp';
+import firinciKadirImg from '../assets/portraits/firinci_kadir.webp';
+import ylBerilImg from '../assets/portraits/yl_beril.webp';
+import emekliTurgutImg from '../assets/portraits/emekli_turgut.webp';
+import fotografciOnurImg from '../assets/portraits/fotografci_onur.webp';
+import pazarlamaciDeryaImg from '../assets/portraits/pazarlamaci_derya.webp';
+import hemsireGulsenImg from '../assets/portraits/hemsire_gulsen.webp';
+import hirdavatciNuriImg from '../assets/portraits/hirdavatci_nuri.webp';
+import yazilimciKerimImg from '../assets/portraits/yazilimci_kerim.webp';
+import kabinMelisImg from '../assets/portraits/kabin_melis.webp';
+import cicekciHaticeImg from '../assets/portraits/cicekci_hatice.webp';
 import { DistrictId, PassengerArchetype, PortraitSpec } from '../types/game';
 
 function p(
@@ -56,6 +105,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'worker',
     '#e07a24',
     {
+      imageUrl: mehmetUstaImg,
       skin: '#e6b793', hairColor: '#3a2b22', hairStyle: 'short', shirtColor: '#c96c22', accentColor: '#262b33',
       hat: 'hardhat', glasses: 'none', facialHair: 'mustache', accessory: 'none', age: 'adult', gender: 'm', bgColor: '#eedcb7',
     },
@@ -107,7 +157,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'student',
     '#b83b5e',
     {
-      imageUrl: zeynepodtuPortrait,
+      imageUrl: zeynepOdtuImg,
       skin: '#f2c8ab', hairColor: '#3d251e', hairStyle: 'ponytail', shirtColor: '#a82c48', accentColor: '#f0e7d8',
       hat: 'none', glasses: 'round', facialHair: 'none', accessory: 'headphones', age: 'young', gender: 'f', bgColor: '#f5d9cf',
     },
@@ -152,6 +202,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'civil_servant',
     '#345073',
     {
+      imageUrl: kamilMemurImg,
       skin: '#e8bf9c', hairColor: '#4c4c52', hairStyle: 'receding', shirtColor: '#dce3eb', accentColor: '#223e68',
       hat: 'none', glasses: 'square', facialHair: 'mustache', accessory: 'tie', age: 'adult', gender: 'm', bgColor: '#dce5f0',
     },
@@ -196,7 +247,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'retiree',
     '#6c7a62',
     {
-      imageUrl: rizaamcaPortrait,
+      imageUrl: rizaAmcaImg,
       skin: '#e7bea0', hairColor: '#d0d2d6', hairStyle: 'short', shirtColor: '#76826b', accentColor: '#4c3e32',
       hat: 'flatcap', glasses: 'round', facialHair: 'mustache', accessory: 'none', age: 'senior', gender: 'm', bgColor: '#ebe4d1',
     },
@@ -241,6 +292,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'football_fan',
     '#1b3c78',
     {
+      imageUrl: serkanTaraftarImg,
       skin: '#e8bc96', hairColor: '#221d1a', hairStyle: 'spiky', shirtColor: '#1a3a73', accentColor: '#f7c925',
       hat: 'none', glasses: 'none', facialHair: 'stubble', accessory: 'scarf_yellow', age: 'young', gender: 'm', bgColor: '#f7e5b5',
     },
@@ -285,6 +337,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'tourist',
     '#2f967c',
     {
+      imageUrl: hansTuristImg,
       skin: '#f6d0b4', hairColor: '#d4a948', hairStyle: 'short', shirtColor: '#36997f', accentColor: '#e8d49b',
       hat: 'sunhat', glasses: 'sunglasses', facialHair: 'none', accessory: 'camera', age: 'adult', gender: 'm', bgColor: '#dff2eb',
     },
@@ -329,6 +382,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'auntie',
     '#8f4f9c',
     {
+      imageUrl: aylaTeyzeImg,
       skin: '#ecc19f', hairColor: '#5c4b42', hairStyle: 'bun', shirtColor: '#8d5399', accentColor: '#e8c468',
       hat: 'headscarf', glasses: 'round', facialHair: 'none', accessory: 'none', age: 'senior', gender: 'f', bgColor: '#efe0f5',
     },
@@ -373,6 +427,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'impatient',
     '#2a7b9b',
     {
+      imageUrl: berkcanStartupImg,
       skin: '#f0c4a0', hairColor: '#26211e', hairStyle: 'spiky', shirtColor: '#232833', accentColor: '#29b6d6',
       hat: 'none', glasses: 'sunglasses', facialHair: 'stubble', accessory: 'none', age: 'young', gender: 'm', bgColor: '#d7eef5',
     },
@@ -417,6 +472,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'business',
     '#2a2f3d',
     {
+      imageUrl: selimVipImg,
       skin: '#e5ba96', hairColor: '#3f3d3b', hairStyle: 'short', shirtColor: '#242936', accentColor: '#c9a23f',
       hat: 'none', glasses: 'square', facialHair: 'beard', accessory: 'tie', age: 'adult', gender: 'm', bgColor: '#e4dfd4',
     },
@@ -461,6 +517,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'traveler',
     '#d9534f',
     {
+      imageUrl: esraYolcuImg,
       skin: '#f0c6a4', hairColor: '#4a2f22', hairStyle: 'bob', shirtColor: '#c94b47', accentColor: '#f5e6cc',
       hat: 'none', glasses: 'none', facialHair: 'none', accessory: 'necklace', age: 'young', gender: 'f', bgColor: '#f5ded8',
     },
@@ -504,6 +561,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'student',
     '#3285a8',
     {
+      imageUrl: eceTipImg,
       skin: '#f1c9aa', hairColor: '#2c221e', hairStyle: 'bun', shirtColor: '#eef4f7', accentColor: '#2b7ba3',
       hat: 'none', glasses: 'square', facialHair: 'none', accessory: 'badge', age: 'young', gender: 'f', bgColor: '#d9edf5',
     },
@@ -547,6 +605,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'talkative',
     '#7d5a3b',
     {
+      imageUrl: cemilDayiImg,
       skin: '#e0b088', hairColor: '#9c9c9c', hairStyle: 'short', shirtColor: '#7a593e', accentColor: '#e6c88a',
       hat: 'flatcap', glasses: 'none', facialHair: 'handlebar', accessory: 'none', age: 'senior', gender: 'm', bgColor: '#ede1cb',
     },
@@ -591,6 +650,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'talkative',
     '#e35d88',
     {
+      imageUrl: merveInfluencerImg,
       skin: '#f4ccb0', hairColor: '#b57b45', hairStyle: 'long', shirtColor: '#e06790', accentColor: '#fff3d4',
       hat: 'beret', glasses: 'sunglasses', facialHair: 'none', accessory: 'necklace', age: 'young', gender: 'f', bgColor: '#fae0ea',
     },
@@ -635,6 +695,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'football_fan',
     '#b82828',
     {
+      imageUrl: oguzGenclerImg,
       skin: '#e8bf9c', hairColor: '#2e241f', hairStyle: 'curly', shirtColor: '#b32424', accentColor: '#191a1f',
       hat: 'none', glasses: 'round', facialHair: 'beard', accessory: 'scarf_red', age: 'adult', gender: 'm', bgColor: '#f5d8d8',
     },
@@ -678,6 +739,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'tourist',
     '#4f9da6',
     {
+      imageUrl: yukiTuristImg,
       skin: '#f6d7bf', hairColor: '#1a191c', hairStyle: 'bob', shirtColor: '#4898a3', accentColor: '#fff5e0',
       hat: 'none', glasses: 'round', facialHair: 'none', accessory: 'camera', age: 'young', gender: 'f', bgColor: '#dff2f5',
     },
@@ -721,6 +783,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'business',
     '#493b5c',
     {
+      imageUrl: banuAvukatImg,
       skin: '#f0c5a5', hairColor: '#2a1f1b', hairStyle: 'bob', shirtColor: '#3f3352', accentColor: '#f5f2eb',
       hat: 'none', glasses: 'square', facialHair: 'none', accessory: 'necklace', age: 'adult', gender: 'f', bgColor: '#e6dff0',
     },
@@ -764,6 +827,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'artist',
     '#4a6b53',
     {
+      imageUrl: emreMuzisyenImg,
       skin: '#ecc29f', hairColor: '#2d231d', hairStyle: 'wavy', shirtColor: '#45614d', accentColor: '#d99a3b',
       hat: 'beanie', glasses: 'none', facialHair: 'beard', accessory: 'headphones', age: 'young', gender: 'm', bgColor: '#dfe8e0',
     },
@@ -807,6 +871,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'night_owl',
     '#d96b27',
     {
+      imageUrl: tolgaKuryeImg,
       skin: '#e6b892', hairColor: '#241e1b', hairStyle: 'short', shirtColor: '#d46622', accentColor: '#22242a',
       hat: 'cap', glasses: 'none', facialHair: 'stubble', accessory: 'none', age: 'young', gender: 'm', bgColor: '#f5e1d0',
     },
@@ -850,6 +915,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'civil_servant',
     '#2c7a7b',
     {
+      imageUrl: kemalDoktorImg,
       skin: '#e8bf9c', hairColor: '#55555a', hairStyle: 'short', shirtColor: '#eef5f5', accentColor: '#256d6e',
       hat: 'none', glasses: 'round', facialHair: 'mustache', accessory: 'badge', age: 'adult', gender: 'm', bgColor: '#dceeed',
     },
@@ -893,6 +959,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'vip',
     '#7c4d6b',
     {
+      imageUrl: nerminHanimImg,
       skin: '#f0c8a8', hairColor: '#cfcfd4', hairStyle: 'bun', shirtColor: '#7a4b68', accentColor: '#e8c45e',
       hat: 'none', glasses: 'round', facialHair: 'none', accessory: 'necklace', age: 'senior', gender: 'f', bgColor: '#f2e4ec',
     },
@@ -936,7 +1003,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'student',
     '#52658f',
     {
-      imageUrl: ardakpssPortrait,
+      imageUrl: ardaKpssImg,
       skin: '#f0c6a4', hairColor: '#2d241e', hairStyle: 'short', shirtColor: '#4c5f87', accentColor: '#dfe5f2',
       hat: 'none', glasses: 'square', facialHair: 'stubble', accessory: 'none', age: 'young', gender: 'm', bgColor: '#e2e8f5',
     },
@@ -980,6 +1047,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'talkative',
     '#b83a28',
     {
+      imageUrl: haydarAspavaImg,
       skin: '#e0af86', hairColor: '#29201b', hairStyle: 'short', shirtColor: '#b03625', accentColor: '#f7d154',
       hat: 'none', glasses: 'none', facialHair: 'handlebar', accessory: 'none', age: 'adult', gender: 'm', bgColor: '#f7dfd2',
     },
@@ -1023,6 +1091,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'tourist',
     '#c25982',
     {
+      imageUrl: elenaTuristImg,
       skin: '#f7d5be', hairColor: '#e0ba67', hairStyle: 'long', shirtColor: '#c25780', accentColor: '#ffffff',
       hat: 'sunhat', glasses: 'none', facialHair: 'none', accessory: 'camera', age: 'young', gender: 'f', bgColor: '#fae4ee',
     },
@@ -1066,6 +1135,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'retiree',
     '#4d6949',
     {
+      imageUrl: sukruMuhtarImg,
       skin: '#e3b48f', hairColor: '#8f8c86', hairStyle: 'receding', shirtColor: '#4e664a', accentColor: '#d9c48c',
       hat: 'none', glasses: 'square', facialHair: 'mustache', accessory: 'tie', age: 'senior', gender: 'm', bgColor: '#e5ebd8',
     },
@@ -1109,6 +1179,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'night_owl',
     '#6741a8',
     {
+      imageUrl: kaanDjImg,
       skin: '#ecc19f', hairColor: '#1d1b24', hairStyle: 'spiky', shirtColor: '#252236', accentColor: '#a060ff',
       hat: 'none', glasses: 'sunglasses', facialHair: 'stubble', accessory: 'headphones', age: 'young', gender: 'm', bgColor: '#e2daf5',
     },
@@ -1152,7 +1223,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'civil_servant',
     '#4c9466',
     {
-      imageUrl: sibelogretmenPortrait,
+      imageUrl: sibelOgretmenImg,
       skin: '#f2c8aa', hairColor: '#593622', hairStyle: 'wavy', shirtColor: '#4c9164', accentColor: '#fff5d9',
       hat: 'none', glasses: 'round', facialHair: 'none', accessory: 'none', age: 'adult', gender: 'f', bgColor: '#e0f0e5',
     },
@@ -1196,6 +1267,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'artist',
     '#7c6244',
     {
+      imageUrl: fuatAntikaciImg,
       skin: '#e5b994', hairColor: '#7a7570', hairStyle: 'wavy', shirtColor: '#73593e', accentColor: '#c9a659',
       hat: 'beret', glasses: 'round', facialHair: 'beard', accessory: 'none', age: 'senior', gender: 'm', bgColor: '#ede4d3',
     },
@@ -1239,6 +1311,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'impatient',
     '#3e6da8',
     {
+      imageUrl: denizStajyerImg,
       skin: '#f2c8a8', hairColor: '#36261e', hairStyle: 'ponytail', shirtColor: '#edf2f7', accentColor: '#2d5c99',
       hat: 'none', glasses: 'none', facialHair: 'none', accessory: 'badge', age: 'young', gender: 'f', bgColor: '#dce7f5',
     },
@@ -1282,7 +1355,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'retiree',
     '#87643e',
     {
-      imageUrl: yusufesnafPortrait,
+      imageUrl: yusufEsnafImg,
       skin: '#e0b088', hairColor: '#bab6ae', hairStyle: 'short', shirtColor: '#7c5d3a', accentColor: '#e8d8b5',
       hat: 'flatcap', glasses: 'none', facialHair: 'beard', accessory: 'none', age: 'senior', gender: 'm', bgColor: '#efe6d5',
     },
@@ -1326,6 +1399,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'artist',
     '#2e6b6b',
     {
+      imageUrl: defneMimarImg,
       skin: '#f2c8a8', hairColor: '#261f1c', hairStyle: 'bob', shirtColor: '#2a5e5e', accentColor: '#e8c468',
       hat: 'none', glasses: 'square', facialHair: 'none', accessory: 'none', age: 'adult', gender: 'f', bgColor: '#dcecec',
     },
@@ -1369,6 +1443,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'artist',
     '#8f2b3a',
     {
+      imageUrl: leventTiyatroImg,
       skin: '#ecc09d', hairColor: '#3a2d28', hairStyle: 'wavy', shirtColor: '#802534', accentColor: '#f5e2ba',
       hat: 'beret', glasses: 'none', facialHair: 'handlebar', accessory: 'none', age: 'adult', gender: 'm', bgColor: '#f2dce0',
     },
@@ -1412,6 +1487,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'worker',
     '#d97b29',
     {
+      imageUrl: burakSefImg,
       skin: '#e8bc96', hairColor: '#2c221d', hairStyle: 'short', shirtColor: '#f7f7f7', accentColor: '#c9342a',
       hat: 'chef', glasses: 'none', facialHair: 'beard', accessory: 'none', age: 'adult', gender: 'm', bgColor: '#f5ead8',
     },
@@ -1455,6 +1531,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'talkative',
     '#4d7ea8',
     {
+      imageUrl: pelinSosyologImg,
       skin: '#f2c8a8', hairColor: '#402a20', hairStyle: 'long', shirtColor: '#46739c', accentColor: '#f5d269',
       hat: 'none', glasses: 'round', facialHair: 'none', accessory: 'badge', age: 'young', gender: 'f', bgColor: '#dde8f2',
     },
@@ -1498,6 +1575,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'tourist',
     '#2f6f9e',
     {
+      imageUrl: hasanGurbetciImg,
       skin: '#e8bc96', hairColor: '#362d27', hairStyle: 'short', shirtColor: '#2c6794', accentColor: '#f5c724',
       hat: 'none', glasses: 'sunglasses', facialHair: 'mustache', accessory: 'none', age: 'adult', gender: 'm', bgColor: '#dcebf5',
     },
@@ -1539,6 +1617,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'tourist',
     '#f8fafc',
     {
+      imageUrl: arabTouristTarikImg,
       skin: '#d9a47b',
       hairColor: '#1a1614',
       hairStyle: 'short',
@@ -1604,6 +1683,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'football_fan',
     '#0b3d91',
     {
+      imageUrl: agTaraftarSerkanImg,
       skin: '#e5b892',
       hairColor: '#221a15',
       hairStyle: 'short',
@@ -1669,6 +1749,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'football_fan',
     '#a31621',
     {
+      imageUrl: gbTaraftarDenizImg,
       skin: '#ecc2a0',
       hairColor: '#2d201a',
       hairStyle: 'wavy',
@@ -1734,6 +1815,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'talkative',
     '#8b3a62',
     {
+      imageUrl: etkinlikSelinImg,
       skin: '#f1c7a9',
       hairColor: '#3a2219',
       hairStyle: 'bun',
@@ -1799,6 +1881,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'worker',
     '#3b556e',
     {
+      imageUrl: ostimUstaIsmailImg,
       skin: '#e0b088',
       hairColor: '#362c26',
       hairStyle: 'short',
@@ -1864,6 +1947,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'civil_servant',
     '#2a9d8f',
     {
+      imageUrl: eczaciSeldaImg,
       skin: '#f3ceb5', hairColor: '#4a2b20', hairStyle: 'bob', shirtColor: '#f1f5f9', accentColor: '#0f766e',
       hat: 'none', glasses: 'square', facialHair: 'none', accessory: 'necklace', age: 'adult', gender: 'f', bgColor: '#d7f3ef',
       noseStyle: 'button', jawStyle: 'normal',
@@ -1908,6 +1992,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'retiree',
     '#7c5832',
     {
+      imageUrl: kuyumcuMetinImg,
       skin: '#e5bc98', hairColor: '#9ca3af', hairStyle: 'receding', shirtColor: '#3f3d56', accentColor: '#d4af37',
       hat: 'none', glasses: 'round', facialHair: 'handlebar', accessory: 'tie', age: 'senior', gender: 'm', bgColor: '#efe4cc',
       noseStyle: 'hook', jawStyle: 'square',
@@ -1952,6 +2037,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'artist',
     '#4d9078',
     {
+      imageUrl: veterinerNilayImg,
       skin: '#f6d4bc', hairColor: '#6b3e26', hairStyle: 'wavy', shirtColor: '#2d6a4f', accentColor: '#fef3c7',
       hat: 'none', glasses: 'none', facialHair: 'none', accessory: 'none', age: 'young', gender: 'f', bgColor: '#dff5e7',
       noseStyle: 'button', jawStyle: 'round',
@@ -1996,6 +2082,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'worker',
     '#2563eb',
     {
+      imageUrl: otoElektrikAdemImg,
       skin: '#deb089', hairColor: '#231f20', hairStyle: 'short', shirtColor: '#1d4ed8', accentColor: '#facc15',
       hat: 'cap', glasses: 'none', facialHair: 'stubble', accessory: 'none', age: 'adult', gender: 'm', bgColor: '#dbeafe',
       noseStyle: 'normal', jawStyle: 'square',
@@ -2040,6 +2127,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'vip',
     '#1e3a5f',
     {
+      imageUrl: pilotGokhanImg,
       skin: '#eac09d', hairColor: '#2d2621', hairStyle: 'short', shirtColor: '#f8fafc', accentColor: '#1e3a8a',
       hat: 'none', glasses: 'sunglasses', facialHair: 'stubble', accessory: 'tie', age: 'adult', gender: 'm', bgColor: '#dbe8f5',
       noseStyle: 'normal', jawStyle: 'square',
@@ -2084,6 +2172,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'worker',
     '#b45309',
     {
+      imageUrl: firinciKadirImg,
       skin: '#e2b38c', hairColor: '#3b2b20', hairStyle: 'short', shirtColor: '#fef3c7', accentColor: '#92400e',
       hat: 'beanie', glasses: 'none', facialHair: 'mustache', accessory: 'none', age: 'adult', gender: 'm', bgColor: '#fdebd0',
       noseStyle: 'big', jawStyle: 'round',
@@ -2128,6 +2217,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'student',
     '#7e22ce',
     {
+      imageUrl: ylBerilImg,
       skin: '#f5d0b5', hairColor: '#2c1e18', hairStyle: 'curly', shirtColor: '#6b21a8', accentColor: '#e9d5ff',
       hat: 'beret', glasses: 'round', facialHair: 'none', accessory: 'none', age: 'young', gender: 'f', bgColor: '#f3e8ff',
       noseStyle: 'button', jawStyle: 'thin',
@@ -2172,6 +2262,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'retiree',
     '#475569',
     {
+      imageUrl: emekliTurgutImg,
       skin: '#e6be9a', hairColor: '#d1d5db', hairStyle: 'short', shirtColor: '#334155', accentColor: '#94a3b8',
       hat: 'none', glasses: 'none', facialHair: 'mustache', accessory: 'none', age: 'senior', gender: 'm', bgColor: '#e2e8f0',
       noseStyle: 'normal', jawStyle: 'square',
@@ -2216,6 +2307,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'artist',
     '#ea580c',
     {
+      imageUrl: fotografciOnurImg,
       skin: '#ecc29f', hairColor: '#2a1d17', hairStyle: 'spiky', shirtColor: '#1f2937', accentColor: '#f97316',
       hat: 'none', glasses: 'none', facialHair: 'stubble', accessory: 'camera', age: 'young', gender: 'm', bgColor: '#ffedd5',
       noseStyle: 'normal', jawStyle: 'thin',
@@ -2260,6 +2352,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'business',
     '#db2777',
     {
+      imageUrl: pazarlamaciDeryaImg,
       skin: '#f4cfb7', hairColor: '#5c3317', hairStyle: 'long', shirtColor: '#be185d', accentColor: '#fdf2f8',
       hat: 'none', glasses: 'sunglasses', facialHair: 'none', accessory: 'necklace', age: 'adult', gender: 'f', bgColor: '#fce7f3',
       noseStyle: 'button', jawStyle: 'normal',
@@ -2304,6 +2397,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'civil_servant',
     '#0284c7',
     {
+      imageUrl: hemsireGulsenImg,
       skin: '#f1c7aa', hairColor: '#3a261d', hairStyle: 'bun', shirtColor: '#0369a1', accentColor: '#e0f2fe',
       hat: 'none', glasses: 'none', facialHair: 'none', accessory: 'badge', age: 'adult', gender: 'f', bgColor: '#e0f2fe',
       noseStyle: 'normal', jawStyle: 'round',
@@ -2348,6 +2442,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'retiree',
     '#64748b',
     {
+      imageUrl: hirdavatciNuriImg,
       skin: '#dfb18c', hairColor: '#b0b7c3', hairStyle: 'short', shirtColor: '#4b5563', accentColor: '#d97706',
       hat: 'flatcap', glasses: 'none', facialHair: 'mustache', accessory: 'none', age: 'senior', gender: 'm', bgColor: '#e5e7eb',
       noseStyle: 'big', jawStyle: 'square',
@@ -2392,6 +2487,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'student',
     '#0ea5e9',
     {
+      imageUrl: yazilimciKerimImg,
       skin: '#f0c8ab', hairColor: '#1f242d', hairStyle: 'short', shirtColor: '#1e293b', accentColor: '#38bdf8',
       hat: 'none', glasses: 'square', facialHair: 'stubble', accessory: 'headphones', age: 'young', gender: 'm', bgColor: '#e0f2fe',
       noseStyle: 'normal', jawStyle: 'thin',
@@ -2436,6 +2532,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'traveler',
     '#e11d48',
     {
+      imageUrl: kabinMelisImg,
       skin: '#f5cfb6', hairColor: '#3f2318', hairStyle: 'bun', shirtColor: '#1e3a5f', accentColor: '#e11d48',
       hat: 'none', glasses: 'none', facialHair: 'none', accessory: 'badge', age: 'young', gender: 'f', bgColor: '#ffe4e6',
       noseStyle: 'button', jawStyle: 'normal',
@@ -2480,6 +2577,7 @@ export const PASSENGER_ARCHETYPES: PassengerArchetype[] = [
     'auntie',
     '#db5461',
     {
+      imageUrl: cicekciHaticeImg,
       skin: '#ecc1a0', hairColor: '#6b5a52', hairStyle: 'bun', shirtColor: '#c2415c', accentColor: '#fde047',
       hat: 'headscarf', glasses: 'none', facialHair: 'none', accessory: 'none', age: 'senior', gender: 'f', bgColor: '#fce7f3',
       noseStyle: 'button', jawStyle: 'round',

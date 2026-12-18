@@ -631,8 +631,8 @@ export interface PortraitSpec {
   // Caricature feature exaggeration (optional, deterministically derived if omitted)
   noseStyle?: 'normal' | 'big' | 'button' | 'hook';
   jawStyle?: 'normal' | 'square' | 'round' | 'thin';
-  // High-resolution illustrated comic-book portrait asset URL (used by redesigned selectable drivers)
-  imageUrl?: string;
+  // Local WebP required for every selectable driver and dialogue speaker.
+  imageUrl: string;
 }
 
 export type PassengerRequestType = 'ac' | 'window' | 'music' | 'volume_down' | 'quiet' | 'smooth_drive';

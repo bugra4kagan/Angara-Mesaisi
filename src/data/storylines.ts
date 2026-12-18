@@ -1,3 +1,6 @@
+import storyTeacherNecmiyeImg from '../assets/portraits/story_teacher_necmiye.webp';
+import storyStudentMertImg from '../assets/portraits/story_student_mert.webp';
+import storyNiyaziVipImg from '../assets/portraits/story_niyazi_vip.webp';
 import { DialogueChoice, DistrictId, PassengerArchetype } from '../types/game';
 import { PASSENGER_ARCHETYPES } from './passengers';
 
@@ -37,6 +40,7 @@ const TEACHER_ARCH: PassengerArchetype = {
   personality: 'retiree',
   spriteColor: '#8f5d78',
   portrait: {
+    imageUrl: storyTeacherNecmiyeImg,
     skin: '#e8c4a6',
     hairColor: '#c9c5be',
     hairStyle: 'bun',
@@ -92,6 +96,7 @@ const STUDENT_ARCH: PassengerArchetype = {
   personality: 'student',
   spriteColor: '#2c6aa0',
   portrait: {
+    imageUrl: storyStudentMertImg,
     skin: '#e8bc96',
     hairColor: '#261e1a',
     hairStyle: 'spiky',
@@ -148,6 +153,7 @@ const NIYAZI_VIP_ARCH: PassengerArchetype = {
   isVip: true,
   spriteColor: '#36455c',
   portrait: {
+    imageUrl: storyNiyaziVipImg,
     skin: '#dfb18c',
     hairColor: '#3d3935',
     hairStyle: 'short',

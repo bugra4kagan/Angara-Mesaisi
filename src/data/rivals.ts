@@ -1,3 +1,7 @@
+import palaRemziImg from '../assets/portraits/pala_remzi.webp';
+import deliMetinImg from '../assets/portraits/deli_metin.webp';
+import hakkiAgabeyImg from '../assets/portraits/hakki_agabey.webp';
+import kazimReisImg from '../assets/portraits/kazim_reis.webp';
 import { PortraitSpec } from '../types/game';
 
 export interface RivalProfile {
@@ -20,6 +24,7 @@ export const RIVAL_PROFILES: RivalProfile[] = [
     name: 'PALA REMZİ',
     title: 'Kızılay Durak Reisi',
     portrait: {
+      imageUrl: palaRemziImg,
       skin: '#e0ad84',
       hairColor: '#241c17',
       hairStyle: 'short',
@@ -62,6 +67,7 @@ export const RIVAL_PROFILES: RivalProfile[] = [
     name: 'DELİ METİN',
     title: 'Tunalı Hızlısı',
     portrait: {
+      imageUrl: deliMetinImg,
       skin: '#e8bc96',
       hairColor: '#3a2c24',
       hairStyle: 'spiky',
@@ -104,6 +110,7 @@ export const RIVAL_PROFILES: RivalProfile[] = [
     name: 'HAKKI AĞABEY',
     title: 'Ulus Kıdemlisi',
     portrait: {
+      imageUrl: hakkiAgabeyImg,
       skin: '#dfb18c',
       hairColor: '#8c8a86',
       hairStyle: 'receding',
@@ -144,6 +151,7 @@ export const RIVAL_PROFILES: RivalProfile[] = [
     name: 'KAZIM REİS',
     title: 'AŞTİ Gece Nöbetçisi',
     portrait: {
+      imageUrl: kazimReisImg,
       skin: '#d9a47b',
       hairColor: '#1f1c1a',
       hairStyle: 'bald',

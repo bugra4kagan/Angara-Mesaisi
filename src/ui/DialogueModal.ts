@@ -1,5 +1,5 @@
 import { CareerMode, DialogueSession, PortraitFrameId } from '../types/game';
-import { ensureDistinctNpcPortrait, getDriverPortrait, renderComicPortraitHtml } from '../art/portraits';
+import { getDriverPortrait, renderComicPortraitHtml } from '../art/portraits';
 import { renderPixelIconHtml } from '../art/pixelIcons';
 import { isSpeechRecognitionSupported, MicSession, startTurkishMicInput } from '../systems/dialogueEngine';
 import { sound } from '../systems/audio';
@@ -70,7 +70,7 @@ export class DialogueModal {
     tTrack.appendChild(this.tensionFillEl);
     this.tensionBox.append(tHead, tTrack);
 
-    // Side-by-side 64x64 Pixel-Art Caricature Portraits
+    // Side-by-side driver and speaker portraits
     const portraitsRow = document.createElement('div');
     portraitsRow.className = 'comic-portraits-row';
 
@@ -266,14 +266,13 @@ export class DialogueModal {
     for (const id of ['frame_gold_crest', 'frame_vip_emerald', 'frame_ankara_sunset']) {
       card?.classList.toggle(`portrait-frame-${id}`, frame === id);
     }
-    const distinctSpeakerSpec = ensureDistinctNpcPortrait(session.speakerPortrait, driverSpec);
     this.driverPortraitEl.innerHTML = renderComicPortraitHtml(
       driverSpec,
       session.driverMood,
       'Senin portren'
     );
     this.speakerPortraitEl.innerHTML = renderComicPortraitHtml(
-      distinctSpeakerSpec,
+      session.speakerPortrait,
       session.speakerMood,
       session.speakerName
     );

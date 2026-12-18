@@ -1,3 +1,11 @@
+import standManagerNiyaziImg from '../assets/portraits/stand_manager_niyazi.webp';
+import famSabanImg from '../assets/portraits/fam_saban.webp';
+import famCemilImg from '../assets/portraits/fam_cemil.webp';
+import famFikretImg from '../assets/portraits/fam_fikret.webp';
+import famMuratImg from '../assets/portraits/fam_murat.webp';
+import tagFamKaanImg from '../assets/portraits/tag_fam_kaan.webp';
+import tagFamElifImg from '../assets/portraits/tag_fam_elif.webp';
+import tagFamKeremImg from '../assets/portraits/tag_fam_kerem.webp';
 import { PassengerArchetype, PortraitSpec } from '../types/game';
 
 export interface FamiliarDriverDef {
@@ -63,6 +71,7 @@ export const NIYAZI_ABI = {
   title: '06 Başkent Taksi Durağı Müdürü',
   standName: 'Niyazi Abi · 06 Başkent Durağı',
   portrait: {
+    imageUrl: standManagerNiyaziImg,
     skin: '#d9a47c',
     hairColor: '#9ca3af',
     hairStyle: 'receding',
@@ -131,6 +140,7 @@ export const NIYAZI_ABI = {
     'Durak Müdürü · 06 Başkent Durağı',
     'retiree',
     {
+      imageUrl: standManagerNiyaziImg,
       skin: '#d9a47c',
       hairColor: '#9ca3af',
       hairStyle: 'receding',
@@ -188,6 +198,7 @@ export const FAMILIAR_DRIVERS: FamiliarDriverDef[] = [
     plateCode: '06 T 104',
     carColor: '#ffbf00',
     portrait: {
+      imageUrl: famSabanImg,
       skin: '#f0c6a2',
       hairColor: '#2b1e17',
       hairStyle: 'curly',
@@ -223,6 +234,7 @@ export const FAMILIAR_DRIVERS: FamiliarDriverDef[] = [
       'Tanıdık Taksici · Durağın Neşesi',
       'talkative',
       {
+        imageUrl: famSabanImg,
         skin: '#f0c6a2',
         hairColor: '#2b1e17',
         hairStyle: 'curly',
@@ -268,6 +280,7 @@ export const FAMILIAR_DRIVERS: FamiliarDriverDef[] = [
     plateCode: '06 T 218',
     carColor: '#f7b500',
     portrait: {
+      imageUrl: famCemilImg,
       skin: '#d9a982',
       hairColor: '#3a2a20',
       hairStyle: 'short',
@@ -303,6 +316,7 @@ export const FAMILIAR_DRIVERS: FamiliarDriverDef[] = [
       'Tanıdık Taksici · Kestirme Ustası',
       'business',
       {
+        imageUrl: famCemilImg,
         skin: '#d9a982',
         hairColor: '#3a2a20',
         hairStyle: 'short',
@@ -348,6 +362,7 @@ export const FAMILIAR_DRIVERS: FamiliarDriverDef[] = [
     plateCode: '06 T 058',
     carColor: '#ebb115',
     portrait: {
+      imageUrl: famFikretImg,
       skin: '#dcb08b',
       hairColor: '#9ca3af',
       hairStyle: 'bald',
@@ -382,6 +397,7 @@ export const FAMILIAR_DRIVERS: FamiliarDriverDef[] = [
       'Kıdemli Taksici · Eski Toprak',
       'retiree',
       {
+        imageUrl: famFikretImg,
         skin: '#dcb08b',
         hairColor: '#9ca3af',
         hairStyle: 'bald',
@@ -427,6 +443,7 @@ export const FAMILIAR_DRIVERS: FamiliarDriverDef[] = [
     plateCode: '06 T 342',
     carColor: '#ffd026',
     portrait: {
+      imageUrl: famMuratImg,
       skin: '#e5b892',
       hairColor: '#241c17',
       hairStyle: 'spiky',
@@ -461,6 +478,7 @@ export const FAMILIAR_DRIVERS: FamiliarDriverDef[] = [
       'Genç Taksici · 06 Ritim',
       'football_fan',
       {
+        imageUrl: famMuratImg,
         skin: '#e5b892',
         hairColor: '#241c17',
         hairStyle: 'spiky',
@@ -513,6 +531,7 @@ export const FAMILIAR_TAG_DRIVERS: FamiliarDriverDef[] = [
     plateCode: '06 TAG 408',
     carColor: '#f8fafc',
     portrait: {
+      imageUrl: tagFamKaanImg,
       skin: '#e6b790',
       hairColor: '#5a3825',
       hairStyle: 'curly',
@@ -547,6 +566,7 @@ export const FAMILIAR_TAG_DRIVERS: FamiliarDriverDef[] = [
       'TAG Sürücüsü · Altın Kademe',
       'talkative',
       {
+        imageUrl: tagFamKaanImg,
         skin: '#e6b790',
         hairColor: '#5a3825',
         hairStyle: 'curly',
@@ -586,6 +606,7 @@ export const FAMILIAR_TAG_DRIVERS: FamiliarDriverDef[] = [
     plateCode: '06 TAG 219',
     carColor: '#ffffff',
     portrait: {
+      imageUrl: tagFamElifImg,
       skin: '#f2c8ab',
       hairColor: '#3a241b',
       hairStyle: 'bob',
@@ -618,6 +639,7 @@ export const FAMILIAR_TAG_DRIVERS: FamiliarDriverDef[] = [
       'TAG Sürücüsü · Konfor Sınıfı',
       'business',
       {
+        imageUrl: tagFamElifImg,
         skin: '#f2c8ab',
         hairColor: '#3a241b',
         hairStyle: 'bob',
@@ -657,6 +679,7 @@ export const FAMILIAR_TAG_DRIVERS: FamiliarDriverDef[] = [
     plateCode: '06 TAG 806',
     carColor: '#f1f5f9',
     portrait: {
+      imageUrl: tagFamKeremImg,
       skin: '#e0b38d',
       hairColor: '#66635e',
       hairStyle: 'receding',
@@ -689,6 +712,7 @@ export const FAMILIAR_TAG_DRIVERS: FamiliarDriverDef[] = [
       'TAG Sürücüsü · Elmas Kademe',
       'retiree',
       {
+        imageUrl: tagFamKeremImg,
         skin: '#e0b38d',
         hairColor: '#66635e',
         hairStyle: 'receding',
