@@ -26,7 +26,7 @@ The game runs 100% offline in Guest Mode on Web, Android, and iOS without any Fi
 
 ## 3. Native iOS (Xcode & TestFlight)
 1. Bundle Identifier: `com.bugrakagan.angaramesaisi`
-2. Version / Build: `2.0.0` (`20000`)
+2. Version / Build: `2.0.1` (`20001`)
 3. Portrait-only fullscreen, `PrivacyInfo.xcprivacy`, and 1024×1024 AppIcon are pre-configured in `ios/App/`.
 4. On macOS, sync and open Xcode:
    ```bash

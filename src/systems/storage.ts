@@ -533,7 +533,7 @@ const SAVE_META_KEY = 'angara_mesaisi_save_meta_v1';
 const SAFETY_BACKUP_KEY = 'angara_mesaisi_safety_backup_v1';
 const DEVICE_ID_KEY = 'angara_mesaisi_device_id_v1';
 const SAVE_SCHEMA_VERSION = 2;
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.0.1';
 
 interface LocalSaveMeta {
   revision: number;
