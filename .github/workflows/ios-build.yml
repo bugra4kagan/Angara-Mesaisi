@@ -38,6 +38,17 @@ jobs:
             exit 1
           fi
 
+      # App Store Connect only accepts builds made with Xcode 26 / the iOS 26 SDK or later
+      - name: Select Xcode 26 or later
+        run: |
+          XCODE=$(ls -d /Applications/Xcode_*.app | sed -nE 's#^/Applications/Xcode_(([0-9]+)(\.[0-9]+)*)\.app$#\1#p' | sort -V | tail -1)
+          if [ -z "$XCODE" ] || [ "${XCODE%%.*}" -lt 26 ]; then
+            echo "::error title=Xcode::Xcode 26 or later is not installed on this runner"
+            exit 1
+          fi
+          sudo xcode-select -s "/Applications/Xcode_$XCODE.app"
+          echo "::notice title=Xcode::$(xcodebuild -version | tr '\n' ' ') iOS SDK $(xcrun --sdk iphonesimulator --show-sdk-version)"
+
       - name: Sync Capacitor iOS project & CocoaPods
         run: npx cap sync ios
 
@@ -64,6 +75,10 @@ jobs:
         run: |
           APP=$(find ~/Library/Developer/Xcode/DerivedData -maxdepth 5 -path '*Debug-iphonesimulator/App.app' | head -1)
           if [ -z "$APP" ]; then echo "::warning title=iOS app version::App.app not found"; exit 0; fi
+          if [ ! -f "$APP/PrivacyInfo.xcprivacy" ]; then
+            echo "::error title=Privacy manifest::PrivacyInfo.xcprivacy is missing from the built app"
+            exit 1
+          fi
           V=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Info.plist")
           B=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$APP/Info.plist")
           echo "::notice title=iOS app version::$V ($B) unsigned simulator build (${GITHUB_SHA})"

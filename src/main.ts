@@ -145,7 +145,7 @@ async function bootstrap(): Promise<void> {
       }
     });
 
-    window.addEventListener('load', () => {
+    const registerOfflineCache = () => {
       navigator.serviceWorker
         .register(swUrl, { scope: baseUrl, updateViaCache: 'none' })
         .then((reg) => {
@@ -159,7 +159,10 @@ async function bootstrap(): Promise<void> {
         .catch(() => {
           // Non-fatal in private browsing or restricted WebViews
         });
-    });
+    };
+    // The loading screen is asynchronous, so the page has often finished loading by now
+    if (document.readyState === 'complete') registerOfflineCache();
+    else window.addEventListener('load', registerOfflineCache);
   }
   let lastSessionConfig: { career: CareerMode; sessionMode: SessionMode; difficulty: Difficulty } = {
     career: profile.preferredCareer ?? 'taxi',

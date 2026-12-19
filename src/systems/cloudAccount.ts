@@ -390,7 +390,7 @@ class CloudAccountService {
       return {
         ok: false,
         message:
-          'Firebase bulut yapılandırması bu derlemede henüz tanımlanmadı (VITE_FIREBASE_*). Yerel kayıtların tamamen güvende ve çevrimdışı çalışıyor.',
+          'Bulut yedekleme bu sürümde yok. Kayıtların cihazında güvende.',
       };
     }
 

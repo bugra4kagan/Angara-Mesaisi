@@ -26,6 +26,7 @@ export const MONETIZATION_POLICY_VERSION = 'v1-2026-12';
 /** Local sandbox configuration. */
 export interface MonetizationRuntimeConfig {
   productionEnabled: boolean;
+  /** Shows the practice ad cards and trial store. Off in release builds: players must never see test features. */
   sandboxEnabled: boolean;
   allowBanners: false;
   allowInterstitials: false;
@@ -37,7 +38,7 @@ export function getMonetizationConfig(): MonetizationRuntimeConfig {
   // This client supports sandbox activity only. Production requires a separate server-backed flow.
   return {
     productionEnabled: false,
-    sandboxEnabled: true,
+    sandboxEnabled: import.meta.env?.PROD !== true,
     allowBanners: false,
     allowInterstitials: false,
     allowSubscriptions: false,

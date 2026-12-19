@@ -113,18 +113,21 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Network-first for HTML navigations so fresh deployments never serve stale index.html
-  if (request.mode === 'navigate' || url.pathname === BASE_PATH || url.pathname === INDEX_URL) {
+  const isGame = url.pathname === BASE_PATH || url.pathname === INDEX_URL;
+  if (request.mode === 'navigate' || isGame) {
+    // Other pages (privacy.html) keep their own entry and never replace the offline game
+    const cacheKey = isGame ? INDEX_URL : url.pathname;
     event.respondWith(
       fetch(request, { cache: 'no-store' })
         .then((response) => {
           if (response.ok) {
             const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(INDEX_URL, copy));
+            caches.open(CACHE_NAME).then((cache) => cache.put(cacheKey, copy));
           }
           return response;
         })
         .catch(async () => {
-          const cached = (await caches.match(INDEX_URL)) || (await caches.match(BASE_PATH));
+          const cached = (await caches.match(cacheKey)) || (await caches.match(INDEX_URL)) || (await caches.match(BASE_PATH));
           return cached || Response.error();
         })
     );

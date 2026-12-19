@@ -1,7 +1,10 @@
 # Angara Mesaisi — Gizlilik Politikası / Privacy Policy
 
-**Son Güncelleme / Last Updated:** 2026-12-17  
+**Son Güncelleme / Last Updated:** 2026-12-19  
 **Uygulama Kimliği / Bundle & Package ID:** `com.bugrakagan.angaramesaisi`
+
+
+**Oyuncular için geçerli metin / Player-facing policy:** https://bugra4kagan.github.io/Angara-Mesaisi/privacy.html (`public/privacy.html`). Bu dosya ileride açılabilecek bulut, reklam ve ödeme altyapısını da anlatır. / This file also covers cloud, ad and payment features that are not active in release builds.
 
 ---
 
@@ -10,6 +13,7 @@
 **Angara Mesaisi**, tamamen çevrimdışı oynanabilen tek oyunculu bir Ankara Taksi ve TAG sürüş oyunudur.
 
 - **Misafir Modu (Varsayılan):** Hesap oluşturmak veya giriş yapmak zorunlu değildir. Misafir modunda hiçbir kişisel veriniz sunuculara gönderilmez; tüm kariyer ilerlemeniz yalnızca cihazınızda yerel olarak saklanır.
+- **Sesle Yazma (İsteğe Bağlı):** Mikrofon düğmesi yalnızca dokunulduğunda çalışır. Ses, cihazın veya tarayıcının konuşma tanıma hizmeti (ör. Apple, Google) tarafından işlenebilir; oyun ses kaydı saklamaz.
 - **İsteğe Bağlı Hesap Bağlama ve Bulut Yedekleme:** Dilerseniz Google, Apple ile Giriş (Sign in with Apple) veya Google Play Oyunlar (Android) üzerinden hesabınızı bağlayarak Taksi ve TAG ilerlemenizi cihazlar arasında (Android ↔ iOS) yedekleyebilirsiniz.
 - **Toplanan Minimum Veriler (Yalnızca Bulut Yedekleme Aktifse):**
   - Firebase Authentication benzersiz kullanıcı kimliği (`uid`) ve seçtiğiniz sağlayıcı bilgisi (Google / Apple / Play Oyunlar).

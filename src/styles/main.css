@@ -4279,6 +4279,15 @@ body {
 .speech-sub { font-size: 14px; font-weight: 600; }
 .choice-btn { font-size: 16px; min-height: 46px; }
 
+.privacy-link {
+  display: block;
+  margin-top: 8px;
+  padding: 8px 12px;
+  font-size: 15.5px;
+  text-align: center;
+  text-decoration: none;
+}
+
 /* Narrow phones: keep every tab and filter label on one line */
 @media (max-width: 385px) {
   .garage-top-tabs .seg-btn {

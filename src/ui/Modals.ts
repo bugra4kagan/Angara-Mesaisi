@@ -328,6 +328,19 @@ function renderPropertyPreviewSvg(prop: PropertyDef): string {
   </svg>`;
 }
 
+const PRIVACY_POLICY_URL = 'https://bugra4kagan.github.io/Angara-Mesaisi/privacy.html';
+
+function rewardedAdsVisible(): boolean {
+  const config = getMonetizationConfig();
+  return config.productionEnabled || config.sandboxEnabled;
+}
+
+/** Without a cloud setup in this build there is nothing to sign in to; only an old safety copy may remain. */
+function hasAccountScreen(): boolean {
+  const account = cloudAccount.getState();
+  return account.configured || account.hasLocalSafetyBackup;
+}
+
 export class ModalManager {
   private startGameDlg = createDialogShell('MESLEK VE MESAİ SEÇİMİ');
   private driverProfileDlg = createDialogShell('SÜRÜCÜ PROFİLİ');
@@ -608,7 +621,8 @@ export class ModalManager {
       this.openAccountModal(onSave);
     });
 
-    body.append(nameBox, portBox, statsBox, accountLinkBtn);
+    body.append(nameBox, portBox, statsBox);
+    if (hasAccountScreen()) body.append(accountLinkBtn);
     for (const career of ['taxi', 'tag'] as const) {
       const slot = profile.careers?.[career];
       if (!slot) continue;
@@ -679,7 +693,7 @@ export class ModalManager {
     offlineNotice.style.background = '#fff9df';
     offlineNotice.innerHTML = `
       <div style="font-size:14px;font-weight:800;">
-        Angara Mesaisi · %100 Çevrimdışı Tek Oyunculu · Gerçek Ankara Haritası: © OpenStreetMap contributors (ODbL). Tüm ilerleme önce cihazına kaydedilir; dilersen isteğe bağlı Bulut Yedek bağlayabilirsin.
+        Angara Mesaisi · %100 Çevrimdışı Tek Oyunculu · Gerçek Ankara Haritası: © OpenStreetMap contributors (ODbL). ${hasAccountScreen() ? 'Tüm ilerleme önce cihazına kaydedilir; dilersen isteğe bağlı Bulut Yedek bağlayabilirsin.' : 'Tüm ilerleme cihazına kaydedilir.'}
       </div>
     `;
     const openAcctFromSettings = document.createElement('button');
@@ -695,7 +709,14 @@ export class ModalManager {
       dialog.close();
       this.openAccountModal(onSave);
     });
-    offlineNotice.appendChild(openAcctFromSettings);
+    if (hasAccountScreen()) offlineNotice.appendChild(openAcctFromSettings);
+    const privacyLink = document.createElement('a');
+    privacyLink.className = 'comic-btn privacy-link';
+    privacyLink.href = PRIVACY_POLICY_URL;
+    privacyLink.target = '_blank';
+    privacyLink.rel = 'noopener';
+    privacyLink.textContent = 'GİZLİLİK POLİTİKASI';
+    offlineNotice.appendChild(privacyLink);
 
     const nameWrap = document.createElement('div');
     const nameLbl = document.createElement('label');
@@ -1095,8 +1116,12 @@ export class ModalManager {
         { id: 'garage', label: 'ÖZELLEŞTİR' },
         { id: 'property', label: 'EVLER' },
         { id: 'business', label: 'İŞLETME' },
-        { id: 'cosmetics', label: 'KOZMETİK' },
       ];
+      // Release builds have no trial store, but packs a player already has stay usable.
+      const trialStore = getMonetizationConfig().sandboxEnabled;
+      const ownedPacks = profile.monetization?.ownedCosmeticPacks ?? [];
+      if (trialStore || ownedPacks.length > 0) tabsDef.push({ id: 'cosmetics', label: 'KOZMETİK' });
+      mainTabs.style.gridTemplateColumns = `repeat(${tabsDef.length}, minmax(0, 1fr))`;
       for (const td of tabsDef) {
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -1290,6 +1315,7 @@ export class ModalManager {
           const owned = isPremiumPart
             ? Boolean(profile.monetization?.ownedCosmeticPacks.includes(part.premiumPackId!))
             : part.price === 0 || cust.ownedIds.includes(part.id);
+          if (isPremiumPart && !owned && !trialStore) continue;
           const equipped = cust[slotInfo.field] === part.id;
           const isPreviewing = !equipped && effectivePreview[slotInfo.field] === part.id;
 
@@ -1370,11 +1396,14 @@ export class ModalManager {
         profile.monetization = mon;
         const intro = document.createElement('p');
         intro.className = 'premium-store-intro';
-        intro.textContent = 'Görünümleri Taksi ve TAG üzerinde dene. Paketler sadece görsel. Bu deneme mağazasında ücret alınmaz.';
+        intro.textContent = trialStore
+          ? 'Görünümleri Taksi ve TAG üzerinde dene. Paketler sadece görsel. Bu deneme mağazasında ücret alınmaz.'
+          : 'Koleksiyonundaki görünümleri Taksi ve TAG araçlarına uygula.';
         body.appendChild(intro);
 
         for (const pack of PREMIUM_COSMETIC_PRODUCTS) {
           const owned = mon.ownedCosmeticPacks.includes(pack.productId);
+          if (!owned && !trialStore) continue;
           const pending = mon.pendingPurchases.some((entry) => entry.productId === pack.productId);
           const parts = pack.unlockPartIds.map(getCustomPart);
           const bySlot = slotMeta.map(({ slot, label }) => ({ label, parts: parts.filter((part) => part.slot === slot) }))
@@ -1509,15 +1538,17 @@ export class ModalManager {
             if (dialog.open) render();
           }
         });
-        body.appendChild(restore);
+        if (trialStore) {
+          body.appendChild(restore);
 
-        // Privacy, Age-Appropriate Ads & Consent Preferences Card
-        body.appendChild(
-          this.buildConsentPreferencesCard(profile, () => {
-            commitProfile('🛡️ Gizlilik ve reklam tercihlerin kaydedildi.');
-            render();
-          })
-        );
+          // Privacy, Age-Appropriate Ads & Consent Preferences Card
+          body.appendChild(
+            this.buildConsentPreferencesCard(profile, () => {
+              commitProfile('🛡️ Gizlilik ve reklam tercihlerin kaydedildi.');
+              render();
+            })
+          );
+        }
       } else if (activeTab === 'property') {
         // ==================== EVLER ====================
         const homes = getDriverHomes(boss);
@@ -2106,7 +2137,7 @@ export class ModalManager {
       ['Litre fiyatı', `₺${quote('full').pricePerLiter.toFixed(2).replace('.', ',')}`],
       ['Tüketim', `%${tank.perKmPct.toFixed(1).replace('.', ',')} / km`],
     ]));
-    if (opts.fuelPct < 99 && opts.profile && opts.onRewardedFuel) {
+    if (rewardedAdsVisible() && opts.fuelPct < 99 && opts.profile && opts.onRewardedFuel) {
       body.append(this.buildRewardedAdBox({
         profile: opts.profile,
         career: opts.career ?? opts.profile.preferredCareer ?? 'taxi',
@@ -2148,7 +2179,7 @@ export class ModalManager {
       body.append(sheetMessage('Araç zaten temiz.'));
     }
     body.append(sheetDetails('Ayrıntılar', ['Temiz araç yolcu memnuniyetini ve bahşiş ihtimalini artırır.']));
-    if (opts.cleanlinessPct < 98 && opts.profile && opts.onRewardedWash) {
+    if (rewardedAdsVisible() && opts.cleanlinessPct < 98 && opts.profile && opts.onRewardedWash) {
       body.append(this.buildRewardedAdBox({
         profile: opts.profile,
         career: opts.career ?? opts.profile.preferredCareer ?? 'taxi',
@@ -3121,7 +3152,7 @@ export class ModalManager {
       `;
 
       // Optional Rewarded Ad: +20% Completed-Shift Bonus (Max 1/day & max 1 per shift!)
-      if (monetizationOpts && bonusAmount > 0 && claimedShiftBonus === 0) {
+      if (rewardedAdsVisible() && monetizationOpts && bonusAmount > 0 && claimedShiftBonus === 0) {
         body.appendChild(
           this.buildRewardedAdBox({
             profile: monetizationOpts.profile,
@@ -3511,7 +3542,7 @@ export class ModalManager {
       statusBox.className = 'settings-box';
       statusBox.style.background = st.mode === 'authenticated' ? '#ecfdf3' : '#fff9df';
       const statusBadge = !st.configured
-        ? 'Çevrimdışı · Firebase Ayarı Bekleniyor'
+        ? 'Yerel Kayıt Aktif'
         : !st.online
         ? 'Çevrimdışı · Yerel Kayıt Aktif'
         : st.status === 'syncing'
@@ -3642,7 +3673,7 @@ export class ModalManager {
         authList.appendChild(btn);
       }
       authBox.appendChild(authList);
-      body.appendChild(authBox);
+      if (st.configured) body.appendChild(authBox);
 
       // 4. Manual Cloud Backup & Restore Controls
       const syncBox = document.createElement('div');
@@ -3695,7 +3726,7 @@ export class ModalManager {
       });
 
       syncGrid.append(backupBtn, restoreBtn);
-      syncBox.appendChild(syncGrid);
+      if (st.configured) syncBox.appendChild(syncGrid);
 
       if (st.hasLocalSafetyBackup) {
         const rollbackBtn = document.createElement('button');
