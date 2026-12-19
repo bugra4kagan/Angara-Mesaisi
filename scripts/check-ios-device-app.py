@@ -62,8 +62,9 @@ manifest = app / 'PrivacyInfo.xcprivacy'
 pm = plist(manifest) if manifest.is_file() else {}
 api = [(a['NSPrivacyAccessedAPIType'], a['NSPrivacyAccessedAPITypeReasons']) for a in pm.get('NSPrivacyAccessedAPITypes', [])]
 in_fw = [str(p.relative_to(app / 'Frameworks')) for f in frameworks for p in f.rglob('PrivacyInfo.xcprivacy')]
-check('Privacy manifest', ('NSPrivacyAccessedAPICategoryUserDefaults', ['CA92.1']) in api and pm.get('NSPrivacyTracking') is False,
-      f"tracking {pm.get('NSPrivacyTracking')}, APIs {api}, in frameworks: {in_fw or 'none'}")
+check('Privacy manifest', ('NSPrivacyAccessedAPICategoryUserDefaults', ['CA92.1']) in api and pm.get('NSPrivacyTracking') is False
+      and pm.get('NSPrivacyCollectedDataTypes') == [],
+      f"tracking {pm.get('NSPrivacyTracking')}, collected data {pm.get('NSPrivacyCollectedDataTypes')}, APIs {api}, in frameworks: {in_fw or 'none'}")
 
 # 5. Icon and launch screen
 icon = {k: (info.get(k) or {}).get('CFBundlePrimaryIcon', {}).get('CFBundleIconName') for k in ('CFBundleIcons', 'CFBundleIcons~ipad')}

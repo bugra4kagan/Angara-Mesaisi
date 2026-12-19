@@ -60,7 +60,7 @@ base64 -w0 profil.mobileprovision | clip
 
 **Actions → Build Signed Angara Mesaisi IPA → Run workflow** (dal: `main`).
 
-İş akışı testleri çalıştırır, uygulamayı imzalar, paketi kontrol eder ve `AngaraMesaisi-signed-ipa` dosyasını bir gün saklar. **Apple'a hiçbir şey göndermez.**
+İş akışı testleri çalıştırır, uygulamayı imzalar, paketi kontrol eder ve `AngaraMesaisi-signed-ipa` dosyasını bir gün saklar. "Apple'a yükle" kutusu işaretlenmedikçe **Apple'a hiçbir şey göndermez.**
 
 Depo herkese açık olduğu için, bu bir gün boyunca GitHub'a giriş yapmış herkes IPA'yı indirebilir. İçinde özel anahtar veya parola yoktur, ama hesap sahibinin adı ve Team ID'si görünür. İndirdikten sonra sayfadan silebilirsin.
 
@@ -69,8 +69,10 @@ App Store imzalı IPA doğrudan telefona kurulamaz; cihaza TestFlight üzerinden
 ## 5. TestFlight
 
 1. Hesap sahibi App Store Connect'te aynı Bundle ID ile uygulama kaydını açar.
-2. IPA, Mac'te Transporter uygulamasıyla yüklenir. Mac yoksa iş akışına ayrı bir yükleme adımı eklenebilir; bunun için App Store Connect API anahtarı gerekir.
-3. Oyun, kayıtlar dahil, gerçek iPhone ve iPad'de denenir.
+2. App Store Connect'te **Users and Access → Integrations → App Store Connect API → Team Keys** bölümünde **Developer** yetkili bir anahtar oluşturur. `.p8` dosyası yalnızca bir kez indirilebilir; yedeklenmelidir.
+3. `ios-release` ortamına üç gizli değer daha ekler: `ASC_KEY_ID` (Key ID), `ASC_ISSUER_ID` (Issuer ID), `ASC_KEY_P8` (`.p8` dosyasının bütün metni, BEGIN ve END satırları dahil).
+4. İş akışını **Apple'a yükle** kutusunu işaretleyerek çalıştırır. Derleme TestFlight'a gider, incelemeye gönderilmez.
+5. Oyun, kayıtlar dahil, gerçek iPhone ve iPad'de denenir.
 
 Her yeni yüklemede derleme numarası (`20001`) artırılmalıdır.
 

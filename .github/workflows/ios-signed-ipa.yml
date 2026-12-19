@@ -1,10 +1,17 @@
 name: Build Signed Angara Mesaisi IPA
 
-# Manual only. Produces an App Store signed IPA and does NOT send it to Apple.
+# Manual only. Produces an App Store signed IPA. It goes to App Store Connect (TestFlight) only when
+# "upload" is ticked, and is never submitted for review from here.
 # The account holder adds these secrets to the "ios-release" environment (docs/IOS_IMZALAMA_REHBERI.md):
 #   IOS_DIST_P12_BASE64, IOS_DIST_P12_PASSWORD, IOS_PROFILE_BASE64
+#   for uploads also: ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8
 on:
   workflow_dispatch:
+    inputs:
+      upload:
+        description: Apple'a yükle (App Store Connect / TestFlight)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,7 +22,7 @@ concurrency:
 
 jobs:
   signed-ipa:
-    name: Build signed IPA (no upload to Apple)
+    name: Build signed IPA
     if: github.ref == 'refs/heads/main'
     runs-on: macos-15-intel
     environment: ios-release
@@ -26,11 +33,23 @@ jobs:
           P12: ${{ secrets.IOS_DIST_P12_BASE64 }}
           P12_PASSWORD: ${{ secrets.IOS_DIST_P12_PASSWORD }}
           PROFILE: ${{ secrets.IOS_PROFILE_BASE64 }}
+          UPLOAD: ${{ inputs.upload }}
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
         run: |
           MISSING=""
           [ -n "$P12" ] || MISSING="$MISSING IOS_DIST_P12_BASE64"
           [ -n "$P12_PASSWORD" ] || MISSING="$MISSING IOS_DIST_P12_PASSWORD"
           [ -n "$PROFILE" ] || MISSING="$MISSING IOS_PROFILE_BASE64"
+          if [ "$UPLOAD" = "true" ]; then
+            [ -n "$ASC_KEY_ID" ] || MISSING="$MISSING ASC_KEY_ID"
+            [ -n "$ASC_ISSUER_ID" ] || MISSING="$MISSING ASC_ISSUER_ID"
+            case "$ASC_KEY_P8" in
+              *"BEGIN PRIVATE KEY"*"END PRIVATE KEY"*) ;;
+              *) MISSING="$MISSING ASC_KEY_P8(full .p8 text)" ;;
+            esac
+          fi
           if [ -n "$MISSING" ]; then
             echo "::error title=iOS signing::Missing secrets in the ios-release environment:$MISSING"
             exit 1
@@ -135,10 +154,37 @@ jobs:
           unzip -q "$IPA" -d "$RUNNER_TEMP/ipa"
           python3 scripts/check-ios-device-app.py "$RUNNER_TEMP/ipa/Payload/App.app" --signed
           cp "$IPA" "$RUNNER_TEMP/out/AngaraMesaisi-signed.ipa"
-          echo "::notice title=Signed IPA::SHA-256 $(shasum -a 256 "$IPA" | cut -d' ' -f1). Not sent to Apple."
+          echo "::notice title=Signed IPA::SHA-256 $(shasum -a 256 "$IPA" | cut -d' ' -f1)"
+
+      - name: Upload to App Store Connect
+        if: inputs.upload
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          set -uo pipefail
+          umask 077
+          KEYS="$HOME/.appstoreconnect/private_keys"
+          mkdir -p "$KEYS"
+          printf '%s\n' "$ASC_KEY_P8" | tr -d '\r' > "$KEYS/AuthKey_$ASC_KEY_ID.p8"
+          LOG="$RUNNER_TEMP/upload.log"
+          for ACTION in --validate-app --upload-app; do
+            # altool has reported failures with exit code 0, so its text is checked too
+            if ! xcrun altool "$ACTION" -f "$RUNNER_TEMP/out/AngaraMesaisi-signed.ipa" -t ios \
+              --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID" > "$LOG" 2>&1 || grep -qE 'ERROR:|FAILED' "$LOG"; then
+              cat "$LOG"
+              MSG=$(grep -E 'ERROR|FAILED|rror' "$LOG" | sort -u | head -10 | sed 's/%/%25/g' | awk '{printf "%s%%0A",$0}')
+              echo "::error title=App Store Connect $ACTION failed::$MSG"
+              exit 1
+            fi
+            cat "$LOG"
+          done
+          echo "::notice title=App Store Connect::Uploaded. Apple needs some time to process the build. Not submitted for review."
 
       # The repository is public, so any signed-in GitHub user can download this while it exists
       - name: Keep the IPA for one day
+        if: ${{ !inputs.upload }}
         uses: actions/upload-artifact@v4
         with:
           name: AngaraMesaisi-signed-ipa
@@ -150,4 +196,4 @@ jobs:
         if: always()
         run: |
           security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
-          rm -rf "$RUNNER_TEMP/signing" "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          rm -rf "$HOME/.appstoreconnect" "$RUNNER_TEMP/signing" "$HOME/Library/MobileDevice/Provisioning Profiles" "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
