@@ -96,6 +96,8 @@ import {
   hydrateMonetizationState,
   isMinorAgeBracket,
   monetization,
+  SandboxRewardedAdAdapter,
+  SandboxStoreBillingAdapter,
 } from '../systems/monetization';
 
 function attachLightDismissFallback(dialog: HTMLDialogElement): void {
@@ -999,6 +1001,7 @@ export class ModalManager {
     storeCtx?: { initialTab?: 'property'; onNavigateHome?: (propertyId: string) => void }
   ): void {
     const { dialog, body, footer } = this.storeDlg;
+    dialog.classList.add('store-dialog');
     if (!profile.customization) profile.customization = createDefaultCustomization();
     const initialCareer = profile.preferredCareer ?? 'taxi';
     profile.boss = hydrateBossState(initialCareer, profile.boss ?? profile.careers?.[initialCareer]?.boss);
@@ -1492,15 +1495,16 @@ export class ModalManager {
           const action = document.createElement('button');
           action.type = 'button';
           action.className = 'comic-btn comic-btn--yellow premium-action';
-          action.textContent = owned ? `UYGULA · ${activeCareer === 'taxi' ? 'TAKSİ' : 'TAG'}` : pending ? 'ONAY BEKLİYOR' : 'DENEME PAKETİNİ AÇ';
-          action.disabled = cosmeticBusy || pending;
+          action.textContent = owned ? `UYGULA · ${activeCareer === 'taxi' ? 'TAKSİ' : 'TAG'}` : pending ? 'ONAY DURUMUNU KONTROL ET' : 'DENEME PAKETİNİ AÇ';
+          action.disabled = cosmeticBusy;
           action.addEventListener('click', async () => {
-            if (cosmeticBusy || pending) return;
+            if (cosmeticBusy) return;
             if (owned) {
               profile.customization = buildCosmeticPreview(profile.customization ?? createDefaultCustomization(), options.options);
               if (portraits.length && canUseCosmeticPortrait(options.portrait, mon.ownedCosmeticPacks)) {
                 profile.driverPortraitId = options.portrait;
-                mon.equippedPortraitFrame = options.frame;
+                // Read the live state: other cards on this tab may have refreshed it since this card was drawn
+                profile.monetization!.equippedPortraitFrame = options.frame;
               }
               monetization.syncCosmeticEntitlements(profile);
               commitCosmetics('Seçtiğin görünüm uygulandı.');
@@ -1510,7 +1514,9 @@ export class ModalManager {
             cosmeticBusy = true;
             render();
             try {
-              const result = await monetization.purchaseCosmeticPack(profile, pack.productId);
+              const result = pending
+                ? await monetization.restoreCosmeticPurchases(profile)
+                : await monetization.purchaseCosmeticPack(profile, pack.productId);
               commitCosmetics(result.messageTr);
             } finally {
               cosmeticBusy = false;
@@ -1540,6 +1546,8 @@ export class ModalManager {
         });
         if (trialStore) {
           body.appendChild(restore);
+          const testPanel = this.buildStoreTestPanel();
+          if (testPanel) body.appendChild(testPanel);
 
           // Privacy, Age-Appropriate Ads & Consent Preferences Card
           body.appendChild(
@@ -1586,7 +1594,7 @@ export class ModalManager {
           const isRented = !isOwned && boss.rentedPropertyId === prop.id;
           const isHome = boss.homePropertyId === prop.id;
           const card = document.createElement('div');
-          card.className = `boss-card ${isOwned || isRented ? ownedCardCls : ''}`;
+          card.className = `boss-card prop-card ${isOwned || isRented ? ownedCardCls : ''}`;
 
           const head = document.createElement('div');
           head.className = 'prop-head';
@@ -2101,7 +2109,7 @@ export class ModalManager {
     pricePerPct?: number;
     onRefuel: (mode: 'partial_25' | 'partial_50' | 'full' | 'roadside_paid' | 'roadside_free') => void;
     onOpenRest?: () => void;
-    onRewardedFuel?: () => void;
+    onRewardedFuel?: () => boolean;
     onUpdateProfile?: (p: PlayerProfile) => void;
   }): void {
     const { dialog, body } = this.openSheet(this.fuelDlg, opts.isEmpty ? 'YAKIT BİTTİ' : 'YAKIT', !opts.isEmpty);
@@ -2142,8 +2150,12 @@ export class ModalManager {
         profile: opts.profile,
         career: opts.career ?? opts.profile.preferredCareer ?? 'taxi',
         placement: 'fuel_restore_25',
-        rewardSummaryTr: 'Aktif aracına ücretsiz +%25 yakıt eklenir.',
-        onVerifiedReward: () => { opts.onRewardedFuel!(); dialog.close(); },
+        rewardSummaryTr: `Yakıtın %${Math.round(opts.fuelPct)} → %${Math.min(100, Math.round(opts.fuelPct) + 25)} olur.`,
+        onVerifiedReward: () => {
+          const ok = opts.onRewardedFuel!();
+          if (ok) dialog.close();
+          return ok;
+        },
         onProfileUpdated: (p) => opts.onUpdateProfile?.(p),
       }));
     }
@@ -2158,7 +2170,7 @@ export class ModalManager {
     profile?: PlayerProfile;
     wash?: CarWashDef | null;
     onWash: (mode: 'standard' | 'full') => void;
-    onRewardedWash?: () => void;
+    onRewardedWash?: () => boolean;
     onUpdateProfile?: (p: PlayerProfile) => void;
   }): void {
     const { dialog, body } = this.openSheet(this.washDlg, 'OTO YIKAMA');
@@ -2184,8 +2196,12 @@ export class ModalManager {
         profile: opts.profile,
         career: opts.career ?? opts.profile.preferredCareer ?? 'taxi',
         placement: 'free_car_wash',
-        rewardSummaryTr: 'Aktif aracın ücretsiz olarak %100 detaylı yıkanır.',
-        onVerifiedReward: () => { opts.onRewardedWash!(); dialog.close(); },
+        rewardSummaryTr: `Temizlik %${Math.round(opts.cleanlinessPct)} → %100 olur.`,
+        onVerifiedReward: () => {
+          const ok = opts.onRewardedWash!();
+          if (ok) dialog.close();
+          return ok;
+        },
         onProfileUpdated: (p) => opts.onUpdateProfile?.(p),
       }));
     }
@@ -3087,7 +3103,7 @@ export class ModalManager {
     onMenu: () => void,
     monetizationOpts?: {
       profile: PlayerProfile;
-      onRewardedShiftBonus: (bonusAmount: number) => void;
+      onRewardedShiftBonus: (bonusAmount: number) => boolean;
       onUpdateProfile: (p: PlayerProfile) => void;
     }
   ): void {
@@ -3158,11 +3174,12 @@ export class ModalManager {
             profile: monetizationOpts.profile,
             career: summary.career,
             placement: 'shift_bonus_20',
-            rewardSummaryTr: `Tamamlanan vardiya gelirine ücretsiz +₺${bonusAmount} (+%20) eklenir.`,
+            rewardSummaryTr: `Kasana +₺${bonusAmount} eklenir (₺${summary.earned} brüt gelirin %20’si).`,
             onVerifiedReward: () => {
+              if (!monetizationOpts.onRewardedShiftBonus(bonusAmount)) return false;
               claimedShiftBonus = bonusAmount;
-              monetizationOpts.onRewardedShiftBonus(bonusAmount);
               renderSummary();
+              return true;
             },
             onProfileUpdated: (p) => monetizationOpts.onUpdateProfile(p),
           })
@@ -3207,6 +3224,41 @@ export class ModalManager {
   }
 
   // ==================== MONETIZATION CONSENT & REWARDED AD HELPERS ====================
+
+  /** Development builds only: choose how the simulated store and the simulated ad answer. */
+  private buildStoreTestPanel(): HTMLElement | null {
+    const store = monetization.getBillingAdapter();
+    const ads = monetization.getAdAdapter();
+    if (!getMonetizationConfig().sandboxEnabled || !(store instanceof SandboxStoreBillingAdapter) ||
+        !(ads instanceof SandboxRewardedAdAdapter)) return null;
+    const panel = document.createElement('details');
+    panel.className = 'premium-preview-controls';
+    const summary = document.createElement('summary');
+    summary.textContent = 'Test senaryosu (gerçek ödeme ve reklam yok)';
+    const fields = document.createElement('div');
+    fields.className = 'premium-preview-selectors';
+    const picker = <T extends string>(title: string, current: T, items: Record<T, string>, set: (value: T) => void) => {
+      const field = document.createElement('label');
+      field.textContent = title;
+      const select = document.createElement('select');
+      for (const value of Object.keys(items) as T[]) select.add(new Option(items[value], value));
+      select.value = current;
+      select.addEventListener('change', () => set(select.value as T));
+      field.append(select);
+      fields.append(field);
+    };
+    picker('Satın alma', store.nextPurchaseOutcome,
+      { purchased: 'Tamamlanır', cancelled: 'İptal edilir', pending: 'Onay bekler', failed: 'Hata verir' },
+      (value) => { store.nextPurchaseOutcome = value; });
+    picker('Bekleyen onay', store.pendingDecision,
+      { approved: 'Onaylanır', waiting: 'Beklemeye devam eder', declined: 'Reddedilir' },
+      (value) => { store.pendingDecision = value; });
+    picker('Ödüllü reklam', ads.nextOutcome,
+      { rewarded: 'Tamamlanır', cancelled: 'Yarıda kapatılır', failed: 'Hata verir', unavailable: 'Reklam bulunamaz' },
+      (value) => { ads.nextOutcome = value; });
+    panel.append(summary, fields);
+    return panel;
+  }
 
   private buildConsentPreferencesCard(profile: PlayerProfile, onSaved: () => void): HTMLElement {
     const mon = hydrateMonetizationState(profile.monetization);
@@ -3323,7 +3375,7 @@ export class ModalManager {
     career: CareerMode;
     placement: RewardedAdPlacement;
     rewardSummaryTr: string;
-    onVerifiedReward: () => void;
+    onVerifiedReward: () => boolean;
     onProfileUpdated: (p: PlayerProfile) => void;
   }): HTMLElement {
     const policy = REWARDED_PLACEMENTS[opts.placement];
@@ -3360,7 +3412,7 @@ export class ModalManager {
       disc.style.fontSize = '13.5px';
       disc.style.fontWeight = '700';
       disc.style.color = '#334155';
-      disc.textContent = `${policy.disclosureTr} ${isProd ? '' : '(Test/Sandbox reklam birimi)'}`;
+      disc.textContent = `${policy.disclosureTr} ${isProd ? '' : 'Bu bir test reklamıdır; gerçek reklam gösterilmez.'}`;
 
       box.append(head, disc);
 
@@ -3426,7 +3478,7 @@ export class ModalManager {
         confNote.style.fontSize = '13.5px';
         confNote.style.fontWeight = '800';
         confNote.style.color = '#0f172a';
-        confNote.textContent = `Açık Ödül Bildirimi: ${opts.rewardSummaryTr} Devam etmek istiyor musun?`;
+        confNote.textContent = `Reklamı sonuna kadar izlersen: ${opts.rewardSummaryTr} Yarıda kapatırsan ödül verilmez, hakkın düşmez.`;
 
         const row = document.createElement('div');
         row.style.display = 'grid';
@@ -3467,7 +3519,7 @@ export class ModalManager {
               () => {
                 saveProfile(opts.profile);
                 opts.onProfileUpdated(opts.profile);
-                opts.onVerifiedReward();
+                return opts.onVerifiedReward();
               }
             )
             .then((res) => {

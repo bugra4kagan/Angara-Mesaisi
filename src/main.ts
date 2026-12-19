@@ -307,7 +307,7 @@ async function bootstrap(): Promise<void> {
       },
       onOpenRest: () => openRestModal(),
       onRewardedFuel: () => {
-        sim.applyRewardedFuelRestore(25);
+        return sim.applyRewardedFuelRestore(25).ok;
       },
       onUpdateProfile: (updated) => {
         profile = updated;
@@ -341,7 +341,7 @@ async function bootstrap(): Promise<void> {
         sim.washActiveVehicle(mode, washDef);
       },
       onRewardedWash: () => {
-        sim.applyRewardedFreeCarWash();
+        return sim.applyRewardedFreeCarWash().ok;
       },
       onUpdateProfile: (updated) => {
         profile = updated;
@@ -713,7 +713,7 @@ async function bootstrap(): Promise<void> {
         {
           profile,
           onRewardedShiftBonus: (bonus) => {
-            sim.applyRewardedShiftBonus(bonus);
+            return sim.applyRewardedShiftBonus(bonus).ok;
           },
           onUpdateProfile: (updated) => {
             profile = updated;
@@ -773,7 +773,7 @@ async function bootstrap(): Promise<void> {
           sim.refuelActiveVehicle(mode, st?.pricePerPct ?? 0.62);
         },
         onRewardedFuel: () => {
-          sim.applyRewardedFuelRestore(25);
+          return sim.applyRewardedFuelRestore(25).ok;
         },
         onUpdateProfile: (updated) => {
           profile = updated;

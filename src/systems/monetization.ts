@@ -455,17 +455,22 @@ export class SandboxStoreBillingAdapter implements StoreBillingAdapter {
   readonly name = 'sandbox_mock_billing';
   public nextPurchaseOutcome: 'purchased' | 'pending' | 'cancelled' | 'failed' = 'purchased';
   public forceVerificationFailure = false;
+  /** What the simulated store answers the next time a waiting purchase is checked. */
+  public pendingDecision: 'waiting' | 'approved' | 'declined' = 'approved';
   private sandboxOwnedReceipts: PurchaseReceiptPayload[];
+  private sandboxPendingReceipts: PurchaseReceiptPayload[];
 
   constructor(private readonly storage?: Pick<Storage, 'getItem' | 'setItem'>) {
-    this.sandboxOwnedReceipts = this.readLedger();
+    this.sandboxOwnedReceipts = this.readLedger(SandboxStoreBillingAdapter.ledgerKey);
+    this.sandboxPendingReceipts = this.readLedger(SandboxStoreBillingAdapter.pendingKey);
   }
 
   private static readonly ledgerKey = 'angara_cosmetic_demo_ledger_v2';
+  private static readonly pendingKey = 'angara_cosmetic_demo_pending_v1';
 
-  private readLedger(): PurchaseReceiptPayload[] {
+  private readLedger(key: string): PurchaseReceiptPayload[] {
     try {
-      const stored: unknown = JSON.parse(this.storage?.getItem(SandboxStoreBillingAdapter.ledgerKey) ?? '[]');
+      const stored: unknown = JSON.parse(this.storage?.getItem(key) ?? '[]');
       if (!Array.isArray(stored)) return [];
       const seen = new Set<string>();
       return stored.filter((receipt: PurchaseReceiptPayload) => {
@@ -484,6 +489,7 @@ export class SandboxStoreBillingAdapter implements StoreBillingAdapter {
   private persistLedger(): void {
     try {
       this.storage?.setItem(SandboxStoreBillingAdapter.ledgerKey, JSON.stringify(this.sandboxOwnedReceipts));
+      this.storage?.setItem(SandboxStoreBillingAdapter.pendingKey, JSON.stringify(this.sandboxPendingReceipts));
     } catch {
       // Storage may be disabled. The current session still has its demonstration receipts.
     }
@@ -533,6 +539,10 @@ export class SandboxStoreBillingAdapter implements StoreBillingAdapter {
       purchasedAt: Date.now(),
     };
     if (this.nextPurchaseOutcome === 'pending') {
+      const waiting = this.sandboxPendingReceipts.find((entry) => entry.productId === productId);
+      if (waiting) return { status: 'pending', receipt: { ...waiting } };
+      this.sandboxPendingReceipts.push({ ...receipt });
+      this.persistLedger();
       return { status: 'pending', receipt };
     }
     this.sandboxOwnedReceipts.push({ ...receipt });
@@ -546,10 +556,24 @@ export class SandboxStoreBillingAdapter implements StoreBillingAdapter {
     pending: PendingPurchaseRecord[];
     error?: string;
   }> {
+    if (this.pendingDecision !== 'waiting' && this.sandboxPendingReceipts.length > 0) {
+      if (this.pendingDecision === 'approved') {
+        this.sandboxOwnedReceipts.push(...this.sandboxPendingReceipts.filter((waiting) =>
+          !this.sandboxOwnedReceipts.some((owned) => owned.productId === waiting.productId)));
+      }
+      this.sandboxPendingReceipts = [];
+      this.persistLedger();
+    }
     return {
       ok: true,
       receipts: this.sandboxOwnedReceipts.map((receipt) => ({ ...receipt })),
-      pending: [],
+      pending: this.sandboxPendingReceipts.map((receipt) => ({
+        productId: receipt.productId,
+        transactionId: receipt.transactionId,
+        platform: receipt.platform,
+        createdAt: receipt.purchasedAt,
+        status: 'pending_store_approval' as const,
+      })),
     };
   }
 
@@ -672,12 +696,13 @@ export class MonetizationManager {
    * - Requires explicit prior consent before initializing ad SDK
    * - Enforces daily caps (fuel 2/day, wash 1/day, shift bonus 1/day)
    * - Prevents concurrent requests & duplicate/replayed reward callbacks
+   * - The daily right is used only when the reward was really applied (callback returning false gives it back)
    */
   async requestRewardedAd(
     profile: PlayerProfile,
     placement: RewardedAdPlacement,
     guard: RewardedAdGuardContext,
-    onVerifiedReward: (sessionId: string) => void,
+    onVerifiedReward: (sessionId: string) => boolean | void,
     now = new Date()
   ): Promise<RewardedAdResult> {
     const mon = hydrateMonetizationState(profile.monetization, now);
@@ -761,7 +786,7 @@ export class MonetizationManager {
             placement,
             sessionId,
             sandboxRewardGranted: false,
-            messageTr: 'Reklam tamamlanmadan kapatıldı — ödül verilmedi.',
+            messageTr: 'Reklam tamamlanmadan kapatıldı. Ödül verilmedi, günlük hakkın düşmedi.',
           };
         }
         if (showRes.unavailable) {
@@ -778,11 +803,19 @@ export class MonetizationManager {
           placement,
           sessionId,
           sandboxRewardGranted: false,
-          messageTr: 'Reklam yüklenirken bağlantı sorunu oluştu. Ödül verilmedi.',
+          messageTr: 'Reklam yüklenirken bağlantı sorunu oluştu. Ödül verilmedi, günlük hakkın düşmedi.',
         };
       }
 
       return this.#grantSandboxReward(profile, placement, sessionId, onVerifiedReward, now);
+    } catch {
+      return {
+        status: 'failed',
+        placement,
+        sessionId,
+        sandboxRewardGranted: false,
+        messageTr: 'Reklam gösterilirken bir sorun oluştu. Ödül verilmedi, günlük hakkın düşmedi.',
+      };
     } finally {
       this.activeAdSessionId = null;
     }
@@ -795,7 +828,7 @@ export class MonetizationManager {
     profile: PlayerProfile,
     placement: RewardedAdPlacement,
     sessionId: string,
-    onVerifiedReward: (sessionId: string) => void,
+    onVerifiedReward: (sessionId: string) => boolean | void,
     now = new Date()
   ): RewardedAdResult {
     const mon = hydrateMonetizationState(profile.monetization, now);
@@ -825,12 +858,27 @@ export class MonetizationManager {
     // Mark consumed BEFORE invoking reward callback so re-entrant calls cannot duplicate!
     this.inMemoryConsumedSessions.add(sessionId);
     mon.consumedRewardSessions = [...mon.consumedRewardSessions, sessionId].slice(-40);
-    if (placement === 'fuel_restore_25') mon.dailyRewards.fuelCount += 1;
-    else if (placement === 'free_car_wash') mon.dailyRewards.washCount += 1;
-    else if (placement === 'shift_bonus_20') mon.dailyRewards.shiftBonusCount += 1;
+    const counter = placement === 'fuel_restore_25' ? 'fuelCount' : placement === 'free_car_wash' ? 'washCount' : 'shiftBonusCount';
+    mon.dailyRewards[counter] += 1;
     profile.monetization = mon;
 
-    onVerifiedReward(sessionId);
+    let applied = false;
+    try {
+      applied = onVerifiedReward(sessionId) !== false;
+    } catch {
+      // Treated as not applied below; the session stays consumed so it can never pay out later.
+    }
+    if (!applied) {
+      const usage = profile.monetization.dailyRewards;
+      usage[counter] = Math.max(0, usage[counter] - 1);
+      return {
+        status: 'failed',
+        placement,
+        sessionId,
+        sandboxRewardGranted: false,
+        messageTr: 'Ödül şu anda uygulanamadı. Günlük hakkın düşmedi, tekrar deneyebilirsin.',
+      };
+    }
 
     return {
       status: 'rewarded',
@@ -902,7 +950,7 @@ export class MonetizationManager {
     if (!product) {
       return { status: 'failed', productId, messageTr: 'Kozmetik paketi bulunamadı.' };
     }
-    const mon = hydrateMonetizationState(profile.monetization, now);
+    let mon = hydrateMonetizationState(profile.monetization, now);
     profile.monetization = mon;
 
     if (mon.ownedCosmeticPacks.includes(productId)) {
@@ -930,6 +978,16 @@ export class MonetizationManager {
       };
     }
 
+    const waiting = mon.pendingPurchases.find((p) => p.productId === productId);
+    if (waiting) {
+      return {
+        status: 'pending',
+        productId,
+        transactionId: waiting.transactionId,
+        messageTr: 'Bu paket için onay bekleyen bir işlem zaten var. İkinci bir işlem başlatılmadı.',
+      };
+    }
+
     this.activePurchaseProductId = productId;
     try {
       const res = await this.billingAdapter.purchaseProduct(productId);
@@ -937,8 +995,10 @@ export class MonetizationManager {
         return { status: 'verification_failed', productId, messageTr: 'Deneme makbuzu bu ürünle eşleşmiyor.' };
       }
       if (res.status === 'cancelled') {
-        return { status: 'cancelled', productId, messageTr: 'İşlem kullanıcı tarafından iptal edildi.' };
+        return { status: 'cancelled', productId, messageTr: 'İşlem iptal edildi. Paket açılmadı, ücret alınmadı.' };
       }
+      // Other settings may have been saved while the store answered: continue from the latest state
+      mon = hydrateMonetizationState(profile.monetization, now);
       if (res.status === 'pending' && res.receipt) {
         const exists = mon.pendingPurchases.some((p) => p.transactionId === res.receipt!.transactionId);
         if (!exists) {
@@ -956,7 +1016,7 @@ export class MonetizationManager {
           productId,
           transactionId: res.receipt.transactionId,
           messageTr:
-            'İşlem mağaza onayı bekliyor (Ask-to-Buy / bekleyen ödeme). Onaylandığında otomatik olarak açılacak.',
+            'İşlem mağaza onayı bekliyor. Paket henüz açılmadı; onaydan sonra “Onay durumunu kontrol et” ile açılır.',
         };
       }
       if (res.status !== 'purchased' || !res.receipt) {
@@ -977,6 +1037,7 @@ export class MonetizationManager {
         };
       }
 
+      mon = hydrateMonetizationState(profile.monetization, now);
       if (!mon.ownedCosmeticPacks.includes(productId)) {
         mon.ownedCosmeticPacks.push(productId);
       }
@@ -997,15 +1058,17 @@ export class MonetizationManager {
         status: 'purchased',
         productId,
         transactionId: res.receipt.transactionId,
-        messageTr: `✨ ${product.titleTr} (Sandbox/Test) kozmetik olarak açıldı! Garajda ve profilde kullanabilirsin.`,
+        messageTr: `✨ ${product.titleTr} koleksiyonuna eklendi (deneme, ücret alınmadı). Taksi ve TAG’da kullanabilirsin.`,
       };
+    } catch {
+      return { status: 'failed', productId, messageTr: 'Mağaza şu anda yanıt vermiyor. Paket açılmadı, ücret alınmadı.' };
     } finally {
       this.activePurchaseProductId = null;
     }
   }
 
   async restoreCosmeticPurchases(profile: PlayerProfile, now = new Date()): Promise<RestorePurchasesResult> {
-    const mon = hydrateMonetizationState(profile.monetization, now);
+    let mon = hydrateMonetizationState(profile.monetization, now);
     profile.monetization = mon;
 
     if (!this.isOnline()) {
@@ -1032,16 +1095,20 @@ export class MonetizationManager {
         };
       }
 
-      const restored: string[] = [];
+      const verifiedReceipts: PurchaseReceiptPayload[] = [];
       for (const receipt of res.receipts) {
         if (receipt.platform !== 'sandbox' || !getCosmeticProduct(receipt.productId)) continue;
-        const verify = await this.billingAdapter.verifyReceipt(receipt);
-        if (!verify.valid) continue;
+        if ((await this.billingAdapter.verifyReceipt(receipt)).valid) verifiedReceipts.push(receipt);
+      }
+
+      mon = hydrateMonetizationState(profile.monetization, now);
+      const wasPending = mon.pendingPurchases.length;
+      const restored: string[] = [];
+      for (const receipt of verifiedReceipts) {
         if (!mon.ownedCosmeticPacks.includes(receipt.productId)) {
           mon.ownedCosmeticPacks.push(receipt.productId);
           restored.push(receipt.productId);
         }
-        mon.pendingPurchases = mon.pendingPurchases.filter((p) => p.productId !== receipt.productId);
         if (!mon.verifiedReceipts.some((r) => r.transactionId === receipt.transactionId)) {
           mon.verifiedReceipts.push({
             transactionId: receipt.transactionId,
@@ -1052,13 +1119,10 @@ export class MonetizationManager {
         }
       }
 
-      for (const pend of res.pending) {
-        if (pend.platform === 'sandbox' && getCosmeticProduct(pend.productId) &&
-            !mon.ownedCosmeticPacks.includes(pend.productId) &&
-            !mon.pendingPurchases.some((p) => p.transactionId === pend.transactionId)) {
-          mon.pendingPurchases.push(pend);
-        }
-      }
+      // The store decides what is still waiting: approved or declined purchases leave the list, so no pack stays locked
+      mon.pendingPurchases = res.pending.filter((pend, index) => pend.platform === 'sandbox' &&
+        getCosmeticProduct(pend.productId) && !mon.ownedCosmeticPacks.includes(pend.productId) &&
+        res.pending.findIndex((p) => p.productId === pend.productId) === index);
 
       mon.verifiedReceipts = mon.verifiedReceipts.slice(-20);
       profile.monetization = mon;
@@ -1070,10 +1134,21 @@ export class MonetizationManager {
         pendingProductIds: mon.pendingPurchases.map((p) => p.productId),
         messageTr:
           restored.length > 0
-            ? `✅ ${restored.length} kozmetik paket başarıyla geri yüklendi.`
+            ? `✅ ${restored.length} kozmetik paket koleksiyonuna eklendi.`
+            : mon.pendingPurchases.length > 0
+            ? `⏳ ${mon.pendingPurchases.length} paket hâlâ mağaza onayı bekliyor.`
+            : wasPending > 0
+            ? 'Bekleyen işlem onaylanmadı. Paket açılmadı, ücret alınmadı.'
             : mon.ownedCosmeticPacks.length > 0
             ? 'Mevcut tüm kozmetik paketlerin zaten hesabında aktif.'
             : 'Geri yüklenecek önceki satın alım bulunamadı.',
+      };
+    } catch {
+      return {
+        ok: false,
+        restoredProductIds: [],
+        pendingProductIds: hydrateMonetizationState(profile.monetization, now).pendingPurchases.map((p) => p.productId),
+        messageTr: 'Mağaza geri yükleme şu anda yapılamadı.',
       };
     } finally {
       this.restoreInProgress = false;

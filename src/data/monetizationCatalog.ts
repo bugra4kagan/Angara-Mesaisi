@@ -26,7 +26,7 @@ export const REWARDED_PLACEMENTS: Record<RewardedAdPlacement, RewardedPlacementP
     titleTr: 'Ücretsiz +%25 Yakıt Takviyesi',
     shortLabelTr: 'ÖDÜLLÜ REKLAM · +%25 YAKIT',
     disclosureTr:
-      'İsteğe bağlı kısa bir reklamı tamamlayarak aktif aracına ücretsiz +%25 yakıt ekleyebilirsin. Günde en fazla 2 kez kullanılabilir. İptal edersen ödül verilmez.',
+      'İsteğe bağlı kısa bir reklamı tamamlayarak aktif aracına ücretsiz +%25 yakıt ekleyebilirsin (depo %100’ü geçmez). Günde en fazla 2 kez kullanılabilir. İptal edersen ödül verilmez.',
     dailyLimit: 2,
     icon: '⛽',
   },
@@ -44,7 +44,7 @@ export const REWARDED_PLACEMENTS: Record<RewardedAdPlacement, RewardedPlacementP
     titleTr: 'Vardiya Gelirine +%20 Bonus',
     shortLabelTr: 'ÖDÜLLÜ REKLAM · +%20 VARDİYA BONUSU',
     disclosureTr:
-      'İsteğe bağlı kısa bir reklamı tamamlayarak tamamlanan bu vardiyanın brüt gelirine +%20 ek bonus kazanabilirsin. Günde en fazla 1 kez kullanılabilir.',
+      'İsteğe bağlı kısa bir reklamı tamamlayarak tamamlanan bu vardiyanın brüt gelirine +%20 ek bonus kazanabilirsin. Günde en fazla 1 kez kullanılabilir. İptal edersen ödül verilmez.',
     dailyLimit: 1,
     icon: '💰',
   },

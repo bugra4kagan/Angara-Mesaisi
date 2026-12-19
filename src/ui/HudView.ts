@@ -368,8 +368,10 @@ export class HudView {
 
     this.minimapCanvas = document.createElement('canvas');
     this.minimapCanvas.className = 'minimap-canvas';
-    this.minimapCanvas.width = 220;
-    this.minimapCanvas.height = 224;
+    // The card is enlarged on tablets, so the map is drawn with more pixels there to stay sharp
+    const mapDpr = Math.min(window.innerWidth, window.innerHeight) >= 600 ? 3 : 2;
+    this.minimapCanvas.width = 110 * mapDpr;
+    this.minimapCanvas.height = 112 * mapDpr;
     this.minimapCanvas.setAttribute('role', 'button');
     this.minimapCanvas.setAttribute('tabindex', '0');
     this.minimapCanvas.setAttribute('aria-label', 'Tam ekran Ankara haritasını aç');
@@ -1099,7 +1101,7 @@ export class HudView {
     this.minimapCompassEl.style.transform = `rotate(${mapRot.toFixed(3)}rad)`;
 
     const ctx = this.minimapCtx;
-    const dpr = 2;
+    const dpr = this.minimapCanvas.width / 110;
     const logicalW = this.minimapCanvas.width / dpr;
     const logicalH = this.minimapCanvas.height / dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

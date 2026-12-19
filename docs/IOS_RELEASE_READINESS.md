@@ -22,11 +22,11 @@ First checked 2026-12-19 on `main` at `9956b63`, then updated the same day after
 | 7 | Sign-in buttons that cannot work | Hidden while cloud is not configured | Release build |
 | 8 | No privacy policy link | `public/privacy.html`, linked from Settings | Page is live and linked |
 | 9 | Voice typing had no permission texts | The microphone button is hidden in the iPhone and iPad app. Web is unchanged | Simulated iOS app in a browser |
-| 10 | Minimum iOS version was too low | Raised from iOS 14 to iOS 16 in the project and Podfile | Needs a CI run |
+| 10 | Minimum iOS version was too low | Raised from iOS 14 to iOS 16 in the project and Podfile | Passed in CI (v2.0.1-rc5) |
 
 ## Decisions
 
-- **iPad:** the project targets iPhone and iPad, so iPad is reviewed too and needs its own screenshots. iPhone-only is simpler for a first release.
+- **iPad:** iPhone and iPad are both supported. Menus, HUD and controls have a tablet layout, so iPad needs its own App Store screenshots.
 - **Cloud save:** if it stays off, the manifest should not declare User ID collection. If it is turned on, also declare gameplay content, add the Sign in with Apple capability, and set up token revocation for account deletion.
 - **Names and logos:** the icon's car has a badge resembling a real car maker's, and "TAG" is also used by a real ride service. Check the rights before release.
 

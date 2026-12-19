@@ -2727,6 +2727,12 @@ export class CityRenderer {
     }
   }
 
+  /** Large tablets have far more pixels than phones; sharpness above this point costs frames without being seen. */
+  private screenDpr(): number {
+    const maxPixels = 4_500_000;
+    return Math.min(this.currentDpr, Math.sqrt(maxPixels / Math.max(1, this.lastViewportW * this.lastViewportH)));
+  }
+
   resize(width: number, height: number): void {
     const w = Math.max(240, width);
     const h = Math.max(320, height);
@@ -2734,7 +2740,7 @@ export class CityRenderer {
     this.lastViewportH = h;
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
-    this.renderer.setPixelRatio(this.currentDpr);
+    this.renderer.setPixelRatio(this.screenDpr());
     this.renderer.setSize(w, h, false);
   }
 
@@ -2782,7 +2788,7 @@ export class CityRenderer {
     if (Math.abs(nextDpr - this.currentDpr) >= 0.04) {
       this.lastDprChangeMs = performance.now();
       this.currentDpr = nextDpr;
-      this.renderer.setPixelRatio(this.currentDpr);
+      this.renderer.setPixelRatio(this.screenDpr());
       this.renderer.setSize(this.lastViewportW, this.lastViewportH, false);
     }
   }
