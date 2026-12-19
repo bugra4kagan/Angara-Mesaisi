@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inspects an unsigned Release-iphoneos App.app. Read-only. Usage: check-ios-device-app.py <App.app>"""
+"""Inspects a Release-iphoneos App.app. Read-only. Usage: check-ios-device-app.py <App.app> [--signed]"""
 import json
 import plistlib
 import re
@@ -8,6 +8,7 @@ import sys
 from pathlib import Path
 
 app = Path(sys.argv[1])
+signed = '--signed' in sys.argv[2:]
 results = []
 
 
@@ -53,7 +54,7 @@ check('iPhone and iPad', sorted(info.get('UIDeviceFamily', [])) == [1, 2] and in
 # 3. Release configuration
 debug = [p.name for p in app.rglob('*.debug.dylib')] + [p.name for p in app.glob('__preview.dylib')]
 cap = json.loads((app / 'capacitor.config.json').read_text('utf-8'))
-check('Release configuration', 'Release-iphoneos' in str(app) and not debug and not info.get('NSAppTransportSecurity')
+check('Release configuration', (signed or 'Release-iphoneos' in str(app)) and not debug and not info.get('NSAppTransportSecurity')
       and not (cap.get('ios') or {}).get('webContentsDebuggingEnabled'), f'debug files {debug or "none"}, web inspector not enabled')
 
 # 4. Privacy manifest
@@ -105,10 +106,18 @@ check('Ads and payments off', off and not enabled and not real_ads and not sdk_h
       f'production off in source {off}, enabled flags in app {enabled or "none"}, real ad units {real_ads or "none"}, '
       f'ad or store SDKs {sdk_hits or "none"}, ad keys {keys or "none"}')
 
-# 9. Really unsigned
-code, sig = run('codesign', '-dv', str(app))
-check('Unsigned', not (app / 'embedded.mobileprovision').exists() and 'TeamIdentifier=' not in sig.replace('TeamIdentifier=not set', ''),
-      sig.splitlines()[-1] if sig else 'no signature')
+# 9. Really unsigned, or signed for the App Store. Account and team names are never printed
+code, sig = run('codesign', '-dvv', str(app))
+if signed:
+    valid = run('codesign', '--verify', '--deep', '--strict', str(app))[0] == 0
+    raw = subprocess.run(['codesign', '-d', '--entitlements', '-', '--xml', str(app)], capture_output=True).stdout
+    ent = plistlib.loads(raw) if raw.strip() else {}
+    check('App Store signature', valid and 'Authority=Apple Distribution: ' in sig and (app / 'embedded.mobileprovision').is_file()
+          and ent.get('application-identifier', '').endswith('.' + info['CFBundleIdentifier']) and not ent.get('get-task-allow'),
+          f"valid {valid}, Apple Distribution {'Authority=Apple Distribution: ' in sig}, debugging allowed {bool(ent.get('get-task-allow'))}")
+else:
+    check('Unsigned', not (app / 'embedded.mobileprovision').exists() and 'TeamIdentifier=' not in sig.replace('TeamIdentifier=not set', ''),
+          sig.splitlines()[-1] if sig else 'no signature')
 
 size = sum(p.stat().st_size for p in app.rglob('*') if p.is_file()) / 1e6
 failed = [r for r in results if not r[1]]
