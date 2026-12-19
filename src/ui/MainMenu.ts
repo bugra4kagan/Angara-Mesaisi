@@ -1,5 +1,6 @@
 import { CareerMode, Difficulty, PlayerProfile } from '../types/game';
 import { computeTagDriverTier, computeTagLevel } from '../data/vehicles';
+import { getMonetizationConfig, monetization } from '../systems/monetization';
 import angaraMenuBg from '../assets/angara-menu-bg.jpg';
 import { getDriverPortrait, renderComicPortraitHtml } from '../art/portraits';
 import { renderPixelIconHtml } from '../art/pixelIcons';
@@ -21,6 +22,11 @@ export interface MainMenuCallbacks {
   onOpenHelp: () => void;
 }
 
+/** Bottom edge of the lower licence plate (06 T 0606) in the 768 x 1376 menu artwork. */
+const ART_PLATE_BOTTOM = 953;
+/** Closed with X: stays closed until the app is started again. Not saved. */
+let testBannerDismissed = false;
+
 export class MainMenu {
   readonly root: HTMLElement;
 
@@ -32,6 +38,8 @@ export class MainMenu {
   private storeBtn: HTMLButtonElement;
   private difficulty: Difficulty = 'medium';
   private diffButtons: Array<{ id: Difficulty; el: HTMLButtonElement }> = [];
+
+  private testBanner: HTMLElement;
 
   constructor(callbacks: MainMenuCallbacks, initialDifficulty: Difficulty = 'medium') {
     this.difficulty = initialDifficulty;
@@ -222,8 +230,64 @@ export class MainMenu {
       makeUtilityBtn('profile', 'PROFİL', callbacks.onOpenDriverProfile)
     );
 
-    bottomDock.append(this.continueBtn, careerRow, diffRow, utilRow);
+    this.testBanner = this.buildTestBanner();
+    bottomDock.append(this.continueBtn, careerRow, diffRow, utilRow, this.testBanner);
     this.root.appendChild(bottomDock);
+
+    this.syncTestBanner();
+    window.addEventListener('online', this.syncTestBanner);
+    window.addEventListener('offline', this.syncTestBanner);
+
+    const keepPlatesClear = () => this.keepPlatesClear(splashImg, bottomDock);
+    splashImg.addEventListener('load', keepPlatesClear);
+    const layoutObserver = new ResizeObserver(keepPlatesClear);
+    layoutObserver.observe(this.root);
+    layoutObserver.observe(bottomDock);
+  }
+
+  /** Local mock-up only: no ad service, no network request, no timer, and nothing to tap except X. */
+  private buildTestBanner(): HTMLElement {
+    const banner = document.createElement('aside');
+    banner.className = 'menu-test-banner is-hidden';
+    banner.setAttribute('aria-label', 'Test bandı, gerçek reklam değildir');
+    const tag = document.createElement('strong');
+    tag.textContent = 'TEST BANDI';
+    const text = document.createElement('span');
+    text.textContent = 'Örnek tanıtım alanı. Gerçek reklam değildir.';
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = '✕';
+    close.setAttribute('aria-label', 'Test bandını kapat');
+    close.addEventListener('click', () => {
+      sound.playClick();
+      testBannerDismissed = true;
+      this.syncTestBanner();
+    });
+    banner.append(tag, text, close);
+    return banner;
+  }
+
+  /** Development builds only, like the trial store. Takes no space when closed, offline or unavailable. */
+  private syncTestBanner = (): void => {
+    const available = getMonetizationConfig().sandboxEnabled && monetization.isOnline();
+    this.testBanner.classList.toggle('is-hidden', testBannerDismissed || !available);
+  };
+
+  /** Slides the artwork up, only as far as needed, when the buttons would cover a licence plate. */
+  private keepPlatesClear(img: HTMLImageElement, dock: HTMLElement): void {
+    img.style.translate = '';
+    img.style.objectPosition = '';
+    const box = img.getBoundingClientRect();
+    if (!box.height || !img.naturalWidth) return;
+    const scale = Math.max(box.width / img.naturalWidth, box.height / img.naturalHeight);
+    const spare = img.naturalHeight * scale - box.height;
+    const top = -spare * (parseFloat(getComputedStyle(img).objectPosition.split(' ')[1]) / 100);
+    const shift = box.top + top + ART_PLATE_BOTTOM * scale + 8 - dock.getBoundingClientRect().top;
+    // Wide, short windows can never show the whole chase: keep the normal framing there
+    if (shift <= 0 || shift > box.height * 0.25) return;
+    const inside = Math.min(shift, spare + top);
+    img.style.objectPosition = `50% ${top - inside}px`;
+    img.style.translate = `0 ${inside - shift}px`;
   }
 
   updateProfile(profile: PlayerProfile): void {

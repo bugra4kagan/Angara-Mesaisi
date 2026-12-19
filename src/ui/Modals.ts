@@ -3299,7 +3299,7 @@ export class ModalManager {
       info.style.fontWeight = '600';
       info.style.color = '#475569';
       info.textContent =
-        'Banner veya zorunlu geçiş reklamı yoktur. Reklam SDK yalnızca onay verirsen başlatılır; 18 yaş altı kullanıcılar için kişiselleştirilmiş reklam asla kullanılmaz.';
+        'Zorunlu, tam ekran veya süreli reklam yoktur. Reklam SDK yalnızca onay verirsen başlatılır; 18 yaş altı kullanıcılar için kişiselleştirilmiş reklam asla kullanılmaz.';
 
       const ageRow = document.createElement('div');
       ageRow.className = 'garage-slot-pills';

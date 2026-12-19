@@ -3,7 +3,8 @@ import { PortraitFrameId, RewardedAdPlacement } from '../types/game';
 /**
  * Official Google AdMob TEST Rewarded Ad Unit IDs ONLY.
  * Production ad unit IDs are NEVER hardcoded in source control and remain disabled by default.
- * Banners and forced interstitials are strictly disallowed by design.
+ * Real banner ads and forced interstitials are strictly disallowed by design.
+ * (The main menu test banner is a local mock-up in development builds and is not connected to any ad unit.)
  */
 export const OFFICIAL_TEST_REWARDED_AD_UNITS = {
   android: 'ca-app-pub-3940256099942544/5224354917',
