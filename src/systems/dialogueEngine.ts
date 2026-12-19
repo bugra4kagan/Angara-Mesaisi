@@ -17,6 +17,7 @@ import {
   WeatherMood,
 } from '../types/game';
 import { getDistrictById } from '../data/ankaraMapData';
+import { getNativePlatform } from './nativeBridge';
 
 export type DialogueSpeakerRole = 'passenger' | 'colleague' | 'stand_manager' | 'police';
 
@@ -3810,6 +3811,8 @@ export interface MicSession {
 
 export function isSpeechRecognitionSupported(): boolean {
   if (typeof window === 'undefined') return false;
+  // The iPhone app asks for no microphone or speech permission, so voice typing is not offered there.
+  if (getNativePlatform() === 'ios') return false;
   const w = window as unknown as Record<string, unknown>;
   return Boolean(w.SpeechRecognition || w.webkitSpeechRecognition);
 }

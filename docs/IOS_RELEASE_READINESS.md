@@ -10,19 +10,19 @@ First checked 2026-12-19 on `main` at `9956b63`, then updated the same day after
 |---|---|---|---|
 | 1 | No distribution signing | No `DEVELOPMENT_TEAM`, provisioning profile or entitlements file | Owner, see "Signing requirements" |
 | 3 | No device archive | CI only builds Debug for the Simulator | Code, once signing exists |
-| 9 | Voice typing lacks its permission texts | The microphone button appears when the web view offers speech recognition, but `Info.plist` has no `NSMicrophoneUsageDescription` or `NSSpeechRecognitionUsageDescription`, so it is expected to fail on iPhone | Decide: add both texts, or hide the button on iOS |
-| 10 | Minimum iOS version is too low | The project allows iOS 14, but the code is built for Safari 15 and the layout uses container units that need iOS 16 | Decide: iOS 16 is the safe minimum |
 
 ## Fixed
 
 | # | Issue | Fix | Checked |
 |---|---|---|---|
-| 2 | Xcode too old in CI | The workflow selects the newest installed Xcode and stops below version 26 | Version selection tested locally. Needs a CI run |
-| 4 | Privacy manifest not in the app | Added to the App target. CI fails if it is missing from the built app | Needs a CI run |
+| 2 | Xcode too old in CI | The workflow selects the newest installed Xcode and stops below version 26 | Built with Xcode 26.3 and the iOS 26.2 SDK (`v2.0.1-rc4`) |
+| 4 | Privacy manifest not in the app | Added to the App target. CI fails if it is missing from the built app | Present in the `v2.0.1-rc4` app |
 | 5 | Placeholder launch screen | Angara Mesaisi art on `#141c2e` | Images viewed. Not seen on a device |
 | 6 | Test features visible | Ad cards, trial store and trial-only parts are hidden in every release build (iOS, Android, Web). Packs a player already has still work | Release build |
 | 7 | Sign-in buttons that cannot work | Hidden while cloud is not configured | Release build |
-| 8 | No privacy policy link | `public/privacy.html`, linked from Settings | Page and link. Public after the next deploy |
+| 8 | No privacy policy link | `public/privacy.html`, linked from Settings | Page is live and linked |
+| 9 | Voice typing had no permission texts | The microphone button is hidden in the iPhone and iPad app. Web is unchanged | Simulated iOS app in a browser |
+| 10 | Minimum iOS version was too low | Raised from iOS 14 to iOS 16 in the project and Podfile | Needs a CI run |
 
 ## Decisions
 
@@ -36,7 +36,7 @@ First checked 2026-12-19 on `main` at `9956b63`, then updated the same day after
 |---|---|
 | Bundle identifier | `com.bugrakagan.angaramesaisi`, the same in Capacitor and Xcode |
 | Version | 2.0.1 (20001), confirmed by the version test and in the CI-built app |
-| Deployment target | iOS 14.0 in project and Podfile. Above Apple's current minimum of 13 |
+| Deployment target | iOS 16.0 in project and Podfile. Above Apple's current minimum of 13 |
 | App icon | 1024×1024, no transparency. Its corners are black outside a drawn rounded frame and may show at the edges, so full-bleed art is safer |
 | Orientation | iPhone portrait only, full screen. iPad portrait and upside down |
 | Encryption declaration | `ITSAppUsesNonExemptEncryption = false` is set |
@@ -48,7 +48,6 @@ First checked 2026-12-19 on `main` at `9956b63`, then updated the same day after
 
 - Anything on a physical iPhone, including real insets, performance and sound interruption.
 - The save backup against real iOS storage. The tests use a simulated one. Try: play, force-quit, reopen.
-- An Xcode 26 build of this project (the first CI run after the push will show it).
 - The Apple Developer account and App Store Connect records.
 
 ## Signing requirements (owner)
@@ -69,10 +68,8 @@ App Store Connect also needs: privacy answers, age rating, support URL, privacy 
 
 ## Suggested order
 
-1. Push the fixes and confirm the iOS build with Xcode 26.
-2. Decide 9 and 10.
-3. Owner completes the signing requirements.
-4. Add the signed archive job (3) and send a TestFlight build.
-5. Test on the iPhone 15 Plus, then submit.
+1. Owner completes the signing requirements.
+2. Add the signed archive job (3) and send a TestFlight build.
+3. Test on the iPhone 15 Plus, then submit.
 
 Sources: [Apple upcoming requirements](https://developer.apple.com/news/upcoming-requirements/), [GitHub macOS 15 runner](https://github.com/actions/runner-images/blob/main/images/macos/macos-15-Readme.md).
